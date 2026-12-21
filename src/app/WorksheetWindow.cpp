@@ -6,6 +6,7 @@
 #include <QClipboard>
 #include <QFileDialog>
 #include <QHeaderView>
+#include <QPainter>
 #include <QInputDialog>
 #include <QKeyEvent>
 #include <QMenu>
@@ -132,6 +133,24 @@ QVariant WorksheetModel::data(const QModelIndex& idx, int role) const {
     return {};
 }
 
+namespace {
+// The macOS style draws no line between the headers and the cells: this one does.
+class EdgeHeader : public QHeaderView {
+public:
+    using QHeaderView::QHeaderView;
+
+protected:
+    void paintEvent(QPaintEvent* e) override {
+        QHeaderView::paintEvent(e);
+        QPainter p(viewport());
+        p.setPen(QPen(QColor(150, 150, 150), 1));
+        const QRect r = viewport()->rect();
+        if (orientation() == Qt::Vertical) p.drawLine(r.topRight(), r.bottomRight());
+        else p.drawLine(r.bottomLeft(), r.bottomRight());
+    }
+};
+}  // namespace
+
 QVariant WorksheetModel::headerData(int section, Qt::Orientation o, int role) const {
     Worksheet* w = sheet();
     if (!w) return {};
@@ -225,7 +244,16 @@ WorksheetWindow::WorksheetWindow(Project* p, quint64 id, QWidget* parent)
     view_->setModel(model_);
     view_->setSelectionMode(QAbstractItemView::ExtendedSelection);
     view_->setAlternatingRowColors(false);
+    // a header of our own loses the defaults QTableView gives to its headers
+    for (Qt::Orientation o : {Qt::Horizontal, Qt::Vertical}) {
+        auto* h = new EdgeHeader(o, view_);
+        h->setSectionsClickable(true);
+        h->setHighlightSections(true);
+        if (o == Qt::Horizontal) view_->setHorizontalHeader(h);
+        else view_->setVerticalHeader(h);
+    }
     view_->horizontalHeader()->setDefaultSectionSize(110);
+    view_->verticalHeader()->setMinimumSectionSize(18);  // the style's minimum is above 22 on macOS
     view_->verticalHeader()->setDefaultSectionSize(22);
     view_->verticalHeader()->setMinimumWidth(82);
     view_->setEditTriggers(QAbstractItemView::DoubleClicked | QAbstractItemView::EditKeyPressed |

@@ -43,6 +43,7 @@ private:
     Project* project_;
     QComboBox *sheet_, *fCol_, *reCol_, *imCol_, *sign_, *preset_, *weight_, *target_;
     QLineEdit* circuitText_;
+    QLineEdit *simFrom_, *simTo_;  // frequency range (Hz) of a simulation without data
     CircuitEditor* editor_;
     QTableWidget* params_;
     QSpinBox* starts_;
@@ -55,6 +56,7 @@ private:
     std::vector<double> f_;
     std::vector<std::complex<double>> z_;
     std::unique_ptr<sing::eis::Circuit> circuit_;
+    bool simulated_ = false;  // Simula pressed: draw the model even without data
     bool haveFit_ = false;
     sing::eis::FitResult fit_;
     bool haveKK_ = false;
@@ -68,4 +70,6 @@ private:
     void fillParams();
     void readParams();
     void redraw();
+    bool simRange(double& lo, double& hi) const;
+    std::vector<double> simFrequencies(int perDecade) const;  // empty if the range is not valid
 };

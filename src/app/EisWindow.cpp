@@ -160,6 +160,20 @@ EisWindow::EisWindow(MainWindow* mw, quint64 sheetId, QWidget* parent)
     ms->addWidget(new QLabel("± "));
     ms->addWidget(spread_);
     ff->addRow(tx("Avvii:"), ms);
+    simFrom_ = new QLineEdit("0.01");
+    simTo_ = new QLineEdit("100000");
+    for (QLineEdit* e : {simFrom_, simTo_}) {
+        e->setToolTip(tx("Usate da Simula quando il foglio non ha dati di impedenza; con i dati vale il loro intervallo"));
+        connect(e, &QLineEdit::editingFinished, this, [this] {
+            if (simulated_ && f_.empty()) redraw();
+        });
+    }
+    auto* sf = new QHBoxLayout;
+    sf->addWidget(simFrom_);
+    sf->addWidget(new QLabel("–"));
+    sf->addWidget(simTo_);
+    sf->addWidget(new QLabel("Hz"));
+    ff->addRow(tx("Frequenze senza dati:"), sf);
     auto* b1 = new QHBoxLayout;
     auto button = [this](const QString& t, auto slot) {
         auto* b = new QPushButton(t);
@@ -471,7 +485,15 @@ void EisWindow::readParams() {
 }
 
 void EisWindow::guess() {
-    if (!circuit_ || !loadData()) return;
+    QString err;
+    if (!circuit_) {
+        QMessageBox::information(this, tx("Stima iniziale"), tx("Scrivi o disegna prima un circuito."));
+        return;
+    }
+    if (!loadData(&err)) {
+        QMessageBox::warning(this, tx("Stima iniziale"), err);
+        return;
+    }
     readParams();
     eis::guessInitial(*circuit_, f_, z_);
     haveFit_ = false;
@@ -479,10 +501,37 @@ void EisWindow::guess() {
     redraw();
 }
 
+bool EisWindow::simRange(double& lo, double& hi) const {
+    bool a = false, b = false;
+    lo = simFrom_->text().trimmed().replace(',', '.').toDouble(&a);
+    hi = simTo_->text().trimmed().replace(',', '.').toDouble(&b);
+    return a && b && std::isfinite(lo) && std::isfinite(hi) && lo > 0 && hi > lo;
+}
+
+std::vector<double> EisWindow::simFrequencies(int perDecade) const {
+    double lo, hi;
+    std::vector<double> f;
+    if (!simRange(lo, hi)) return f;
+    double a = std::log10(lo), d = std::log10(hi) - a;
+    int n = std::max(2, static_cast<int>(std::ceil(d * perDecade)));
+    for (int i = 0; i <= n; ++i) f.push_back(std::pow(10.0, a + d * i / n));
+    return f;
+}
+
 void EisWindow::simulate() {
-    if (!circuit_) return;
+    if (!circuit_) {
+        QMessageBox::information(this, tx("Simula"), tx("Scrivi o disegna prima un circuito."));
+        return;
+    }
+    double lo, hi;
+    if (f_.empty() && !simRange(lo, hi)) {
+        QMessageBox::warning(this, tx("Simula"), tx("Intervallo di frequenze non valido: servono due numeri positivi, il secondo più grande."));
+        return;
+    }
     readParams();
     haveFit_ = false;
+    simulated_ = true;
+    result_->setText(f_.empty() ? QString(tx("Simulazione senza dati, %1 – %2 Hz.")).arg(num(lo), num(hi)) : QString());
     redraw();
     tabs_->setCurrentIndex(0);
 }
@@ -593,7 +642,8 @@ void EisWindow::redraw() {
     N.equalAspect = true;
     N.x.title = "Z' (Ω)";
     N.y.title = "−Z'' (Ω)";
-    N.series.append(inlineSeries(tx("Dati"), re, mim, SeriesStyle::Scatter, kData));
+    const bool data = !f_.empty();
+    if (data) N.series.append(inlineSeries(tx("Dati"), re, mim, SeriesStyle::Scatter, kData));
 
     *gBode_ = GraphSpec{};
     gBode_->layers.resize(2);
@@ -605,8 +655,8 @@ void EisWindow::redraw() {
     B1.x.title = B2.x.title = tx("Frequenza (Hz)");
     B1.y.title = "|Z| (Ω)";
     B2.y.title = tx("−fase (°)");
-    B1.series.append(inlineSeries(tx("Dati"), f_, mag, SeriesStyle::Scatter, kData));
-    B2.series.append(inlineSeries(tx("Dati"), f_, ph, SeriesStyle::Scatter, kData));
+    if (data) B1.series.append(inlineSeries(tx("Dati"), f_, mag, SeriesStyle::Scatter, kData));
+    if (data) B2.series.append(inlineSeries(tx("Dati"), f_, ph, SeriesStyle::Scatter, kData));
     B2.legend = false;
 
     *gRes_ = GraphSpec{};
@@ -617,12 +667,17 @@ void EisWindow::redraw() {
     R.grid = true;
 
     // model curve: fitted, or simulated with the current values
-    if (circuit_ && !f_.empty()) {
+    std::vector<double> fs;
+    if (data) {
+        double f0 = *std::min_element(f_.begin(), f_.end()), f1 = *std::max_element(f_.begin(), f_.end());
+        for (int i = 0; i <= 300; ++i) fs.push_back(std::pow(10.0, std::log10(f0) + (std::log10(f1) - std::log10(f0)) * i / 300.0));
+    } else if (simulated_) {
+        fs = simFrequencies(50);
+    }
+    if (circuit_ && !fs.empty()) {
         std::vector<double> vals;
         for (const auto& p : circuit_->parameters) vals.push_back(p.value);
-        double f0 = *std::min_element(f_.begin(), f_.end()), f1 = *std::max_element(f_.begin(), f_.end());
-        std::vector<double> fs, mre, mmim, mmag, mph;
-        for (int i = 0; i <= 300; ++i) fs.push_back(std::pow(10.0, std::log10(f0) + (std::log10(f1) - std::log10(f0)) * i / 300.0));
+        std::vector<double> mre, mmim, mmag, mph;
         for (double f : fs) {
             cd z = circuit_->impedance(f, vals);
             mre.push_back(z.real());
@@ -641,9 +696,11 @@ void EisWindow::redraw() {
             rr.push_back(100 * (z_[i].real() - zm.real()) / m);
             ri.push_back(100 * (z_[i].imag() - zm.imag()) / m);
         }
-        R.series.append(inlineSeries("Δ Z'", f_, rr, SeriesStyle::LineSymbol, kData));
-        R.series.append(inlineSeries("Δ Z''", f_, ri, SeriesStyle::LineSymbol, kFit));
-        R.series[1].symbol = SymbolShape::Square;
+        if (data) {
+            R.series.append(inlineSeries("Δ Z'", f_, rr, SeriesStyle::LineSymbol, kData));
+            R.series.append(inlineSeries("Δ Z''", f_, ri, SeriesStyle::LineSymbol, kFit));
+            R.series[1].symbol = SymbolShape::Square;
+        }
     }
 
     *gKK_ = GraphSpec{};
@@ -681,7 +738,17 @@ void EisWindow::redraw() {
 }
 
 void EisWindow::exportToSheet() {
-    if (f_.empty()) return;
+    const bool data = !f_.empty();
+    std::vector<double> freq = f_;
+    if (!data && simulated_ && circuit_) {
+        readParams();
+        freq = simFrequencies(10);
+    }
+    if (freq.empty()) {
+        QMessageBox::information(this, tx("Esporta in un foglio"),
+                                 tx("Non c'è niente da esportare: scegli colonne con dati di impedenza, oppure premi Simula."));
+        return;
+    }
     Worksheet* w = project_->addSheet(tx("Impedenza ") + (circuit_ ? qs(circuit_->text()) : QString("dati")));
     auto add = [&](sing::ColumnRole role, const QString& name, const char* unit, const std::vector<double>& v) {
         Column& c = w->addColumn(role, ss(name), unit);
@@ -693,24 +760,29 @@ void EisWindow::exportToSheet() {
         re.push_back(z.real());
         mim.push_back(-z.imag());
     }
-    add(sing::ColumnRole::X, tx("Frequenza"), "Hz", f_);
-    add(sing::ColumnRole::Y, tx("Z' dati"), "Ω", re);
-    add(sing::ColumnRole::Y, tx("−Z'' dati"), "Ω", mim);
+    add(sing::ColumnRole::X, tx("Frequenza"), "Hz", freq);
+    if (data) {
+        add(sing::ColumnRole::Y, tx("Z' dati"), "Ω", re);
+        add(sing::ColumnRole::Y, tx("−Z'' dati"), "Ω", mim);
+    }
     if (circuit_) {
         std::vector<double> vals, fr, fi, rr, ri;
         for (const auto& p : circuit_->parameters) vals.push_back(p.value);
-        for (size_t i = 0; i < f_.size(); ++i) {
-            cd zm = circuit_->impedance(f_[i], vals);
+        for (size_t i = 0; i < freq.size(); ++i) {
+            cd zm = circuit_->impedance(freq[i], vals);
             fr.push_back(zm.real());
             fi.push_back(-zm.imag());
+            if (!data) continue;
             double m = std::abs(z_[i]);
             rr.push_back(100 * (z_[i].real() - zm.real()) / m);
             ri.push_back(100 * (z_[i].imag() - zm.imag()) / m);
         }
         add(sing::ColumnRole::Y, haveFit_ ? tx("Z' fit") : tx("Z' simulata"), "Ω", fr);
         add(sing::ColumnRole::Y, haveFit_ ? tx("−Z'' fit") : tx("−Z'' simulata"), "Ω", fi);
-        add(sing::ColumnRole::Y, tx("Residuo Z'"), "%", rr);
-        add(sing::ColumnRole::Y, tx("Residuo Z''"), "%", ri);
+        if (data) {
+            add(sing::ColumnRole::Y, tx("Residuo Z'"), "%", rr);
+            add(sing::ColumnRole::Y, tx("Residuo Z''"), "%", ri);
+        }
         // parameters
         Column& pn = w->addColumn(sing::ColumnRole::Label, ss(tx("Parametro")));
         pn.kind = sing::ColumnKind::Text;
@@ -729,7 +801,7 @@ void EisWindow::exportToSheet() {
             w->columns[base + 3].data.push_back(haveFit_ && k < fit_.stderr_.size() ? fit_.stderr_[k] : NAN);
         }
     }
-    if (haveKK_ && kk_.resReal.size() == f_.size()) {
+    if (data && haveKK_ && kk_.resReal.size() == f_.size()) {
         std::vector<double> a, b;
         for (double v : kk_.resReal) a.push_back(100 * v);
         for (double v : kk_.resImag) b.push_back(100 * v);
@@ -749,6 +821,8 @@ QString EisWindow::debugState() const {
     o << "sheet \"" << sheet_->currentText() << "\", f " << fCol_->currentText() << ", Re " << reCol_->currentText()
       << ", Im " << imCol_->currentText() << ", sign " << sign_->currentText() << "\n";
     o << "data: " << f_.size() << " points (" << dataInfo_->text() << ")\n";
+    o << "simulated: " << (simulated_ ? "yes" : "no") << ", range without data " << simFrom_->text() << " - "
+      << simTo_->text() << " Hz\n";
     o << "circuit text: " << circuitText_->text() << " (parsed: " << (circuit_ ? qs(circuit_->text()) : QString("no"))
       << ")\n";
     o << "weights " << weight_->currentText() << ", target " << target_->currentText() << ", starts " << starts_->value()

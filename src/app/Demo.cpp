@@ -20,6 +20,8 @@
 #include "app/Dialogs.h"
 #include "app/Lang.h"
 #include "app/EisWindow.h"
+#include <QScrollArea>
+#include <QScrollBar>
 #include "app/GraphWindow.h"
 #include "app/MainWindow.h"
 #include "app/VoltWindow.h"
@@ -182,6 +184,18 @@ void run(MainWindow& mw, const QString& dir, const QString& dataDir) {
         vw->compute();
         shot(mw, dir, "5-voltammetria");
         vw->parentWidget()->close();
+
+        // Simula on a sheet without impedance data: the curve must be there all the same
+        auto* sw = new EisWindow(&mw, cv->id);
+        mw.addTool(sw, "Analisi di impedenza", {1180, 760});
+        maximize(sw);
+        settle();
+        sw->simulate();
+        for (auto* a : sw->findChildren<QScrollArea*>()) a->verticalScrollBar()->setValue(a->verticalScrollBar()->maximum());
+        shot(mw, dir, "9-simulazione-impedenza");
+        sw->exportToSheet();
+        shot(mw, dir, "10-simulazione-esportata");
+        sw->parentWidget()->close();
     }
 
     // --- 4. Tafel and Butler-Volmer on a synthetic polarisation curve
