@@ -239,6 +239,8 @@ const std::vector<ConstantInfo> kConstants = {
     {"c_eps0", 8.8541878128e-12, "F/m", "permittività del vuoto"},
     {"c_mu0", 1.25663706212e-6, "H/m", "permeabilità del vuoto"},
     {"c_g", 9.80665, "m/s^2", "accelerazione di gravità"},
+    {"nan", kNaN, "", "valore mancante (cella vuota)"},
+    {"inf", HUGE_VAL, "", "infinito"},
 };
 // i18n: end
 
@@ -502,10 +504,81 @@ private:
             {"lgamma", [](double x) { return std::lgamma(x); }},
             {"degrees", [](double x) { return x * 180.0 / std::numbers::pi; }},
             {"radians", [](double x) { return x * std::numbers::pi / 180.0; }},
+            {"exp10", [](double x) { return std::pow(10.0, x); }}, {"log1p", [](double x) { return std::log1p(x); }},
+            {"expm1", [](double x) { return std::expm1(x); }},
+            {"cot", [](double x) { return 1.0 / std::tan(x); }}, {"sec", [](double x) { return 1.0 / std::cos(x); }},
+            {"csc", [](double x) { return 1.0 / std::sin(x); }},
+            {"acot", [](double x) { return std::numbers::pi / 2 - std::atan(x); }},
+            {"coth", [](double x) { return 1.0 / std::tanh(x); }}, {"sech", [](double x) { return 1.0 / std::cosh(x); }},
+            {"csch", [](double x) { return 1.0 / std::sinh(x); }},
+            {"sind", [](double x) { return std::sin(x * std::numbers::pi / 180.0); }},
+            {"cosd", [](double x) { return std::cos(x * std::numbers::pi / 180.0); }},
+            {"tand", [](double x) { return std::tan(x * std::numbers::pi / 180.0); }},
+            {"asind", [](double x) { return std::asin(x) * 180.0 / std::numbers::pi; }},
+            {"acosd", [](double x) { return std::acos(x) * 180.0 / std::numbers::pi; }},
+            {"atand", [](double x) { return std::atan(x) * 180.0 / std::numbers::pi; }},
+            {"fact", [](double x) { return x < 0 || x != std::floor(x) ? kNaN : std::tgamma(x + 1); }},
+            {"logistic", [](double x) { return 1.0 / (1.0 + std::exp(-x)); }},
         };
         if (auto it = kMath.find(fn); it != kMath.end()) return math1(fn, a, it->second);
 
         // ---- unit-preserving row functions
+        if (fn == "trunc" || fn == "int" || fn == "frac") {
+            requireArgs(fn, a.size(), 1, 1);
+            std::vector<double> x = a[0].v;
+            for (double& v : x) v = fn == "frac" ? v - std::trunc(v) : std::trunc(v);
+            return sameShape(a[0], std::move(x), a[0].unit);
+        }
+        if (fn == "sqr") {
+            requireArgs(fn, a.size(), 1, 1);
+            return binary("^", a[0], Value::number(2));
+        }
+        if (fn == "signif") {
+            requireArgs(fn, a.size(), 2, 2);
+            int d = static_cast<int>(std::lround(scalarOf(a[1], "signif")));
+            std::vector<double> x = a[0].v;
+            for (double& v : x)
+                if (std::isfinite(v) && v != 0 && d > 0) {
+                    double m = std::pow(10.0, d - 1 - static_cast<int>(std::floor(std::log10(std::fabs(v)))));
+                    v = std::round(v * m) / m;
+                }
+            return sameShape(a[0], std::move(x), a[0].unit);
+        }
+        if (fn == "clip") {
+            requireArgs(fn, a.size(), 3, 3);
+            Unit u = commonUnit(a[0], a[1], "clip()");
+            commonUnit(a[0], a[2], "clip()");
+            Value r = a[0];
+            r.unit = u;
+            for (size_t i = 0; i < r.v.size(); ++i) {
+                double lo = a[1].at(i), hi = a[2].at(i), v = r.v[i];
+                if (!std::isnan(v)) r.v[i] = std::min(std::max(v, lo), hi);
+            }
+            return r;
+        }
+        if (fn == "comb" || fn == "perm" || fn == "logn" || fn == "gcd" || fn == "lcm") {
+            requireArgs(fn, a.size(), 2, 2);
+            std::vector<double> x = plainNumbers(a[0], ctx, fn.c_str()), y = plainNumbers(a[1], ctx, fn.c_str());
+            Value px = sameShape(a[0], std::move(x)), py = sameShape(a[1], std::move(y));
+            px.unit = Unit{};
+            py.unit = Unit{};
+            if (fn == "logn") return elementwise(px, py, [](double v, double b) { return std::log(v) / std::log(b); }, Unit{});
+            if (fn == "gcd" || fn == "lcm") {
+                bool g = fn == "gcd";
+                return elementwise(px, py, [g](double p, double q) {
+                    if (std::isnan(p) || std::isnan(q) || p != std::floor(p) || q != std::floor(q)) return kNaN;
+                    long long m = std::llabs(std::llround(p)), n = std::llabs(std::llround(q));
+                    long long d = std::gcd(m, n);
+                    return g ? static_cast<double>(d) : (d ? static_cast<double>(m / d * n) : 0.0);
+                }, Unit{});
+            }
+            bool c = fn == "comb";
+            return elementwise(px, py, [c](double n, double k) {
+                if (std::isnan(n) || std::isnan(k) || k < 0 || k > n || n != std::floor(n) || k != std::floor(k)) return kNaN;
+                double r = std::lgamma(n + 1) - std::lgamma(n - k + 1) - (c ? std::lgamma(k + 1) : 0.0);
+                return std::round(std::exp(r));
+            }, Unit{});
+        }
         if (fn == "abs" || fn == "floor" || fn == "ceil" || fn == "sign") {
             requireArgs(fn, a.size(), 1, 1);
             std::vector<double> x = a[0].v;
@@ -577,13 +650,57 @@ private:
         }
 
         // ---- aggregates (NaN ignored)
-        static const char* kAgg[] = {"sum", "mean", "avg", "median", "std", "var", "min", "max", "count",
-                                     "rms", "first", "last", "range", "sem"};
+        static const char* kAgg[] = {"sum", "mean", "avg", "average", "median", "std", "var", "min", "max", "count",
+                                     "rms", "first", "last", "range", "sem", "prod", "sumsq", "geomean", "harmean",
+                                     "mode", "skew", "kurt", "iqr", "mad", "cv", "stdp", "varp"};
         for (const char* g : kAgg)
             if (fn == g) return aggregate(fn, a);
         if (fn == "percentile") {
             requireArgs(fn, a.size(), 2, 2);
             return Value::number(percentile(a[0].v, scalarOf(a[1], "percentile")), a[0].unit);
+        }
+        if (fn == "quantile") {
+            requireArgs(fn, a.size(), 2, 2);
+            return Value::number(percentile(a[0].v, 100.0 * scalarOf(a[1], "quantile")), a[0].unit);
+        }
+        if (fn == "quartile") {
+            requireArgs(fn, a.size(), 2, 2);
+            return Value::number(percentile(a[0].v, 25.0 * scalarOf(a[1], "quartile")), a[0].unit);
+        }
+
+        // ---- cumulative and whole-column transforms
+        if (fn == "cumprod" || fn == "cummax" || fn == "cummin" || fn == "cummean") {
+            requireArgs(fn, a.size(), 1, 1);
+            std::vector<double> o = fn == "cumprod" ? plainNumbers(a[0], ctx, "cumprod") : a[0].v;
+            double acc = fn == "cumprod" ? 1.0 : kNaN, s = 0;
+            int n = 0;
+            for (double& x : o) {
+                if (std::isnan(x)) continue;
+                if (fn == "cumprod") acc *= x;
+                else if (fn == "cummax") acc = std::isnan(acc) ? x : std::max(acc, x);
+                else if (fn == "cummin") acc = std::isnan(acc) ? x : std::min(acc, x);
+                else { s += x; acc = s / ++n; }
+                x = acc;
+            }
+            return Value::vector(std::move(o), fn == "cumprod" ? Unit{} : a[0].unit);
+        }
+        if (fn == "zscore" || fn == "rank") {
+            requireArgs(fn, a.size(), 1, 1);
+            std::vector<double> v = finite(a[0].v), o = a[0].v;
+            if (fn == "zscore") {
+                double n = static_cast<double>(v.size()), m = n ? std::accumulate(v.begin(), v.end(), 0.0) / n : kNaN, ss = 0;
+                for (double x : v) ss += (x - m) * (x - m);
+                double sd = v.size() > 1 ? std::sqrt(ss / (n - 1)) : kNaN;
+                for (double& x : o) x = std::isnan(x) ? kNaN : (x - m) / sd;
+            } else {  // 1 = smallest; ties get the mean rank
+                std::sort(v.begin(), v.end());
+                for (double& x : o) {
+                    if (std::isnan(x)) continue;
+                    auto lo = std::lower_bound(v.begin(), v.end(), x), hi = std::upper_bound(v.begin(), v.end(), x);
+                    x = 0.5 * static_cast<double>((lo - v.begin()) + (hi - v.begin()) + 1);
+                }
+            }
+            return Value::vector(std::move(o), Unit{});
         }
 
         // ---- vector functions
@@ -782,8 +899,73 @@ private:
             for (double x : v) s += (x - m) * (x - m);
             return s / static_cast<double>(n - 1);
         };
+        auto sqUnit = [&](double x) {
+            Value r = Value::number(x, u.pow(2));
+            foldDimensionless(r);
+            return r;
+        };
+        auto moment = [&](int k) {  // central moment / std^k (population)
+            double m = mean(), m2 = 0, mk = 0;
+            for (double x : v) {
+                m2 += (x - m) * (x - m);
+                mk += std::pow(x - m, k);
+            }
+            m2 /= static_cast<double>(n);
+            mk /= static_cast<double>(n);
+            return mk / std::pow(m2, k / 2.0);
+        };
         if (fn == "sum") return Value::number(std::accumulate(v.begin(), v.end(), 0.0), u);
-        if (fn == "mean" || fn == "avg") return Value::number(mean(), u);
+        if (fn == "mean" || fn == "avg" || fn == "average") return Value::number(mean(), u);
+        if (fn == "sumsq") {
+            double s = 0;
+            for (double x : v) s += x * x;
+            return sqUnit(s);
+        }
+        if (fn == "stdp" || fn == "varp") {
+            double m = mean(), s = 0;
+            for (double x : v) s += (x - m) * (x - m);
+            double vp = n ? s / static_cast<double>(n) : kNaN;
+            return fn == "stdp" ? Value::number(std::sqrt(vp), u) : sqUnit(vp);
+        }
+        if (fn == "prod") {
+            double p = 1;
+            for (double x : v) p *= x;
+            Value r = Value::number(p, u.isPlain() ? Unit{} : u.pow(static_cast<double>(n)));
+            foldDimensionless(r);
+            return r;
+        }
+        if (fn == "geomean" || fn == "harmean") {
+            double s = 0;
+            for (double x : v) {
+                if (x <= 0) return Value::number(kNaN, u);
+                s += fn == "geomean" ? std::log(x) : 1.0 / x;
+            }
+            double r = !n ? kNaN : fn == "geomean" ? std::exp(s / static_cast<double>(n)) : static_cast<double>(n) / s;
+            return Value::number(r, u);
+        }
+        if (fn == "mode") {  // the most frequent value (the smallest of equals)
+            std::vector<double> w = v;
+            std::sort(w.begin(), w.end());
+            double best = kNaN;
+            size_t bestN = 0;
+            for (size_t i = 0; i < w.size();) {
+                size_t j = i;
+                while (j < w.size() && w[j] == w[i]) ++j;
+                if (j - i > bestN) { bestN = j - i; best = w[i]; }
+                i = j;
+            }
+            return Value::number(best, u);
+        }
+        if (fn == "skew") return Value::number(n > 2 ? moment(3) : kNaN);
+        if (fn == "kurt") return Value::number(n > 3 ? moment(4) - 3.0 : kNaN);
+        if (fn == "iqr") return Value::number(percentile(v, 75) - percentile(v, 25), u);
+        if (fn == "mad") {
+            double med = percentile(v, 50);
+            std::vector<double> d;
+            for (double x : v) d.push_back(std::fabs(x - med));
+            return Value::number(percentile(d, 50), u);
+        }
+        if (fn == "cv") return Value::number(100.0 * std::sqrt(var()) / mean());
         if (fn == "median") return Value::number(percentile(v, 50), u);
         if (fn == "std") return Value::number(std::sqrt(var()), u);
         if (fn == "sem") return Value::number(n ? std::sqrt(var() / static_cast<double>(n)) : kNaN, u);
@@ -877,51 +1059,109 @@ const std::vector<FunctionInfo>& functionList() {
         {"seq", "seq(a, b, passo)", "Righe", "valori da a a b con passo dato"},
         {"abs", "abs(x)", "Matematica", "valore assoluto"},
         {"sqrt", "sqrt(x)", "Matematica", "radice quadrata (unità^½)"},
+        {"sqr", "sqr(x)", "Matematica", "quadrato, come x^2"},
         {"cbrt", "cbrt(x)", "Matematica", "radice cubica"},
         {"pow", "pow(x, y)", "Matematica", "potenza, come x^y"},
         {"exp", "exp(x)", "Matematica", "esponenziale"},
+        {"exp10", "exp10(x)", "Matematica", "10 elevato a x"},
+        {"expm1", "expm1(x)", "Matematica", "exp(x) − 1, preciso per x piccolo"},
         {"ln", "ln(x)", "Matematica", "logaritmo naturale"},
-        {"log", "log(x)", "Matematica", "logaritmo in base 10 (anche log10)"},
+        {"log", "log(x)", "Matematica", "logaritmo in base 10"},
+        {"log10", "log10(x)", "Matematica", "logaritmo in base 10"},
         {"log2", "log2(x)", "Matematica", "logaritmo in base 2"},
+        {"logn", "logn(x, b)", "Matematica", "logaritmo in base b"},
+        {"log1p", "log1p(x)", "Matematica", "ln(1 + x), preciso per x piccolo"},
         {"round", "round(x, cifre)", "Matematica", "arrotonda"},
+        {"signif", "signif(x, n)", "Matematica", "arrotonda a n cifre significative"},
         {"floor", "floor(x)", "Matematica", "parte intera inferiore"},
         {"ceil", "ceil(x)", "Matematica", "parte intera superiore"},
+        {"trunc", "trunc(x)", "Matematica", "parte intera, verso lo zero (anche int)"},
+        {"frac", "frac(x)", "Matematica", "parte frazionaria"},
         {"sign", "sign(x)", "Matematica", "segno (-1, 0, 1)"},
         {"mod", "mod(x, y)", "Matematica", "resto della divisione"},
+        {"clip", "clip(x, min, max)", "Matematica", "limita x fra min e max"},
         {"hypot", "hypot(x, y)", "Matematica", "√(x² + y²)"},
-        {"erf", "erf(x)", "Matematica", "funzione errore (anche erfc)"},
-        {"gamma", "gamma(x)", "Matematica", "funzione gamma (anche lgamma)"},
+        {"fact", "fact(n)", "Matematica", "fattoriale n!"},
+        {"comb", "comb(n, k)", "Matematica", "combinazioni di n elementi a k a k"},
+        {"perm", "perm(n, k)", "Matematica", "disposizioni di n elementi a k a k"},
+        {"gcd", "gcd(a, b)", "Matematica", "massimo comune divisore"},
+        {"lcm", "lcm(a, b)", "Matematica", "minimo comune multiplo"},
+        {"erf", "erf(x)", "Matematica", "funzione errore"},
+        {"erfc", "erfc(x)", "Matematica", "funzione errore complementare"},
+        {"gamma", "gamma(x)", "Matematica", "funzione gamma"},
+        {"lgamma", "lgamma(x)", "Matematica", "logaritmo della funzione gamma"},
+        {"logistic", "logistic(x)", "Matematica", "funzione logistica 1/(1 + e^−x)"},
         {"sin", "sin(x)", "Trigonometria", "seno (x in rad, o in ° se la colonna è in °)"},
         {"cos", "cos(x)", "Trigonometria", "coseno"},
         {"tan", "tan(x)", "Trigonometria", "tangente"},
-        {"asin", "asin(x)", "Trigonometria", "arcoseno in rad (anche acos, atan)"},
+        {"cot", "cot(x)", "Trigonometria", "cotangente"},
+        {"sec", "sec(x)", "Trigonometria", "secante"},
+        {"csc", "csc(x)", "Trigonometria", "cosecante"},
+        {"asin", "asin(x)", "Trigonometria", "arcoseno in rad"},
+        {"acos", "acos(x)", "Trigonometria", "arcocoseno in rad"},
+        {"atan", "atan(x)", "Trigonometria", "arcotangente in rad"},
+        {"acot", "acot(x)", "Trigonometria", "arcocotangente in rad"},
         {"atan2", "atan2(y, x)", "Trigonometria", "angolo di (x, y) in rad"},
-        {"sinh", "sinh(x)", "Trigonometria", "funzioni iperboliche (cosh, tanh, asinh…)"},
+        {"sind", "sind(x)", "Trigonometria", "seno di x in gradi (anche cosd, tand)"},
+        {"cosd", "cosd(x)", "Trigonometria", "coseno di x in gradi"},
+        {"tand", "tand(x)", "Trigonometria", "tangente di x in gradi"},
+        {"asind", "asind(x)", "Trigonometria", "arcoseno in gradi (anche acosd, atand)"},
+        {"acosd", "acosd(x)", "Trigonometria", "arcocoseno in gradi"},
+        {"atand", "atand(x)", "Trigonometria", "arcotangente in gradi"},
+        {"sinh", "sinh(x)", "Trigonometria", "seno iperbolico"},
+        {"cosh", "cosh(x)", "Trigonometria", "coseno iperbolico"},
+        {"tanh", "tanh(x)", "Trigonometria", "tangente iperbolica"},
+        {"coth", "coth(x)", "Trigonometria", "cotangente iperbolica (anche sech, csch)"},
+        {"asinh", "asinh(x)", "Trigonometria", "inversa del seno iperbolico"},
+        {"acosh", "acosh(x)", "Trigonometria", "inversa del coseno iperbolico"},
+        {"atanh", "atanh(x)", "Trigonometria", "inversa della tangente iperbolica"},
         {"degrees", "degrees(x)", "Trigonometria", "da radianti a gradi"},
         {"radians", "radians(x)", "Trigonometria", "da gradi a radianti"},
         {"sum", "sum(x)", "Statistica", "somma"},
-        {"mean", "mean(x)", "Statistica", "media"},
+        {"sumsq", "sumsq(x)", "Statistica", "somma dei quadrati"},
+        {"prod", "prod(x)", "Statistica", "prodotto"},
+        {"mean", "mean(x)", "Statistica", "media (anche avg, average)"},
+        {"geomean", "geomean(x)", "Statistica", "media geometrica"},
+        {"harmean", "harmean(x)", "Statistica", "media armonica"},
         {"median", "median(x)", "Statistica", "mediana"},
+        {"mode", "mode(x)", "Statistica", "moda (il valore più frequente)"},
         {"std", "std(x)", "Statistica", "deviazione standard campionaria"},
-        {"sem", "sem(x)", "Statistica", "errore standard della media"},
+        {"stdp", "stdp(x)", "Statistica", "deviazione standard della popolazione"},
         {"var", "var(x)", "Statistica", "varianza campionaria"},
+        {"varp", "varp(x)", "Statistica", "varianza della popolazione"},
+        {"sem", "sem(x)", "Statistica", "errore standard della media"},
+        {"cv", "cv(x)", "Statistica", "coefficiente di variazione (%)"},
         {"min", "min(x) / min(x, y)", "Statistica", "minimo della colonna, o riga per riga"},
         {"max", "max(x) / max(x, y)", "Statistica", "massimo della colonna, o riga per riga"},
         {"range", "range(x)", "Statistica", "max − min"},
+        {"iqr", "iqr(x)", "Statistica", "scarto interquartile"},
+        {"mad", "mad(x)", "Statistica", "deviazione assoluta mediana"},
         {"rms", "rms(x)", "Statistica", "valore quadratico medio"},
+        {"skew", "skew(x)", "Statistica", "asimmetria"},
+        {"kurt", "kurt(x)", "Statistica", "curtosi (eccesso)"},
         {"count", "count(x)", "Statistica", "numero di valori non vuoti"},
         {"percentile", "percentile(x, p)", "Statistica", "percentile p (0–100)"},
-        {"first", "first(x)", "Statistica", "primo valore (anche last)"},
+        {"quantile", "quantile(x, q)", "Statistica", "quantile q (0–1)"},
+        {"quartile", "quartile(x, k)", "Statistica", "quartile k (1, 2, 3)"},
+        {"first", "first(x)", "Statistica", "primo valore"},
+        {"last", "last(x)", "Statistica", "ultimo valore"},
+        {"zscore", "zscore(x)", "Statistica", "valori standardizzati (x − media)/dev. std"},
+        {"rank", "rank(x)", "Statistica", "posizione in ordine crescente"},
         {"deriv", "deriv(y, x)", "Analisi", "derivata dy/dx (differenze centrali)"},
         {"integ", "integ(y, x)", "Analisi", "integrale cumulativo (trapezi)"},
         {"trapz", "trapz(y, x)", "Analisi", "integrale totale (trapezi)"},
         {"diff", "diff(y)", "Analisi", "differenze tra righe successive"},
         {"cumsum", "cumsum(y)", "Analisi", "somma cumulativa"},
+        {"cumprod", "cumprod(y)", "Analisi", "prodotto cumulativo"},
+        {"cummean", "cummean(y)", "Analisi", "media cumulativa"},
+        {"cummax", "cummax(y)", "Analisi", "massimo raggiunto finora"},
+        {"cummin", "cummin(y)", "Analisi", "minimo raggiunto finora"},
         {"smooth", "smooth(y, n)", "Analisi", "media mobile su n punti"},
         {"interp", "interp(xn, x, y)", "Analisi", "interpolazione lineare di y(x) in xn"},
         {"norm", "norm(y)", "Analisi", "normalizza al massimo in modulo"},
         {"shift", "shift(y, k)", "Analisi", "sposta di k righe"},
-        {"rev", "rev(y)", "Analisi", "ordine inverso (anche sort)"},
+        {"rev", "rev(y)", "Analisi", "ordine inverso"},
+        {"sort", "sort(y)", "Analisi", "valori in ordine crescente"},
         {"if", "if(cond, a, b)", "Logica", "a dove cond è vera, altrimenti b"},
         {"isnan", "isnan(x)", "Logica", "1 dove la cella è vuota"},
         {"to", "to(x, \"unità\")", "Unità", "converte nell'unità indicata"},

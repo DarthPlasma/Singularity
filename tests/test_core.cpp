@@ -404,6 +404,67 @@ static void testLocale() {
     std::setlocale(LC_ALL, "C");
 }
 
+// The standard functions added to formulas: values, and units where they keep one.
+static void testMoreFunctions() {
+    auto run = [](const char* f, const char* unitA = "") {
+        sing::Worksheet w;
+        w.addColumn(sing::ColumnRole::X, "x", unitA).data = {1, 2, 2, 4, 5};
+        w.addColumn(sing::ColumnRole::Y, "y").data = {0.5, -1.5, 2.25, 3, 10};
+        w.addColumn().formula = f;
+        w.recalc();
+        const sing::Column& c = w.columns[2];
+        if (!c.formulaError.empty()) std::printf("  %s: %s\n", f, c.formulaError.c_str());
+        return c;
+    };
+    auto first = [&](const char* f) {
+        const sing::Column& c = run(f);
+        return c.data.empty() ? std::nan("") : c.data[0];
+    };
+    NEAR(first("prod(A)"), 80, 1e-12);
+    NEAR(first("sumsq(A)"), 50, 1e-12);
+    NEAR(first("geomean(A)"), std::pow(80.0, 0.2), 1e-12);
+    NEAR(first("harmean(A)"), 5 / (1 + 0.5 + 0.5 + 0.25 + 0.2), 1e-12);
+    NEAR(first("mode(A)"), 2, 1e-12);
+    NEAR(first("stdp(A)"), std::sqrt(2.16), 1e-12);
+    NEAR(first("varp(A)"), 2.16, 1e-12);
+    NEAR(first("quantile(A, 0.5)"), 2, 1e-12);
+    NEAR(first("quartile(A, 2)"), 2, 1e-12);
+    NEAR(first("iqr(A)"), 2, 1e-12);
+    NEAR(first("cv(A)"), 100 * std::sqrt(2.7) / 2.8, 1e-12);
+    NEAR(first("fact(5)"), 120, 1e-12);
+    NEAR(first("comb(5, 2)"), 10, 1e-12);
+    NEAR(first("perm(5, 2)"), 20, 1e-12);
+    NEAR(first("gcd(12, 18) + lcm(4, 6)"), 18, 1e-12);
+    NEAR(first("logn(8, 2)"), 3, 1e-12);
+    NEAR(first("exp10(2)"), 100, 1e-12);
+    NEAR(first("sind(30) + cosd(60)"), 1, 1e-12);
+    NEAR(first("atand(1)"), 45, 1e-12);
+    NEAR(first("cot(1)"), 1 / std::tan(1.0), 1e-12);
+    NEAR(first("signif(123456, 2)"), 120000, 1e-12);
+    NEAR(first("logistic(0)"), 0.5, 1e-12);
+    const sing::Column& tr = run("trunc(B)");
+    CHECK(tr.data.size() == 5 && tr.data[1] == -1 && tr.data[2] == 2);
+    const sing::Column& fr = run("frac(B)");
+    NEAR(fr.data[2], 0.25, 1e-12);
+    const sing::Column& cl = run("clip(B, 0, 3)");
+    CHECK(cl.data[1] == 0 && cl.data[4] == 3 && cl.data[0] == 0.5);
+    const sing::Column& cm = run("cummax(B)");
+    CHECK(cm.data[1] == 0.5 && cm.data[4] == 10);
+    const sing::Column& cp = run("cumprod(A)");
+    CHECK(cp.data[4] == 80);
+    const sing::Column& rk = run("rank(A)");
+    CHECK(rk.data[0] == 1 && rk.data[1] == 2.5 && rk.data[4] == 5);
+    const sing::Column& z = run("zscore(A)");
+    NEAR(z.data[4], (5 - 2.8) / std::sqrt(2.7), 1e-12);
+    const sing::Column& nn = run("if(A > 3, nan, A)");
+    CHECK(std::isnan(nn.data[3]) && nn.data[0] == 1);
+    // units: kept by trunc, clip, cummax, iqr; squared by sqr and sumsq
+    EQ(run("trunc(A)", "mV").unit, "mV");
+    EQ(run("sqr(A)", "mV").unit, "mV^2");
+    EQ(run("sumsq(A)", "mA").unit, "mA^2");
+    EQ(run("iqr(A)", "s").unit, "s");
+}
+
 int main() {
     std::printf("Unità\n");
     testUnits();
@@ -421,6 +482,8 @@ int main() {
     testVolt();
     std::printf("Statistica\n");
     testStats();
+    std::printf("Funzioni standard nelle formule\n");
+    testMoreFunctions();
     std::printf("Cinetica (Tafel, Butler-Volmer)\n");
     testKinetics();
     std::printf("Localizzazione di sistema\n");
