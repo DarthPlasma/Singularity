@@ -156,6 +156,7 @@ void writeGraph(QTextStream& out, const Project& p, const GraphSpec& g) {
             else
                 out << "sheet " << (w ? "\"" + QString::fromStdString(w->name) + "\"" : QString("(missing)")) << " x "
                     << colName(s.xCol) << " y " << colName(s.yCol) << (s.errCol ? " err " + colName(s.errCol) : QString());
+            if (s.firstRow || s.lastRow) out << ", rows " << s.firstRow << ".." << s.lastRow;
             out << (s.y2 ? ", right axis" : "") << (s.negateY ? ", -y" : "") << "\n";
         }
     }

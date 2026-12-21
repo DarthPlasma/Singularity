@@ -24,6 +24,7 @@ struct SeriesSpec {
     quint64 xCol = 0;   // 0 = row index
     quint64 yCol = 0;
     quint64 errCol = 0;
+    int firstRow = 0, lastRow = 0;  // rows drawn, from 1; 0 = from the first, to the last
     QVector<double> x, y, err;
 
     QString name;  // empty = column name

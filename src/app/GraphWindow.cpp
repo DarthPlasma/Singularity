@@ -1,14 +1,11 @@
 #include "app/Lang.h"
 #include "app/GraphWindow.h"
 
-#include <QFileDialog>
-#include <QFileInfo>
 #include <QLabel>
-#include <QMessageBox>
-#include <QSettings>
 #include <QVBoxLayout>
 
 #include "app/Dialogs.h"
+#include "app/PlotDialogs.h"
 
 GraphWindow::GraphWindow(Project* p, quint64 id, QWidget* parent) : QWidget(parent), project_(p), id_(id) {
     plot_ = new PlotWidget(this);
@@ -23,7 +20,8 @@ GraphWindow::GraphWindow(Project* p, quint64 id, QWidget* parent) : QWidget(pare
     lay->addWidget(status_);
     connect(plot_, &PlotWidget::hover, status_, &QLabel::setText);
     connect(plot_, &PlotWidget::edited, this, [this] { project_->setModified(); });
-    connect(plot_, &PlotWidget::propertiesRequested, this, &GraphWindow::properties);
+    connect(plot_, &PlotWidget::propertiesRequested, this, [this](int l) { properties(l); });
+    connect(plot_, &PlotWidget::addSeriesRequested, this, [this](int l) { properties(l, true); });
     connect(plot_, &PlotWidget::exportRequested, this, &GraphWindow::exportImage);
     connect(p, &Project::sheetChanged, plot_, [this] { plot_->update(); });
     connect(p, &Project::graphChanged, plot_, [this](quint64 g) {
@@ -32,30 +30,19 @@ GraphWindow::GraphWindow(Project* p, quint64 id, QWidget* parent) : QWidget(pare
             plot_->update();
         }
     });
-    status_->setText(tx("Rotella: zoom · trascina: sposta · Maiusc+trascina: zoom su un rettangolo · doppio clic: scala automatica"));
+    status_->setText(tx("Rotella: zoom (su un asse: solo quello) · trascina: sposta · Maiusc+trascina: zoom su un rettangolo · doppio clic: scala automatica"));
 }
 
-void GraphWindow::properties(int layer) {
+void GraphWindow::properties(int layer, bool addSeries) {
     GraphSpec* g = graph();
     if (!g) return;
-    GraphPropertiesDialog dlg(*g, layer, this);
+    GraphPropertiesDialog dlg(*g, layer, project_, plot_, this);
+    if (addSeries) dlg.addSeries();
     if (dlg.exec() != QDialog::Accepted) return;
     *g = dlg.graph();
     project_->notifyGraph(id_);
 }
 
 void GraphWindow::exportImage() {
-    GraphSpec* g = graph();
-    if (!g) return;
-    QSettings st;
-    QString dir = st.value("exportDir").toString();
-    QString sel;
-    QString path = QFileDialog::getSaveFileName(this, tx("Esporta grafico"), dir + "/" + g->name + ".png",
-                                                tx("PNG (*.png);;SVG (*.svg);;PDF (*.pdf);;JPEG (*.jpg)"), &sel);
-    if (path.isEmpty()) return;
-    if (QFileInfo(path).suffix().isEmpty()) path += sel.contains("svg") ? ".svg" : sel.contains("pdf") ? ".pdf" : sel.contains("jpg") ? ".jpg" : ".png";
-    st.setValue("exportDir", QFileInfo(path).absolutePath());
-    QString err;
-    int w = std::max(plot_->width(), 640), h = std::max(plot_->height(), 480);
-    if (!plot_->exportTo(path, w, h, &err)) QMessageBox::warning(this, tx("Esporta grafico"), err);
+    if (GraphSpec* g = graph()) ExportDialog::run(plot_, g->name, this);
 }

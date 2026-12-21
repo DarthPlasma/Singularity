@@ -25,6 +25,7 @@
 #include <cmath>
 
 #include "app/MainWindow.h"
+#include "app/PlotDialogs.h"
 #include "app/PlotWidget.h"
 
 using sing::Column;
@@ -184,9 +185,7 @@ VoltWindow::VoltWindow(MainWindow* mw, quint64 sheetId, QWidget* parent)
     connect(plot_, &PlotWidget::pointPicked, this, [this](int, double x, double y) { addAnchor(x, y); });
     connect(plot_, &PlotWidget::hover, mw_, &MainWindow::status);
     connect(plot_, &PlotWidget::exportRequested, this, [this] {
-        QString path = QFileDialog::getSaveFileName(this, tx("Esporta grafico"), "voltammetria.png",
-                                                    tx("PNG (*.png);;SVG (*.svg);;PDF (*.pdf);;JPEG (*.jpg)"));
-        if (!path.isEmpty()) plot_->exportTo(path, std::max(plot_->width(), 640), std::max(plot_->height(), 480));
+        ExportDialog::run(plot_, "voltammetria", this);
     });
     connect(undoPt, &QPushButton::clicked, this, [this] {
         if (ax_.empty()) return;

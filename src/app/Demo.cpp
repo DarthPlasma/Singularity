@@ -1,6 +1,14 @@
 #include "app/Demo.h"
+#include "app/PlotDialogs.h"
+#include "app/PlotWidget.h"
 
 #include <cstdio>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QMouseEvent>
+#include <QWheelEvent>
+#include <array>
 #include <QPainter>
 #include <QMenu>
 #include <QMenuBar>
@@ -134,6 +142,114 @@ void run(MainWindow& mw, const QString& dir, const QString& dataDir) {
         g->parentWidget()->move(765, 0);
     }
     shot(mw, dir, "1-foglio-unita");
+
+    // --- the graph: zoom of one axis, series added, rows, exported images
+    if (g) {
+        PlotWidget* pl = g->plot();
+        auto wheel = [&](PlotWidget::Part part, int delta) {
+            const QPointF at = part == PlotWidget::All ? QRectF(pl->rect()).center() : pl->axisRect(0, part).center();
+            QMouseEvent mv(QEvent::MouseMove, at, pl->mapToGlobal(at), Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+            QApplication::sendEvent(pl, &mv);
+            QWheelEvent we(at, pl->mapToGlobal(at), {}, {0, delta}, Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+            QApplication::sendEvent(pl, &we);
+            settle();
+        };
+        auto ranges = [&] {
+            std::array<double, 6> r{};
+            for (int k = 0; k < 3; ++k) pl->shownRange(0, k, r[2 * k], r[2 * k + 1]);
+            return r;
+        };
+        bool good = true;
+        const PlotWidget::Part parts[] = {PlotWidget::X, PlotWidget::Y, PlotWidget::Y2};
+        for (int k = 0; k < 3; ++k) {
+            pl->autoscale();
+            settle();
+            const auto a = ranges();
+            wheel(parts[k], 240);
+            const auto b = ranges();
+            for (int j = 0; j < 3; ++j) {
+                const bool same = a[2 * j] == b[2 * j] && a[2 * j + 1] == b[2 * j + 1];
+                const bool in = b[2 * j + 1] - b[2 * j] < a[2 * j + 1] - a[2 * j];
+                good = good && (j == k ? in : same);
+            }
+            wheel(parts[k], -240);
+            const auto c = ranges();
+            good = good && std::fabs((c[2 * k + 1] - c[2 * k]) / (a[2 * k + 1] - a[2 * k]) - 1) < 1e-6;
+            if (k == 0) shot(mw, dir, "19-zoom-asse");
+        }
+        pl->autoscale();
+        settle();
+        const auto a = ranges();
+        wheel(PlotWidget::All, 240);
+        const auto b = ranges();
+        for (int j = 0; j < 3; ++j) good = good && b[2 * j + 1] - b[2 * j] < a[2 * j + 1] - a[2 * j];
+        // same scale on X and Y: one axis alone leaves the other as it was shown
+        LayerSpec& L = g->graph()->layers[0];
+        L.equalAspect = true;
+        pl->autoscale();
+        settle();
+        const auto e = ranges();
+        wheel(PlotWidget::X, 240);
+        const auto f = ranges();
+        good = good && !L.equalAspect && e[2] == f[2] && e[3] == f[3] && f[1] - f[0] < e[1] - e[0];
+        pl->autoscale();
+        settle();
+        std::printf("[demo] zoom di un asse: %s\n", good ? "ok" : "ERRORE");
+
+        // a series added, then only some rows of it
+        const GraphSpec before = *g->graph();
+        GraphPropertiesDialog dlg(before, 0, p, pl, &mw);
+        dlg.addSeries();
+        dlg.show();
+        settle();
+        dlg.grab().save(QDir(dir).filePath("20-proprieta-grafico.png"));
+        SeriesSpec s = dlg.graph().layers[0].series.last();
+        good = dlg.graph().layers[0].series.size() == 3 && s.sheet == w->id && s.yCol != before.layers[0].series[0].yCol &&
+               s.yCol != before.layers[0].series[1].yCol && s.xCol == w->columns[0].id && s.width == 1.5 && s.inLegend;
+        // the series there were are as before
+        GraphSpec same = dlg.graph();
+        same.layers[0].series.removeLast();
+        good = good && toJson(same)["layers"].toArray()[0].toObject()["series"] == toJson(before)["layers"].toArray()[0].toObject()["series"];
+        dlg.close();
+        g->graph()->layers[0].series = {before.layers[0].series[0]};
+        g->graph()->layers[0].series[0].firstRow = 3;
+        g->graph()->layers[0].series[0].lastRow = 5;
+        const GraphSpec back = graphFromJson(toJson(*g->graph()));
+        good = good && back.layers[0].series[0].firstRow == 3 && back.layers[0].series[0].lastRow == 5;
+        pl->autoscale();
+        settle();
+        const auto r = ranges();
+        good = good && r[0] <= w->columns[0].data[2] && r[1] >= w->columns[0].data[4] && r[1] < w->columns[0].data.back() &&
+               r[1] - r[0] < 2 * (w->columns[0].data[4] - w->columns[0].data[2]);
+        std::printf("[demo] serie e righe: %s\n", good ? "ok" : "ERRORE");
+        if (!good) std::printf("  y %llu, x %g..%g, dati %g..%g di %g\n", static_cast<unsigned long long>(s.yCol), r[0], r[1], w->columns[0].data[2], w->columns[0].data[4], w->columns[0].data.back());
+        *g->graph() = before;
+        p->notifyGraph(before.id);
+        settle();
+
+        // 8 x 6 cm at 600 dpi
+        ExportDialog ex(pl, &mw);
+        ex.show();
+        settle();
+        ex.grab().save(QDir(dir).filePath("21-esporta-immagine.png"));
+        ex.close();
+        AxisRangeDialog ax(pl, 0, &mw);
+        ax.show();
+        settle();
+        ax.grab().save(QDir(dir).filePath("22-intervallo-assi.png"));
+        ax.close();
+        good = true;
+        for (const char* ext : {"png", "jpg", "svg", "pdf"}) {
+            const QString file = QDir(dir).filePath(QString("23-esportato.") + ext);
+            good = good && pl->exportTo(file, {8 / 2.54 * 96, 6 / 2.54 * 96}, 600) && QFileInfo(file).size() > 1000;
+            if (ext[0] != 'p' || ext[1] != 'n') continue;
+            const QImage im(file);
+            good = good && im.size() == QSize(1890, 1417) && std::abs(im.dotsPerMeterX() - 23622) <= 1;
+        }
+        good = good && !pl->exportTo(QDir(dir).filePath("manca/x.png"), {100, 100}, 96) &&
+               !pl->exportTo(QDir(dir).filePath("manca/x.pdf"), {100, 100}, 96);
+        std::printf("[demo] immagini esportate: %s\n", good ? "ok" : "ERRORE");
+    }
     if (dataDir.isEmpty()) return;
 
     // --- import dialog: one column left out, rows 11-60

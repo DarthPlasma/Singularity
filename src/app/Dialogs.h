@@ -18,6 +18,9 @@ class QCheckBox;
 class QDoubleSpinBox;
 class QListWidget;
 class QTabWidget;
+class Project;
+class PlotWidget;
+class QPushButton;
 
 class ColumnDialog : public QDialog {
     Q_OBJECT
@@ -84,11 +87,15 @@ private:
 class GraphPropertiesDialog : public QDialog {
     Q_OBJECT
 public:
-    GraphPropertiesDialog(const GraphSpec& g, int layer, QWidget* parent = nullptr);
+    // plot: where the intervals shown now are read, may be null
+    GraphPropertiesDialog(const GraphSpec& g, int layer, const Project* project, const PlotWidget* plot, QWidget* parent = nullptr);
     GraphSpec graph() const { return g_; }
+    void addSeries();  // a column not drawn yet, to be changed with the fields
 
 private:
     GraphSpec g_;
+    const Project* project_;
+    const PlotWidget* plot_;
     int layer_ = 0;
     int series_ = -1;
     bool loading_ = false;
@@ -107,6 +114,12 @@ private:
     QDoubleSpinBox *sWidth_, *sSize_;
     QCheckBox *sY2_, *sNeg_, *sLegend_;
     QPushButton* sColor_;
+    QComboBox *sSheet_, *sX_, *sY_, *sErr_;
+    QSpinBox *sFrom_, *sTo_;
+
+    void fillColumns(quint64 sheet);  // of that sheet, in sX_, sY_ and sErr_
+    QString seriesTitle(const SeriesSpec& s, int index) const;
+    void showInList(int index);
 
     void loadLayer();
     void storeLayer();

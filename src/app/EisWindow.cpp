@@ -29,6 +29,7 @@
 
 #include "app/CircuitEditor.h"
 #include "app/MainWindow.h"
+#include "app/PlotDialogs.h"
 #include "app/PlotWidget.h"
 
 using sing::Column;
@@ -226,9 +227,7 @@ EisWindow::EisWindow(MainWindow* mw, quint64 sheetId, QWidget* parent)
     for (PlotWidget* p : {nyq_, bode_, res_, kkPlot_}) {
         connect(p, &PlotWidget::hover, mw_, &MainWindow::status);
         connect(p, &PlotWidget::exportRequested, this, [this, p] {
-            QString path = QFileDialog::getSaveFileName(this, tx("Esporta grafico"), "impedenza.png",
-                                                        tx("PNG (*.png);;SVG (*.svg);;PDF (*.pdf);;JPEG (*.jpg)"));
-            if (!path.isEmpty()) p->exportTo(path, std::max(p->width(), 640), std::max(p->height(), 480));
+            ExportDialog::run(p, "impedenza", this);
         });
     }
 

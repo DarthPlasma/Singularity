@@ -35,6 +35,7 @@
 #include "app/Settings.h"
 #include "app/Dialogs.h"
 #include "app/GraphWindow.h"
+#include "app/PlotDialogs.h"
 #include "app/WorksheetWindow.h"
 
 using sing::Column;
@@ -282,6 +283,12 @@ void MainWindow::buildMenus() {
     gr->addAction(tx("Aggiungi le colonne selezionate all'ultimo grafico"), this,
                   [this] { plotSelection(static_cast<int>(SeriesStyle::Line), true); });
     gr->addSeparator();
+    gr->addAction(tx("Aggiungi serie…"), this, [this] {
+        if (auto* g = activeGraphWindow()) g->properties(0, true);
+    });
+    gr->addAction(tx("Intervallo degli assi…"), this, [this] {
+        if (auto* g = activeGraphWindow()) AxisRangeDialog(g->plot(), 0, this).exec();
+    });
     gr->addAction(tx("Proprietà del grafico…"), this, [this] {
         if (auto* g = activeGraphWindow()) g->properties(0);
     });

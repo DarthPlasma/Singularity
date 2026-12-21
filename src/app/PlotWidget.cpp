@@ -1,5 +1,6 @@
 #include "app/Lang.h"
 #include "app/Settings.h"
+#include "app/PlotDialogs.h"
 #include "app/PlotWidget.h"
 
 #include <QApplication>
@@ -7,6 +8,7 @@
 #include <QContextMenuEvent>
 #include <QFileInfo>
 #include <QMenu>
+#include <QMetaMethod>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
@@ -240,12 +242,14 @@ void PlotWidget::setGraph(GraphSpec* g) {
 
 void PlotWidget::setPickMode(bool on) {
     pick_ = on;
-    setCursor(on ? Qt::CrossCursor : Qt::ArrowCursor);
+    if (on) setHover(-1, None);
+    showCursor();
 }
 
 void PlotWidget::paintEvent(QPaintEvent*) {
     QPainter p(this);
     render(p, rect());
+    if (hoverPart_ != None) p.fillRect(axisRect(hoverLayer_, static_cast<Part>(hoverPart_)), QColor(31, 119, 180, 28));
     if (drag_ == Drag::Zoom) {
         p.setPen(QPen(QColor(31, 119, 180), 1, Qt::DashLine));
         p.setBrush(QColor(31, 119, 180, 30));
@@ -295,6 +299,12 @@ void PlotWidget::renderLayer(QPainter& p, const QRectF& page, LayerSpec& L, Geo&
                 for (int i = 0; i < item.d.y.size(); ++i) item.d.x.append(i + 1);
         } else if (!provider_ || !provider_(s, item.d)) {
             continue;
+        }
+        if (s.firstRow > 1 || s.lastRow > 0) {
+            for (QVector<double>* v : {&item.d.x, &item.d.y, &item.d.err}) {
+                if (s.lastRow > 0 && v->size() > s.lastRow) v->resize(s.lastRow);
+                if (s.firstRow > 1) v->remove(0, std::min<qsizetype>(s.firstRow - 1, v->size()));
+            }
         }
         if (s.negateY)
             for (double& v : item.d.y) v = -v;
@@ -403,6 +413,7 @@ void PlotWidget::renderLayer(QPainter& p, const QRectF& page, LayerSpec& L, Geo&
             g.x.hi = c + h;
         }
     }
+    g.page = page;
     g.plot = plot;
     g.x.a = plot.left();
     g.x.b = plot.right();
@@ -617,43 +628,55 @@ void PlotWidget::renderLayer(QPainter& p, const QRectF& page, LayerSpec& L, Geo&
 
 // ============================================================== export
 
-QImage PlotWidget::toImage(int w, int h, double scale) {
-    QImage img(static_cast<int>(w * scale), static_cast<int>(h * scale), QImage::Format_ARGB32_Premultiplied);
+QImage PlotWidget::toImage(QSizeF size, double scale) {
+    const QSize px(std::max(1, static_cast<int>(std::lround(size.width() * scale))),
+                   std::max(1, static_cast<int>(std::lround(size.height() * scale))));
+    QImage img(px, QImage::Format_RGB32);  // the page is white: no transparency
+    if (img.isNull()) return img;
     img.setDevicePixelRatio(scale);
     img.fill(Qt::white);
     QPainter p(&img);
-    render(p, QRectF(0, 0, w, h));
+    render(p, QRectF(0, 0, px.width() / scale, px.height() / scale));
     return img;
 }
 
-bool PlotWidget::exportTo(const QString& path, int w, int h, QString* err) {
+bool PlotWidget::exportTo(const QString& path, QSizeF size, double dpi, QString* err) {
+    const double w = size.width(), h = size.height();
+    auto failed = [&] {
+        if (err) *err = tx("Impossibile scrivere ") + path;
+        return false;
+    };
     QString ext = QFileInfo(path).suffix().toLower();
     if (ext == "svg") {
         QSvgGenerator gen;
         gen.setFileName(path);
-        gen.setSize(QSize(w, h));
-        gen.setViewBox(QRect(0, 0, w, h));
+        gen.setResolution(96);
+        gen.setSize(size.toSize());
+        gen.setViewBox(QRectF(0, 0, w, h));
         gen.setTitle(graph_ ? graph_->name : QString());
-        QPainter p(&gen);
+        QPainter p;
+        if (!p.begin(&gen)) return failed();
         render(p, QRectF(0, 0, w, h));
         return true;
     }
     if (ext == "pdf") {
         QPdfWriter pdf(path);
         pdf.setResolution(300);
-        pdf.setPageSize(QPageSize(QSizeF(w * 25.4 / 96.0, h * 25.4 / 96.0), QPageSize::Millimeter));
+        pdf.setPageSize(QPageSize(QSizeF(w * 25.4 / 96.0, h * 25.4 / 96.0), QPageSize::Millimeter, QString(), QPageSize::ExactMatch));
         pdf.setPageMargins(QMarginsF(0, 0, 0, 0));
-        QPainter p(&pdf);
-        double s = pdf.width() / static_cast<double>(w);
+        QPainter p;
+        if (!p.begin(&pdf)) return failed();
+        double s = pdf.width() / w;
         p.scale(s, s);
         render(p, QRectF(0, 0, w, h));
         return true;
     }
-    QImage img = toImage(w, h, 3.0);
-    if (!img.save(path, nullptr, 95)) {
-        if (err) *err = tx("Impossibile scrivere ") + path;
-        return false;
-    }
+    QImage img = toImage(size, dpi / 96);
+    if (img.isNull()) return failed();
+    img.setDevicePixelRatio(1);
+    img.setDotsPerMeterX(static_cast<int>(std::lround(dpi / 0.0254)));
+    img.setDotsPerMeterY(img.dotsPerMeterX());
+    if (!img.save(path, nullptr, ext == "png" ? -1 : 95)) return failed();
     return true;
 }
 
@@ -661,8 +684,59 @@ bool PlotWidget::exportTo(const QString& path, int w, int h, QString* err) {
 
 int PlotWidget::layerAt(QPointF px) const {
     for (int i = 0; i < geo_.size(); ++i)
+        if (geo_[i].plot.contains(px)) return i;
+    for (int i = 0; i < geo_.size(); ++i)
+        if (geo_[i].page.contains(px)) return i;
+    for (int i = 0; i < geo_.size(); ++i)
         if (geo_[i].plot.adjusted(-30, -10, 30, 30).contains(px)) return i;
     return geo_.isEmpty() ? -1 : 0;
+}
+
+QRectF PlotWidget::axisRect(int layer, Part axis) const {
+    if (layer < 0 || layer >= geo_.size()) return {};
+    const Geo& g = geo_[layer];
+    if (axis == X) return QRectF(QPointF(g.plot.left(), g.plot.bottom()), QPointF(g.plot.right(), g.page.bottom()));
+    if (axis == Y) return QRectF(QPointF(g.page.left(), g.plot.top()), QPointF(g.plot.left(), g.plot.bottom()));
+    if (axis == Y2 && g.hasY2) return QRectF(QPointF(g.plot.right(), g.plot.top()), QPointF(g.page.right(), g.plot.bottom()));
+    return {};
+}
+
+int PlotWidget::partAt(QPointF px, int& layer) const {
+    layer = layerAt(px);
+    if (layer < 0 || geo_[layer].plot.contains(px)) return All;
+    for (Part a : {X, Y, Y2})
+        if (axisRect(layer, a).contains(px)) return a;
+    return All;
+}
+
+bool PlotWidget::shownRange(int layer, int axis, double& lo, double& hi) const {
+    if (layer < 0 || layer >= geo_.size() || (axis == 2 && !geo_[layer].hasY2)) return false;
+    const Axis& a = axis == 0 ? geo_[layer].x : axis == 1 ? geo_[layer].y : geo_[layer].y2;
+    lo = a.lo;
+    hi = a.hi;
+    return true;
+}
+
+void PlotWidget::setHover(int layer, int part) {
+    if (part == All) part = None;
+    if (part == None) layer = -1;
+    if (layer == hoverLayer_ && part == hoverPart_) return;
+    hoverLayer_ = layer;
+    hoverPart_ = part;
+    showCursor();
+    update();
+}
+
+void PlotWidget::showCursor() {
+    if (drag_ == Drag::Pan && dragPart_ == All) setCursor(Qt::ClosedHandCursor);
+    else if (pick_) setCursor(Qt::CrossCursor);
+    else if (hoverPart_ == X) setCursor(Qt::SizeHorCursor);
+    else if (hoverPart_ == Y || hoverPart_ == Y2) setCursor(Qt::SizeVerCursor);
+    else setCursor(Qt::ArrowCursor);
+}
+
+void PlotWidget::leaveEvent(QEvent*) {
+    if (drag_ == Drag::None) setHover(-1, None);
 }
 
 bool PlotWidget::toData(int layer, QPointF px, double& x, double& y) const {
@@ -672,17 +746,25 @@ bool PlotWidget::toData(int layer, QPointF px, double& x, double& y) const {
     return true;
 }
 
-void PlotWidget::applyRange(int li, const Geo& g) {
+void PlotWidget::applyRange(int li, const Geo& g, int parts) {
     if (!graph_ || li < 0 || li >= graph_->layers.size()) return;
     LayerSpec& L = graph_->layers[li];
+    for (const Axis* a : {&g.x, &g.y, &g.y2})
+        if (!isFiniteValue(a->lo) || !isFiniteValue(a->hi) || a->lo == a->hi) return;  // zoomed beyond the numbers
+    if (L.equalAspect && parts != All) {
+        // one axis on its own cannot keep the same scale: the other stays as it is shown
+        L.equalAspect = false;
+        parts = All;
+        emit hover(tx("Stessa scala su X e Y disattivata: si riattiva con il tasto destro sul grafico."));
+    }
     auto set = [](AxisSpec& a, const Axis& ax) {
         a.autoRange = false;
         a.min = ax.lo;
         a.max = ax.hi;
     };
-    set(L.x, g.x);
-    set(L.y, g.y);
-    if (g.hasY2) set(L.y2, g.y2);
+    if (parts & X) set(L.x, g.x);
+    if (parts & Y) set(L.y, g.y);
+    if (g.hasY2 && (parts & Y2)) set(L.y2, g.y2);
     update();
     emit edited();
 }
@@ -708,10 +790,11 @@ void PlotWidget::mousePressEvent(QMouseEvent* e) {
         return;
     }
     dragLayer_ = li;
+    dragPart_ = partAt(pos, li);
     dragStart_ = dragNow_ = pos;
     dragGeo_ = geo_[li];
-    drag_ = (e->modifiers() & Qt::ShiftModifier) ? Drag::Zoom : Drag::Pan;
-    if (drag_ == Drag::Pan) setCursor(Qt::ClosedHandCursor);
+    drag_ = (e->modifiers() & Qt::ShiftModifier) && dragPart_ == All ? Drag::Zoom : Drag::Pan;
+    showCursor();
 }
 
 void PlotWidget::mouseMoveEvent(QMouseEvent* e) {
@@ -724,7 +807,13 @@ void PlotWidget::mouseMoveEvent(QMouseEvent* e) {
         t = prefs::inGraph(t);
         emit hover(t);
     }
-    if (drag_ == Drag::None) return;
+    if (drag_ == Drag::None) {
+        int at = -1;
+        const int part = partAt(pos, at);
+        if (!pick_) setHover(at, part);
+        return;
+    }
+    if (pos == dragNow_) return;
     dragNow_ = pos;
     if (drag_ == Drag::Pan) {
         Geo g = dragGeo_;
@@ -739,10 +828,10 @@ void PlotWidget::mouseMoveEvent(QMouseEvent* e) {
                 ax.hi += v0 - v1;
             }
         };
-        shift(g.x, dragStart_.x(), pos.x());
-        shift(g.y, dragStart_.y(), pos.y());
-        if (g.hasY2) shift(g.y2, dragStart_.y(), pos.y());
-        applyRange(dragLayer_, g);
+        if (dragPart_ & X) shift(g.x, dragStart_.x(), pos.x());
+        if (dragPart_ & Y) shift(g.y, dragStart_.y(), pos.y());
+        if (g.hasY2 && (dragPart_ & Y2)) shift(g.y2, dragStart_.y(), pos.y());
+        applyRange(dragLayer_, g, dragPart_);
     } else {
         update();
     }
@@ -765,25 +854,35 @@ void PlotWidget::mouseReleaseEvent(QMouseEvent*) {
         }
     }
     drag_ = Drag::None;
-    setCursor(pick_ ? Qt::CrossCursor : Qt::ArrowCursor);
+    showCursor();
     update();
 }
 
 void PlotWidget::mouseDoubleClickEvent(QMouseEvent* e) {
     if (pick_) return;
-    autoscale(layerAt(e->position()));
+    int li = -1;
+    const int part = partAt(e->position(), li);
+    if (part == All || !graph_ || li < 0) return autoscale(li);
+    LayerSpec& L = graph_->layers[li];
+    (part == X ? L.x : part == Y ? L.y : L.y2).autoRange = true;
+    update();
+    emit edited();
 }
 
 void PlotWidget::wheelEvent(QWheelEvent* e) {
     QPointF pos = e->position();
-    int li = layerAt(pos);
+    int li = -1;
+    int part = partAt(pos, li);
     if (li < 0 || li >= geo_.size()) return;
     double delta = e->angleDelta().y();
     if (delta == 0) delta = e->angleDelta().x();
     if (delta == 0) return;
     double f = std::pow(0.9985, delta);  // < 1 zooms in
     Geo g = geo_[li];
-    bool onlyX = e->modifiers() & Qt::ShiftModifier, onlyY = e->modifiers() & Qt::AltModifier;
+    if (part == All) {
+        if (e->modifiers() & Qt::ShiftModifier) part = X;
+        else if (e->modifiers() & Qt::AltModifier) part = Y | Y2;
+    }
     auto zoom = [f](Axis& ax, double pix) {
         double c = ax.fromPix(pix);
         if (ax.log) {
@@ -795,12 +894,10 @@ void PlotWidget::wheelEvent(QWheelEvent* e) {
             ax.hi = c + (ax.hi - c) * f;
         }
     };
-    if (!onlyY) zoom(g.x, pos.x());
-    if (!onlyX) {
-        zoom(g.y, pos.y());
-        if (g.hasY2) zoom(g.y2, pos.y());
-    }
-    applyRange(li, g);
+    if (part & X) zoom(g.x, pos.x());
+    if (part & Y) zoom(g.y, pos.y());
+    if (g.hasY2 && (part & Y2)) zoom(g.y2, pos.y());
+    applyRange(li, g, part);
     e->accept();
 }
 
@@ -809,11 +906,28 @@ void PlotWidget::contextMenuEvent(QContextMenuEvent* e) {
     QMenu m(this);
     m.addAction(tx("Ridimensiona automaticamente"), this, [this, li] { autoscale(li); });
     m.addAction(tx("Ridimensiona tutti gli strati"), this, [this] { autoscale(-1); });
+    if (graph_ && li >= 0 && li < graph_->layers.size()) {
+        m.addAction(tx("Intervallo degli assi…"), this, [this, li] { AxisRangeDialog(this, li, this).exec(); });
+        QAction* same = m.addAction(tx("Stessa scala su X e Y"));
+        same->setCheckable(true);
+        same->setChecked(graph_->layers[li].equalAspect);
+        connect(same, &QAction::triggered, this, [this, li](bool on) {
+            LayerSpec& L = graph_->layers[li];
+            L.equalAspect = on;
+            if (on) L.x.autoRange = L.y.autoRange = true;
+            update();
+            emit edited();
+        });
+    }
     m.addSeparator();
-    m.addAction(tx("Proprietà del grafico…"), this, [this, li] { emit propertiesRequested(std::max(li, 0)); });
+    // only the graphs of the project have these: an analysis draws its own
+    if (isSignalConnected(QMetaMethod::fromSignal(&PlotWidget::addSeriesRequested)))
+        m.addAction(tx("Aggiungi serie…"), this, [this, li] { emit addSeriesRequested(std::max(li, 0)); });
+    if (isSignalConnected(QMetaMethod::fromSignal(&PlotWidget::propertiesRequested)))
+        m.addAction(tx("Proprietà del grafico…"), this, [this, li] { emit propertiesRequested(std::max(li, 0)); });
     m.addAction(tx("Esporta immagine…"), this, [this] { emit exportRequested(); });
     m.addAction(tx("Copia immagine"), this, [this] {
-        QApplication::clipboard()->setImage(toImage(width(), height(), 2.0));
+        QApplication::clipboard()->setImage(toImage(size(), 2.0));
     });
     m.exec(e->globalPos());
 }

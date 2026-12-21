@@ -25,8 +25,10 @@
 #include <QTableWidget>
 #include <QTextBrowser>
 #include <QVBoxLayout>
+#include <algorithm>
 #include <cmath>
 
+#include "app/PlotWidget.h"
 #include "app/Project.h"
 #include "core/expr.h"
 
@@ -649,10 +651,11 @@ namespace {
 QString numText(double v) { return QString::number(v, 'g', 8); }
 }
 
-GraphPropertiesDialog::GraphPropertiesDialog(const GraphSpec& g, int layer, QWidget* parent)
-    : QDialog(parent), g_(g), layer_(std::clamp(layer, 0, static_cast<int>(g.layers.size()) - 1)) {
+GraphPropertiesDialog::GraphPropertiesDialog(const GraphSpec& g, int layer, const Project* project, const PlotWidget* plot,
+                                             QWidget* parent)
+    : QDialog(parent), g_(g), project_(project), plot_(plot), layer_(std::clamp(layer, 0, static_cast<int>(g.layers.size()) - 1)) {
     setWindowTitle(tx("Proprietà del grafico — ") + g.name);
-    resize(720, 560);
+    resize(760, 720);
     layerBox_ = new QComboBox;
     for (int i = 0; i < g_.layers.size(); ++i)
         layerBox_->addItem(QString(tx("Strato %1%2")).arg(i + 1).arg(g_.layers[i].title.isEmpty() ? "" : " — " + g_.layers[i].title));
@@ -685,10 +688,8 @@ GraphPropertiesDialog::GraphPropertiesDialog(const GraphSpec& g, int layer, QWid
         grid->addWidget(a.max, k + 1, 4);
         grid->addWidget(a.log, k + 1, 5);
         grid->addWidget(a.rev, k + 1, 6);
-        connect(a.autoR, &QCheckBox::toggled, this, [a](bool on) {
-            a.min->setEnabled(!on);
-            a.max->setEnabled(!on);
-        });
+        // writing an interval is enough to use it
+        for (QLineEdit* e : {a.min, a.max}) connect(e, &QLineEdit::textEdited, this, [a] { a.autoR->setChecked(false); });
     }
     equal_ = new QCheckBox(tx("Stessa scala su X e Y (Nyquist)"));
     legend_ = new QCheckBox(tx("Legenda"));
@@ -727,7 +728,55 @@ GraphPropertiesDialog::GraphPropertiesDialog(const GraphSpec& g, int layer, QWid
             loadSeries();
         }
     });
+    sSheet_ = new QComboBox;
+    sX_ = new QComboBox;
+    sY_ = new QComboBox;
+    sErr_ = new QComboBox;
+    for (QComboBox* c : {sSheet_, sX_, sY_, sErr_}) c->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    for (const auto& w : project_->sheets) sSheet_->addItem(qs(w->name), QVariant::fromValue(w->id));
+    sFrom_ = new QSpinBox;
+    sTo_ = new QSpinBox;
+    for (QSpinBox* b : {sFrom_, sTo_}) {
+        b->setRange(0, 100000000);
+        b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    }
+    sFrom_->setSpecialValueText(tx("prima"));
+    sTo_->setSpecialValueText(tx("ultima"));
+    auto* rowsLay = new QHBoxLayout;
+    rowsLay->addWidget(sFrom_);
+    rowsLay->addWidget(new QLabel("–"));
+    rowsLay->addWidget(sTo_);
+    connect(sSheet_, &QComboBox::activated, this, [this] {
+        if (series_ < 0) return;
+        SeriesSpec& s = g_.layers[layer_].series[series_];
+        const quint64 id = sSheet_->currentData().toULongLong();
+        if (id == s.sheet) return;
+        s.sheet = id;
+        s.xCol = s.yCol = s.errCol = 0;
+        if (const sing::Worksheet* w = project_->sheet(id))
+            for (size_t c = 0; c < w->columns.size(); ++c)
+                if (w->columns[c].kind == ColumnKind::Number && w->columns[c].role == ColumnRole::Y) {
+                    s.yCol = w->columns[c].id;
+                    const int x = w->xFor(static_cast<int>(c));
+                    s.xCol = x >= 0 ? w->columns[static_cast<size_t>(x)].id : 0;
+                    break;
+                }
+        loadSeries();
+        storeSeries();
+        showInList(series_);
+    });
+    for (QComboBox* c : {sX_, sY_, sErr_})
+        connect(c, &QComboBox::activated, this, [this] {
+            storeSeries();
+            showInList(series_);
+        });
     auto* sf = new QFormLayout;
+    sf->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
+    sf->addRow(tx("Foglio:"), sSheet_);
+    sf->addRow("X:", sX_);
+    sf->addRow("Y:", sY_);
+    sf->addRow(tx("Errore:"), sErr_);
+    sf->addRow(tx("Righe, da – a:"), rowsLay);
     sf->addRow(tx("Nome:"), sName_);
     sf->addRow(tx("Stile:"), sStyle_);
     sf->addRow(tx("Colore:"), sColor_);
@@ -738,10 +787,16 @@ GraphPropertiesDialog::GraphPropertiesDialog(const GraphSpec& g, int layer, QWid
     sf->addRow("", sY2_);
     sf->addRow("", sNeg_);
     sf->addRow("", sLegend_);
+    auto* add = new QPushButton(tx("Aggiungi serie"));
+    add->setEnabled(!project_->sheets.empty());
+    connect(add, &QPushButton::clicked, this, &GraphPropertiesDialog::addSeries);
     auto* remove = new QPushButton(tx("Rimuovi serie"));
-    sf->addRow("", remove);
+    auto* ll = new QVBoxLayout;
+    ll->addWidget(seriesList_, 1);
+    ll->addWidget(add);
+    ll->addWidget(remove);
     auto* sl = new QHBoxLayout(sbox);
-    sl->addWidget(seriesList_);
+    sl->addLayout(ll);
     sl->addLayout(sf, 1);
     connect(remove, &QPushButton::clicked, this, [this] {
         if (series_ < 0) return;
@@ -792,10 +847,10 @@ void GraphPropertiesDialog::loadLayer() {
     for (int k = 0; k < 3; ++k) {
         ax_[k].title->setText(specs[k]->title);
         ax_[k].autoR->setChecked(specs[k]->autoRange);
-        ax_[k].min->setText(numText(specs[k]->min));
-        ax_[k].max->setText(numText(specs[k]->max));
-        ax_[k].min->setEnabled(!specs[k]->autoRange);
-        ax_[k].max->setEnabled(!specs[k]->autoRange);
+        double lo = specs[k]->min, hi = specs[k]->max;
+        if (plot_ && specs[k]->autoRange) plot_->shownRange(layer_, k, lo, hi);
+        ax_[k].min->setText(prefs::inGraph(numText(lo)));
+        ax_[k].max->setText(prefs::inGraph(numText(hi)));
         ax_[k].log->setChecked(specs[k]->log);
         ax_[k].rev->setChecked(specs[k]->reversed);
     }
@@ -804,20 +859,84 @@ void GraphPropertiesDialog::loadLayer() {
     grid_->setChecked(L.grid);
     seriesList_->clear();
     for (int i = 0; i < L.series.size(); ++i) {
-        const SeriesSpec& s = L.series[i];
-        QString n = s.name.isEmpty() ? QString(tx("Serie %1")).arg(i + 1) : s.name;
-        auto* it = new QListWidgetItem(n);
-        QPixmap pm(14, 14);
-        pm.fill(s.color);
-        it->setIcon(QIcon(pm));
-        seriesList_->addItem(it);
+        seriesList_->addItem(new QListWidgetItem);
+        showInList(i);
     }
+    // still loading: the fields hold another series, not to be stored in this one
+    series_ = L.series.isEmpty() ? -1 : std::clamp(series_, 0, static_cast<int>(L.series.size()) - 1);
+    seriesList_->setCurrentRow(series_);
     loading_ = false;
-    if (!L.series.isEmpty()) {
-        series_ = std::clamp(series_, 0, static_cast<int>(L.series.size()) - 1);
-        seriesList_->setCurrentRow(series_);
-    }
     loadSeries();
+}
+
+QString GraphPropertiesDialog::seriesTitle(const SeriesSpec& s, int index) const {
+    if (!s.name.isEmpty()) return s.name;
+    if (const sing::Worksheet* w = s.sheet ? project_->sheet(s.sheet) : nullptr)
+        if (const Column* c = w->byId(s.yCol)) return qs(w->name) + " · " + qs(c->displayName());
+    return QString(tx("Serie %1")).arg(index + 1);
+}
+
+void GraphPropertiesDialog::showInList(int i) {
+    const SeriesSpec& s = g_.layers[layer_].series[i];
+    QPixmap pm(14, 14);
+    pm.fill(s.color);
+    seriesList_->item(i)->setText(seriesTitle(s, i));
+    seriesList_->item(i)->setToolTip(seriesTitle(s, i));
+    seriesList_->item(i)->setIcon(QIcon(pm));
+}
+
+void GraphPropertiesDialog::addSeries() {
+    storeSeries();
+    storeLayer();
+    LayerSpec& L = g_.layers[layer_];
+    SeriesSpec s;
+    if (series_ >= 0 && series_ < L.series.size()) s = L.series[series_];
+    const SeriesStyle style = s.style;
+    const quint64 near = s.sheet;
+    s = SeriesSpec{};
+    s.style = style;
+    // the first Y column not drawn yet, looking in the sheet of the current series first
+    auto drawn = [&](quint64 sheet, quint64 col) {
+        return std::any_of(L.series.begin(), L.series.end(), [&](const SeriesSpec& o) { return o.sheet == sheet && o.yCol == col; });
+    };
+    std::vector<const sing::Worksheet*> sheets;
+    for (const auto& w : project_->sheets) sheets.insert(w->id == near ? sheets.begin() : sheets.end(), w.get());
+    for (bool repeat : {false, true})
+        for (const sing::Worksheet* w : sheets)
+            for (size_t c = 0; c < w->columns.size() && !s.sheet; ++c) {
+                const Column& col = w->columns[c];
+                if (col.kind != ColumnKind::Number || col.role != ColumnRole::Y || col.data.empty()) continue;
+                if (!repeat && drawn(w->id, col.id)) continue;
+                s.sheet = w->id;
+                s.yCol = col.id;
+                const int x = w->xFor(static_cast<int>(c));
+                s.xCol = x >= 0 ? w->columns[static_cast<size_t>(x)].id : 0;
+            }
+    if (!s.sheet) {
+        QMessageBox::information(this, windowTitle(), tx("Nessun foglio ha una colonna Y con dei numeri da disegnare."));
+        return;
+    }
+    const int n = static_cast<int>(L.series.size());
+    s.color = seriesColor(n);
+    s.symbol = static_cast<SymbolShape>(n % 6);
+    L.series.append(s);
+    if (n == 1) L.legend = true;
+    series_ = n;
+    loadLayer();
+}
+
+void GraphPropertiesDialog::fillColumns(quint64 sheet) {
+    const sing::Worksheet* w = sheet ? project_->sheet(sheet) : nullptr;
+    for (QComboBox* c : {sX_, sY_, sErr_}) c->clear();
+    sX_->addItem(tx("numero di riga"), QVariant::fromValue<quint64>(0));
+    sErr_->addItem(tx("nessuno"), QVariant::fromValue<quint64>(0));
+    if (!w) return;
+    for (const Column& c : w->columns) {
+        if (c.kind != ColumnKind::Number) continue;
+        const QString t = qs(c.name) + (c.longName.empty() ? QString() : " — " + qs(c.longName)) +
+                          (c.unit.empty() ? QString() : " (" + qs(c.unit) + ")");
+        for (QComboBox* b : {sX_, sY_, sErr_}) b->addItem(t, QVariant::fromValue(c.id));
+    }
 }
 
 void GraphPropertiesDialog::storeLayer() {
@@ -842,10 +961,24 @@ void GraphPropertiesDialog::storeLayer() {
 
 void GraphPropertiesDialog::loadSeries() {
     bool on = series_ >= 0 && series_ < g_.layers[layer_].series.size();
-    for (QWidget* w : std::initializer_list<QWidget*>{sName_, sStyle_, sSymbol_, sPen_, sWidth_, sSize_, sY2_, sNeg_, sLegend_, sColor_})
+    for (QWidget* w : std::initializer_list<QWidget*>{sName_, sStyle_, sSymbol_, sPen_, sWidth_, sSize_, sY2_, sNeg_, sLegend_, sColor_, sFrom_, sTo_})
         w->setEnabled(on);
-    if (!on) return;
+    // the series of an analysis carry their own numbers
+    const bool own = !on || g_.layers[layer_].series[series_].sheet == 0;
+    for (QWidget* w : std::initializer_list<QWidget*>{sSheet_, sX_, sY_, sErr_}) w->setEnabled(!own);
+    if (!on) {
+        fillColumns(0);
+        sSheet_->setCurrentIndex(-1);
+        return;
+    }
     const SeriesSpec& s = g_.layers[layer_].series[series_];
+    fillColumns(s.sheet);
+    sSheet_->setCurrentIndex(own ? -1 : sSheet_->findData(QVariant::fromValue(s.sheet)));
+    sX_->setCurrentIndex(own ? -1 : sX_->findData(QVariant::fromValue(s.xCol)));
+    sY_->setCurrentIndex(own ? -1 : sY_->findData(QVariant::fromValue(s.yCol)));
+    sErr_->setCurrentIndex(own ? -1 : sErr_->findData(QVariant::fromValue(s.errCol)));
+    sFrom_->setValue(s.firstRow);
+    sTo_->setValue(s.lastRow);
     sName_->setText(s.name);
     sStyle_->setCurrentIndex(static_cast<int>(s.style));
     sSymbol_->setCurrentIndex(static_cast<int>(s.symbol));
@@ -861,6 +994,15 @@ void GraphPropertiesDialog::loadSeries() {
 void GraphPropertiesDialog::storeSeries() {
     if (series_ < 0 || series_ >= g_.layers[layer_].series.size()) return;
     SeriesSpec& s = g_.layers[layer_].series[series_];
+    // a column that is gone has no entry: the series keeps it
+    if (s.sheet) {
+        if (sX_->currentIndex() >= 0) s.xCol = sX_->currentData().toULongLong();
+        if (sY_->currentIndex() >= 0) s.yCol = sY_->currentData().toULongLong();
+        if (sErr_->currentIndex() >= 0) s.errCol = sErr_->currentData().toULongLong();
+    }
+    s.firstRow = sFrom_->value();
+    s.lastRow = sTo_->value();
+    if (s.lastRow && s.firstRow > s.lastRow) std::swap(s.firstRow, s.lastRow);
     s.name = sName_->text();
     s.style = static_cast<SeriesStyle>(sStyle_->currentIndex());
     s.symbol = static_cast<SymbolShape>(sSymbol_->currentIndex());

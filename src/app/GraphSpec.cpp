@@ -53,6 +53,8 @@ QJsonObject toJson(const GraphSpec& g) {
                           {"x", QString::number(s.xCol)},
                           {"y", QString::number(s.yCol)},
                           {"err", QString::number(s.errCol)},
+                          {"from", s.firstRow},
+                          {"to", s.lastRow},
                           {"name", s.name},
                           {"style", static_cast<int>(s.style)},
                           {"color", s.color.name(QColor::HexArgb)},
@@ -109,6 +111,8 @@ GraphSpec graphFromJson(const QJsonObject& o) {
             s.xCol = so["x"].toString().toULongLong();
             s.yCol = so["y"].toString().toULongLong();
             s.errCol = so["err"].toString().toULongLong();
+            s.firstRow = so["from"].toInt();
+            s.lastRow = so["to"].toInt();
             s.name = so["name"].toString();
             s.style = static_cast<SeriesStyle>(so["style"].toInt());
             s.color = QColor(so["color"].toString());

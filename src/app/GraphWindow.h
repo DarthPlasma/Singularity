@@ -16,7 +16,7 @@ public:
     GraphSpec* graph() const { return project_->graph(id_); }
     PlotWidget* plot() const { return plot_; }
 
-    void properties(int layer = 0);
+    void properties(int layer = 0, bool addSeries = false);
     void exportImage();
 
 private:
