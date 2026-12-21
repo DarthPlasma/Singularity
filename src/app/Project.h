@@ -1,9 +1,11 @@
-// Project: worksheets and graphs, undo per worksheet, .sgp JSON files.
+// Project: worksheets, graphs and analyses, undo per worksheet, .sgp JSON files.
 #pragma once
 
+#include <QJsonObject>
 #include <QObject>
 #include <QString>
 #include <map>
+#include <set>
 #include <memory>
 #include <vector>
 
@@ -11,23 +13,39 @@
 #include "app/PlotWidget.h"
 #include "core/worksheet.h"
 
+// An impedance or voltammetry analysis: its choices, as its window gives them.
+struct AnalysisSpec {
+    quint64 id = 0;
+    QString kind;  // "eis", "volt"
+    QString name;
+    QJsonObject state;
+};
+
 class Project : public QObject {
     Q_OBJECT
 public:
-    explicit Project(QObject* parent = nullptr) : QObject(parent) {}
+    explicit Project(QObject* parent = nullptr);
 
     std::vector<std::shared_ptr<sing::Worksheet>> sheets;
     std::vector<std::shared_ptr<GraphSpec>> graphs;
+    std::vector<std::shared_ptr<AnalysisSpec>> analyses;
     QString filePath;
 
-    sing::Worksheet* sheet(quint64 id) const;
+    sing::Worksheet* sheet(quint64 id) const;  // the constants sheet too
+    // The constants sheet: name, value, unit; always there, three fixed columns.
+    sing::Worksheet* constantsSheet() const { return constants_.get(); }
+    bool isConstants(quint64 id) const { return constants_->id == id; }
+    const sing::ConstantTable& constants() const { return *table_; }
     GraphSpec* graph(quint64 id) const;
+    AnalysisSpec* analysis(quint64 id) const;
     sing::Worksheet* addSheet(const QString& baseName = "Foglio");
     GraphSpec* addGraph(const QString& baseName = "Grafico");
+    AnalysisSpec* addAnalysis(const QString& kind, const QString& baseName);
+    void removeAnalysis(quint64 id);
     void removeSheet(quint64 id);
     void removeGraph(quint64 id);
     QString uniqueName(const QString& base) const;
-    bool rename(quint64 id, const QString& name);  // sheet or graph
+    bool rename(quint64 id, const QString& name);  // sheet, graph or analysis
 
     // Editing a worksheet: snapshot before, recalc + notify after.
     void beginEdit(quint64 sheetId);
@@ -53,10 +71,22 @@ signals:
     void sheetChanged(quint64 id);
     void graphChanged(quint64 id);
     void structureChanged();
+    void notice(const QString& text);
+    void conflict(const QString& text);  // a name was refused: to be shown in a box
+    void aboutToWrite() const;  // open analysis windows put their state in the project
     void modifiedChanged(bool);
 
 private:
     bool modified_ = false;
+    std::shared_ptr<sing::Worksheet> constants_;
+    std::shared_ptr<sing::ConstantTable> table_ = std::make_shared<sing::ConstantTable>();
+    void newConstants();
+    std::set<std::string> columnNames() const;
+    void checkConstantNames(const sing::Worksheet& before);  // puts back the names that collide
+    // Constants renamed since then: the formulas that use them follow.
+    void followConstants(const sing::ConstantTable& before);
+    void columnsChanged();
+    void constantsChanged();  // table read again, sheets that use it recalculated
     std::map<quint64, std::vector<sing::Worksheet>> undo_, redo_;
 };
 

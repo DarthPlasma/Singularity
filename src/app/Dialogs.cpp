@@ -1,5 +1,6 @@
 #include "app/Lang.h"
 #include "app/Dialogs.h"
+#include "app/Settings.h"
 
 #include <QCheckBox>
 #include <QColorDialog>
@@ -58,10 +59,25 @@ ColumnDialog::ColumnDialog(const sing::Worksheet& ws, int col, QWidget* parent, 
     kind_->addItem(tx("Numeri"));
     kind_->addItem(tx("Testo"));
     kind_->setCurrentIndex(c.kind == ColumnKind::Text ? 1 : 0);
+    type_ = new QComboBox;
+    type_->addItem(tx("Virgola mobile (float)"), static_cast<int>(sing::NumberType::Float));
+    type_->addItem(tx("Interi con segno (signed integer)"), static_cast<int>(sing::NumberType::Integer));
+    type_->setCurrentIndex(type_->findData(static_cast<int>(c.type)));
+    bits_ = new QComboBox;
+    bits_->addItem("Draft (16 bit)", 16);
+    bits_->addItem("Single (32 bit)", 32);
+    bits_->addItem("Double (64 bit)", 64);
+    bits_->addItem("Quad (128 bit)", 128);
+    bits_->setCurrentIndex(bits_->findData(c.bits));
+    numberInfo_ = new QLabel;
+    numberInfo_->setWordWrap(true);
+    numberInfo_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     unitInfo_ = new QLabel;
     unitInfo_->setWordWrap(true);
+    unitInfo_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
 
     auto* form = new QFormLayout;
+    form->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);  // macOS keeps them narrow
     form->addRow(tx("Nome breve:"), name_);
     form->addRow(tx("Nome lungo:"), longName_);
     form->addRow(tx("Unità:"), unit_);
@@ -69,10 +85,16 @@ ColumnDialog::ColumnDialog(const sing::Worksheet& ws, int col, QWidget* parent, 
     form->addRow(tx("Commento:"), comment_);
     form->addRow(tx("Ruolo:"), role_);
     form->addRow(tx("Contenuto:"), kind_);
+    auto* numbers = new QHBoxLayout;
+    numbers->addWidget(type_);
+    numbers->addWidget(bits_);
+    numbers->addStretch(1);
+    form->addRow(tx("Precisione:"), numbers);
+    form->addRow("", numberInfo_);
 
     auto* fbox = new QGroupBox(tx("Valori della colonna (formula)"));
     formula_ = new QPlainTextEdit(qs(c.formula));
-    formula_->setPlaceholderText(tx("Vuoto = dati scritti a mano.\nEsempi:  A*1000   integ(B, A)   to(C, \"mA\")   (B - mean(B))/std(B)"));
+    formula_->setPlaceholderText(tx("Vuoto = dati scritti a mano.\nEsempi:  A*1000   B/C(1)   integ(B, A)   to(C, \"mA\")   (B - mean(B))/std(B)"));
     formula_->setTabChangesFocus(true);
     QFont mono(tx("Menlo"));
     mono.setStyleHint(QFont::Monospace);
@@ -87,6 +109,20 @@ ColumnDialog::ColumnDialog(const sing::Worksheet& ws, int col, QWidget* parent, 
     cols_->addItem(tx("Inserisci colonna…"));
     for (const Column& o : ws.columns)
         cols_->addItem(QString("%1 — %2").arg(qs(o.name), qs(o.axisLabel())), qs(o.name));
+    consts_ = new QComboBox;
+    consts_->addItem(tx("Inserisci costante…"));
+    if (ws.constants)
+        for (const sing::UserConstant& k : *ws.constants)
+            if (!k.name.empty() && k.error.empty())
+                consts_->addItem(QString("$%1 — %2 %3").arg(qs(k.name), prefs::inSheet(qs(k.text)), qs(k.unit)), "$" + qs(k.name));
+    consts_->setEnabled(consts_->count() > 1);
+    consts_->setToolTip(tx("Le costanti del foglio «Costanti», nel navigatore del progetto"));
+    connect(consts_, &QComboBox::activated, this, [this](int i) {
+        if (i <= 0) return;
+        formula_->insertPlainText(consts_->itemData(i).toString());
+        consts_->setCurrentIndex(0);
+        formula_->setFocus();
+    });
     connect(funcs_, &QComboBox::activated, this, [this](int i) {
         if (i <= 0) return;
         QString n = funcs_->itemData(i).toString();
@@ -108,6 +144,7 @@ ColumnDialog::ColumnDialog(const sing::Worksheet& ws, int col, QWidget* parent, 
     auto* fl = new QVBoxLayout(fbox);
     auto* pick = new QHBoxLayout;
     pick->addWidget(cols_, 1);
+    pick->addWidget(consts_, 1);
     pick->addWidget(funcs_, 2);
     fl->addLayout(pick);
     fl->addWidget(formula_, 1);
@@ -124,6 +161,7 @@ ColumnDialog::ColumnDialog(const sing::Worksheet& ws, int col, QWidget* parent, 
 
     connect(unit_, &QLineEdit::textChanged, this, &ColumnDialog::updateUnitInfo);
     connect(formula_, &QPlainTextEdit::textChanged, this, &ColumnDialog::updateFormulaInfo);
+    for (QComboBox* b : {type_, bits_, kind_}) connect(b, &QComboBox::currentIndexChanged, this, &ColumnDialog::updateFormulaInfo);
     updateUnitInfo();
     updateFormulaInfo();
     if (focusFormula) formula_->setFocus();
@@ -153,6 +191,7 @@ void ColumnDialog::updateUnitInfo() {
 void ColumnDialog::updateFormulaInfo() {
     QString f = formula_->toPlainText().trimmed();
     updateUnitInfo();
+    updateNumberInfo();
     if (f.isEmpty()) {
         formulaInfo_->setText("");
         return;
@@ -163,6 +202,7 @@ void ColumnDialog::updateFormulaInfo() {
     c.formula = ss(f);
     c.unit = ss(unit_->text().trimmed());
     c.unitAuto = c.unit.empty();
+    c.setFormat(static_cast<sing::NumberType>(type_->currentData().toInt()), bits_->currentData().toInt());
     if (c.name != ss(name_->text().trimmed()) && !name_->text().trimmed().isEmpty()) c.name = ss(name_->text().trimmed());
     tmp.recalc();
     if (!c.formulaError.empty()) {
@@ -170,13 +210,64 @@ void ColumnDialog::updateFormulaInfo() {
         return;
     }
     QString first;
-    for (size_t i = 0; i < std::min<size_t>(c.data.size(), 3); ++i) first += QString::number(c.data[i], 'g', 6) + "  ";
+    for (size_t i = 0; i < std::min<size_t>(c.data.size(), 3); ++i) first += prefs::inSheet(qs(c.numberText(i, false))) + "  ";
     sing::UnitParse up = sing::parseUnit(c.unit);
     QString s = QString(tx("Risultato: %1 valori")).arg(c.data.size());
     if (!c.unit.empty()) s += tx(" in <b>") + qs(up.ok ? up.unit.pretty() : c.unit).toHtmlEscaped() + "</b>";
     if (!first.isEmpty()) s += " · " + first + (c.data.size() > 3 ? "…" : "");
     for (const auto& w : c.formulaWarnings) s += tx("<br><span style='color:#a60'>") + qs(w).toHtmlEscaped() + "</span>";
     formulaInfo_->setText(s);
+}
+
+bool ColumnDialog::formatChanged() const {
+    const Column& c = ws_.columns[static_cast<size_t>(col_)];
+    return kind_->currentIndex() == 0 && c.kind == ColumnKind::Number &&
+           (type_->currentData().toInt() != static_cast<int>(c.type) || bits_->currentData().toInt() != c.bits);
+}
+
+// Range of the chosen format, and how many numbers of the column it rounds.
+void ColumnDialog::updateNumberInfo() {
+    const bool numbers = kind_->currentIndex() == 0;
+    type_->setEnabled(numbers);
+    bits_->setEnabled(numbers);
+    loss_ = {};
+    values_ = 0;
+    if (!numbers) {
+        numberInfo_->clear();
+        return;
+    }
+    const auto type = static_cast<sing::NumberType>(type_->currentData().toInt());
+    const int bits = bits_->currentData().toInt();
+    QString s;
+    if (type == sing::NumberType::Integer)
+        s = bits == 16   ? tx("da −32768 a 32767")
+            : bits == 32 ? tx("da −2147483648 a 2147483647")
+            : bits == 64 ? tx("fino a circa ±9,2·10¹⁸, tutte le cifre esatte")
+                         : tx("fino a circa ±8·10³¹, tutte le cifre esatte");
+    else
+        s = bits == 16   ? tx("circa 3 cifre, da 6·10⁻⁸ a 65504")
+            : bits == 32 ? tx("circa 7 cifre, fino a 3,4·10³⁸")
+            : bits == 64 ? tx("circa 16 cifre, fino a 1,8·10³⁰⁸")
+                         : tx("circa 31 cifre, fino a 1,8·10³⁰⁸");
+    if (formatChanged()) {
+        // the numbers in the format of now, then in the new one
+        sing::Worksheet tmp = ws_;
+        Column& c = tmp.columns[static_cast<size_t>(col_)];
+        const std::string f = ss(formula_->toPlainText().trimmed());
+        if (f != c.formula) {
+            c.formula = f;
+            tmp.recalc();
+        }
+        if (c.formulaError.empty()) {
+            for (double v : c.data) values_ += !std::isnan(v);
+            loss_ = c.setFormat(type, bits);
+        }
+        if (loss_.changed) s += "<br><span style='color:#a60'>" + tx("Arrotonda %1 valori su %2.").arg(loss_.changed).arg(values_) + "</span>";
+        if (loss_.lost)
+            s += "<br><span style='color:#b00'>" + tx("%1 valori fuori dall'intervallo: celle vuote.").arg(loss_.lost) + "</span>";
+        if (values_ && !loss_.changed && !loss_.lost) s += "<br>" + tx("Nessun valore cambia.");
+    }
+    numberInfo_->setText(s);
 }
 
 void ColumnDialog::accept() {
@@ -191,18 +282,44 @@ void ColumnDialog::accept() {
             QMessageBox::warning(this, tx("Colonna"), tx("Il nome breve «") + n + tx("» è già usato."));
             return;
         }
+    if (ss(n) != ws_.columns[static_cast<size_t>(col_)].name) {
+        // who had the name first keeps it
+        QString owner;
+        if (ws_.constants)
+            for (const sing::UserConstant& k : *ws_.constants)
+                if (k.name == ss(n)) owner = tx("una costante del progetto");
+        for (const auto& k : sing::constantList())
+            if (n == k.name) owner = tx("una costante fondamentale");
+        if (sing::isFunctionName(ss(n))) owner = tx("una funzione");
+        if (!owner.isEmpty()) {
+            QMessageBox::warning(this, tx("Colonna"), tx("«%1» è già il nome di %2: scegline un altro.").arg(n, owner));
+            return;
+        }
+    }
     QString u = unit_->text().trimmed();
     if (!u.isEmpty() && !sing::parseUnit(ss(u)).ok &&
         QMessageBox::question(this, tx("Colonna"), tx("L'unità «") + u + tx("» non è riconosciuta: usarla lo stesso come etichetta?")) !=
             QMessageBox::Yes)
         return;
+    if (formatChanged() && (loss_.changed || loss_.lost)) {
+        const Column& c = ws_.columns[static_cast<size_t>(col_)];
+        QString t = tx("Da %1 a %2:").arg(qs(sing::formatName(c.type, c.bits)),
+                                          qs(sing::formatName(static_cast<sing::NumberType>(type_->currentData().toInt()),
+                                                              bits_->currentData().toInt())));
+        if (loss_.changed) t += "\n• " + tx("Arrotonda %1 valori su %2.").arg(loss_.changed).arg(values_);
+        if (loss_.lost) t += "\n• " + tx("%1 valori fuori dall'intervallo: celle vuote.").arg(loss_.lost);
+        t += "\n\n" + (formula_->toPlainText().trimmed().isEmpty()
+                           ? tx("Tornando poi a una precisione più alta le cifre perse non si recuperano; si può solo annullare la modifica.")
+                           : tx("I valori vengono dalla formula: tornando a una precisione più alta si ricalcolano."));
+        if (QMessageBox::warning(this, tx("Precisione"), t, QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Ok)
+            return;
+    }
     QDialog::accept();
 }
 
 void ColumnDialog::apply(sing::Worksheet& ws) const {
     Column& c = ws.columns[static_cast<size_t>(col_)];
-    std::string oldName = c.name, newName = ss(name_->text().trimmed());
-    c.name = newName;
+    c.name = ss(name_->text().trimmed());
     c.longName = ss(longName_->text().trimmed());
     std::string unit = ss(unit_->text().trimmed());
     if (unit != c.unit) c.unitAuto = unit.empty();
@@ -213,26 +330,24 @@ void ColumnDialog::apply(sing::Worksheet& ws) const {
     if (kind != c.kind) {
         if (kind == ColumnKind::Text) {
             c.text.clear();
-            for (double v : c.data) c.text.push_back(std::isnan(v) ? "" : ss(QString::number(v, 'g', 12)));
+            for (size_t r = 0; r < c.data.size(); ++r) c.text.push_back(c.numberText(r, true));
             c.data.clear();
+            c.lo.clear();
         } else {
             c.data.clear();
-            for (const auto& t : c.text) {
-                bool ok = false;
-                double v = qs(t).replace(',', '.').toDouble(&ok);
-                c.data.push_back(ok ? v : sing::kNaN);
+            c.kind = kind;
+            c.setFormat(static_cast<sing::NumberType>(type_->currentData().toInt()), bits_->currentData().toInt());
+            for (size_t r = 0; r < c.text.size(); ++r) {
+                if (!c.setNumberText(r, ss(qs(c.text[r]).trimmed().replace(',', '.')))) c.setValue(r, sing::kNaN);
             }
             c.text.clear();
         }
         c.kind = kind;
     }
+    if (kind == ColumnKind::Number)
+        c.setFormat(static_cast<sing::NumberType>(type_->currentData().toInt()), bits_->currentData().toInt());
     c.formula = ss(formula_->toPlainText().trimmed());
-    // keep formulas of the other columns pointing at a renamed column
-    if (oldName != newName) {
-        QRegularExpression word("\\b" + QRegularExpression::escape(qs(oldName)) + "\\b");
-        for (Column& o : ws.columns)
-            if (!o.formula.empty()) o.formula = ss(qs(o.formula).replace(word, qs(newName)));
-    }
+    // the formulas that use a renamed column follow it in Project::endEdit
 }
 
 // ============================================================ ImportDialog
@@ -816,6 +931,9 @@ ReferenceDialog::ReferenceDialog(QWidget* parent) : QDialog(parent) {
         "<p>Operatori: + − * / ^, confronti &lt; &gt; &lt;= &gt;= == !=, logici &amp;&amp; || !.</p>"
         "<p>Numeri con unità: <b>5[mV]</b>, <b>298.15[K]</b>.</p>"
         "<h3>Regole delle unità</h3><ul>"
+        "<li>C è tutta la colonna C, riga per riga; C(1) è la sola cella della riga 1: B/C(1) divide tutta B per quel valore.</li>"
+        "<li>$area è la costante «area» del foglio Costanti, nel navigatore del progetto: vale in tutti i fogli, con la sua unità.</li>"
+        "<li>Numeri complessi: 3+4i, 2i; l'unità immaginaria si scrive 1i, perché i da solo è il numero di riga. re, im, arg, abs e conj ne danno le parti.</li>"
         "<li>* e / combinano le unità: una colonna in A per una in h dà Ah.</li>"
         "<li>+ e − convertono il secondo termine nell'unità del primo (mV + V funziona; mV + A è un errore).</li>"
         "<li>Un numero senza unità prende quella dell'altro termine: A + 5 con A in mV somma 5 mV.</li>"

@@ -5,6 +5,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <algorithm>
 #include <cmath>
 
 using sing::Column;
@@ -15,7 +16,104 @@ using sing::Worksheet;
 QString qs(const std::string& s) { return QString::fromStdString(s); }
 std::string ss(const QString& s) { return s.toStdString(); }
 
+Project::Project(QObject* parent) : QObject(parent) { newConstants(); }
+
+void Project::newConstants() {
+    constants_ = std::make_shared<Worksheet>();
+    constants_->name = ss(tx("Costanti"));
+    constants_->addColumn(ColumnRole::Label, "Nome").kind = ColumnKind::Text;
+    constants_->addColumn(ColumnRole::Y, "Valore").unitAuto = false;
+    constants_->addColumn(ColumnRole::Label, "Unità").kind = ColumnKind::Text;
+    table_->clear();
+}
+
+std::set<std::string> Project::columnNames() const {
+    std::set<std::string> n;
+    for (const auto& s : sheets)
+        for (const Column& c : s->columns) n.insert(c.name);
+    return n;
+}
+
+void Project::checkConstantNames(const Worksheet& before) {
+    Worksheet trial = *constants_;
+    const sing::ConstantTable t = sing::readConstants(trial, columnNames());
+    QStringList refused;
+    auto times = [](const Column& c, const std::string& n) { return std::count(c.text.begin(), c.text.end(), n); };
+    for (size_t r = 0; r < t.size(); ++r) {
+        const std::string was = before.columns[0].textAt(r), now = t[r].name;
+        if (was == now || t[r].badColumn != 0 || now.empty()) continue;
+        const auto old = times(before.columns[0], now);
+        if (old && times(trial.columns[0], now) <= old) continue;  // a row that only moved
+        // a constant in use never loses its name to a wrong one; a new one only if it collides
+        const bool usable = r < table_->size() && !was.empty() && (*table_)[r].badColumn != 0;
+        if (!t[r].conflict && !usable) continue;
+        refused << "«" + qs(now) + "»: " + qs(t[r].error);
+        constants_->columns[0].setText(r, was);
+    }
+    if (!refused.isEmpty()) emit conflict(tx("Nome della costante rifiutato.") + "\n" + refused.join("\n"));
+}
+
+void Project::followConstants(const sing::ConstantTable& before) {
+    std::set<std::string> was, now;
+    const Column& names = constants_->columns[0];
+    for (const auto& k : before) was.insert(k.name);
+    for (const auto& n : names.text) now.insert(n);
+    std::map<std::string, std::string> renamed;
+    for (size_t r = 0; r < before.size(); ++r) {
+        const std::string &a = before[r].name, b = names.textAt(r);
+        // same row, one name gone and one never seen: rows moved or deleted do not look like this
+        if (!a.empty() && !b.empty() && !now.count(a) && !was.count(b)) renamed[a] = b;
+    }
+    if (renamed.empty()) return;
+    int count = 0;
+    for (std::string& f : constants_->columns[1].cellFormulas) {
+        const std::string g = sing::followConstantNames(f, renamed);
+        count += g != f;
+        f = g;
+    }
+    auto follow = [&](Worksheet& w) {
+        int n = 0;
+        for (Column& c : w.columns) {
+            const std::string g = sing::followConstantNames(c.formula, renamed);
+            n += g != c.formula;
+            c.formula = g;
+        }
+        return n;
+    };
+    for (const auto& s : sheets) count += follow(*s);
+    // the steps to undo too: going back must not bring an old name
+    for (auto* stacks : {&undo_, &redo_})
+        for (auto& [id, st] : *stacks)
+            if (!isConstants(id))
+                for (Worksheet& w : st) follow(w);
+    if (count) emit notice(tx("Formule aggiornate con i nuovi nomi: %1.").arg(count));
+}
+
+void Project::constantsChanged() {
+    *table_ = sing::readConstants(*constants_, columnNames());
+    for (const auto& s : sheets) {
+        bool uses = false;
+        for (const Column& c : s->columns) uses = uses || c.formula.find('$') != std::string::npos;
+        if (!uses) continue;
+        s->recalc();
+        emit sheetChanged(s->id);
+    }
+}
+
+// A name freed or taken by a column may free or stop a constant.
+void Project::columnsChanged() {
+    if (table_->empty()) return;
+    const std::set<std::string> n = columnNames();
+    for (const auto& k : *table_)
+        if (k.badColumn == 0 ? k.conflict : n.count(k.name) > 0) {
+            constantsChanged();
+            emit sheetChanged(constants_->id);
+            return;
+        }
+}
+
 Worksheet* Project::sheet(quint64 id) const {
+    if (constants_->id == id) return constants_.get();
     for (const auto& s : sheets)
         if (s->id == id) return s.get();
     return nullptr;
@@ -27,12 +125,21 @@ GraphSpec* Project::graph(quint64 id) const {
     return nullptr;
 }
 
+AnalysisSpec* Project::analysis(quint64 id) const {
+    for (const auto& a : analyses)
+        if (a->id == id) return a.get();
+    return nullptr;
+}
+
 QString Project::uniqueName(const QString& base) const {
     auto used = [&](const QString& n) {
+        if (qs(constants_->name) == n) return true;
         for (const auto& s : sheets)
             if (qs(s->name) == n) return true;
         for (const auto& g : graphs)
             if (g->name == n) return true;
+        for (const auto& a : analyses)
+            if (a->name == n) return true;
         return false;
     };
     // the generic names numbered from 1 (Foglio1 / Sheet1), in the chosen language
@@ -47,6 +154,7 @@ QString Project::uniqueName(const QString& base) const {
 
 Worksheet* Project::addSheet(const QString& base) {
     auto ws = std::make_shared<Worksheet>();
+    ws->constants = table_;
     ws->name = ss(uniqueName(base.isEmpty() ? "Foglio" : base));
     sheets.push_back(ws);
     setModified();
@@ -64,10 +172,28 @@ GraphSpec* Project::addGraph(const QString& base) {
     return g.get();
 }
 
+AnalysisSpec* Project::addAnalysis(const QString& kind, const QString& base) {
+    auto a = std::make_shared<AnalysisSpec>();
+    a->id = sing::newObjectId();
+    a->kind = kind;
+    a->name = uniqueName(base);
+    analyses.push_back(a);
+    setModified();
+    emit structureChanged();
+    return a.get();
+}
+
+void Project::removeAnalysis(quint64 id) {
+    analyses.erase(std::remove_if(analyses.begin(), analyses.end(), [id](auto& a) { return a->id == id; }), analyses.end());
+    setModified();
+    emit structureChanged();
+}
+
 void Project::removeSheet(quint64 id) {
     sheets.erase(std::remove_if(sheets.begin(), sheets.end(), [id](auto& s) { return s->id == id; }), sheets.end());
     undo_.erase(id);
     redo_.erase(id);
+    columnsChanged();
     setModified();
     emit structureChanged();
 }
@@ -80,13 +206,16 @@ void Project::removeGraph(quint64 id) {
 
 bool Project::rename(quint64 id, const QString& name) {
     QString n = name.trimmed();
-    if (n.isEmpty()) return false;
+    if (n.isEmpty() || isConstants(id) || n == qs(constants_->name)) return false;
     for (const auto& s : sheets)
         if (qs(s->name) == n && s->id != id) return false;
     for (const auto& g : graphs)
         if (g->name == n && g->id != id) return false;
+    for (const auto& a : analyses)
+        if (a->name == n && a->id != id) return false;
     if (Worksheet* w = sheet(id)) w->name = ss(n);
     else if (GraphSpec* g = graph(id)) g->name = n;
+    else if (AnalysisSpec* a = analysis(id)) a->name = n;
     else return false;
     setModified();
     emit structureChanged();
@@ -103,7 +232,62 @@ void Project::beginEdit(quint64 id) {
 }
 
 void Project::endEdit(quint64 id) {
-    if (Worksheet* w = sheet(id)) w->recalc();
+    Worksheet* w = sheet(id);
+    if (w && isConstants(id)) {
+        auto& st = undo_[id];
+        if (!st.empty()) {
+            const Worksheet& old = st.back();
+            bool same = old.columns.size() == w->columns.size();
+            for (size_t k = 0; same && k < w->columns.size(); ++k) {
+                const Column &a = old.columns[k], &b = w->columns[k];
+                same = a.id == b.id && a.kind == b.kind && a.role == b.role && a.name == b.name && a.longName == b.longName &&
+                       a.unit == b.unit && a.formula == b.formula;
+            }
+            if (!same) {
+                *w = Worksheet(old);
+                st.pop_back();
+                emit sheetChanged(id);
+                emit notice(tx("Il foglio Costanti ha tre colonne fisse: nome, valore (un numero) e unità."));
+                return;
+            }
+        }
+        // "$raggio " typed as it is used: the name is raggio
+        for (std::string& n : w->columns[0].text) {
+            QString t = qs(n).trimmed();
+            while (t.startsWith('$')) t.remove(0, 1);
+            n = ss(t);
+        }
+        for (std::string& u : w->columns[2].text) u = ss(qs(u).trimmed());
+        if (!st.empty()) {
+            checkConstantNames(st.back());
+            // all refused: no empty step to undo
+            auto same = [&](size_t k) {
+                const Column &a = st.back().columns[k], &b = w->columns[k];
+                return a.text == b.text && a.cellFormulas == b.cellFormulas && a.data.size() == b.data.size() &&
+                       std::equal(a.data.begin(), a.data.end(), b.data.begin(), [](double x, double y) {
+                           return x == y || (std::isnan(x) && std::isnan(y) && sing::markOf(x) == sing::markOf(y));
+                       }) && (a.cx.empty() && b.cx.empty());
+            };
+            w->columns[0].trim();
+            if (same(0) && same(1) && same(2)) {
+                st.pop_back();
+                emit sheetChanged(id);
+                return;
+            }
+        }
+        followConstants(*table_);
+        constantsChanged();
+    } else if (w) {
+        if (const auto& st = undo_[id]; !st.empty())
+            if (const int n = sing::followColumnNames(st.back(), *w)) emit notice(tx("Formule aggiornate con i nuovi nomi: %1.").arg(n));
+        for (Column& c : w->columns)
+            if (c.formula.empty())
+                if (const size_t lost = c.fit().lost)
+                    emit notice(tx("Colonna %1: %2 valori fuori dall'intervallo di %3, celle vuote.")
+                                    .arg(qs(c.name)).arg(lost).arg(qs(sing::formatName(c.type, c.bits))));
+        w->recalc();
+        columnsChanged();
+    }
     setModified();
     emit sheetChanged(id);
 }
@@ -115,6 +299,13 @@ bool Project::undo(quint64 id) {
     redo_[id].push_back(*w);
     *w = st.back();
     st.pop_back();
+    if (isConstants(id)) {
+        followConstants(*table_);
+        constantsChanged();
+    } else {
+        w->recalc();  // a constant may have changed since
+        columnsChanged();
+    }
     setModified();
     emit sheetChanged(id);
     return true;
@@ -127,6 +318,13 @@ bool Project::redo(quint64 id) {
     undo_[id].push_back(*w);
     *w = st.back();
     st.pop_back();
+    if (isConstants(id)) {
+        followConstants(*table_);
+        constantsChanged();
+    } else {
+        w->recalc();  // a constant may have changed since
+        columnsChanged();
+    }
     setModified();
     emit sheetChanged(id);
     return true;
@@ -205,6 +403,25 @@ QJsonObject sheetJson(const Worksheet& w) {
             o["text"] = t;
         } else {
             o["data"] = numbers(c.data);
+            if (std::any_of(c.cellFormulas.begin(), c.cellFormulas.end(), [](const auto& f) { return !f.empty(); })) {
+                QJsonArray f;
+                for (const auto& s : c.cellFormulas) f.append(qs(s));
+                o["cellFormulas"] = f;
+            }
+            o["integer"] = c.type == sing::NumberType::Integer;
+            o["bits"] = c.bits;
+            if (c.wide()) o["lo"] = numbers(c.lo);
+            QJsonObject special;  // JSON has no NaN: what is not a number is written apart
+            for (size_t r = 0; r < c.data.size(); ++r) {
+                const double v = c.data[r];
+                const sing::Mark m = sing::markOf(v);
+                if (std::isinf(v)) special[QString::number(r)] = v > 0 ? "inf" : "-inf";
+                else if (m == sing::Mark::NotANumber) special[QString::number(r)] = "nan";
+                else if (m == sing::Mark::DivZero) special[QString::number(r)] = "div0";
+                else if (m == sing::Mark::Complex && r < c.cx.size())
+                    special[QString::number(r)] = QJsonArray{c.cx[r].re.hi, c.cx[r].re.lo, c.cx[r].im.hi, c.cx[r].im.lo};
+            }
+            if (!special.isEmpty()) o["special"] = special;
         }
         cols.append(o);
     }
@@ -233,6 +450,24 @@ Worksheet sheetFrom(const QJsonObject& o) {
             for (const auto& t : co["text"].toArray()) c.text.push_back(ss(t.toString()));
         } else {
             for (const auto& x : co["data"].toArray()) c.data.push_back(x.isNull() ? std::nan("") : x.toDouble());
+            if (co["integer"].toBool()) c.type = sing::NumberType::Integer;
+            if (const int b = co["bits"].toInt(64); b == 16 || b == 32 || b == 128) c.bits = b;
+            if (c.wide())
+                for (const auto& x : co["lo"].toArray()) c.lo.push_back(x.toDouble());
+            for (const auto& f : co["cellFormulas"].toArray()) c.cellFormulas.push_back(ss(f.toString()));
+            const QJsonObject special = co["special"].toObject();
+            for (auto it = special.begin(); it != special.end(); ++it) {
+                const size_t r = it.key().toULongLong();
+                if (r >= c.data.size()) continue;
+                const QString s = it.value().toString();
+                if (it.value().isArray()) {
+                    const QJsonArray z = it.value().toArray();
+                    c.data[r] = sing::marked(sing::Mark::Complex);
+                    c.cx.resize(c.data.size());
+                    c.cx[r] = {sing::Quad(z[0].toDouble(), z[1].toDouble()), sing::Quad(z[2].toDouble(), z[3].toDouble())};
+                } else if (s == "inf" || s == "-inf") c.data[r] = s == "inf" ? HUGE_VAL : -HUGE_VAL;
+                else c.data[r] = sing::marked(s == "div0" ? sing::Mark::DivZero : sing::Mark::NotANumber);
+            }
         }
         w.columns.push_back(std::move(c));
     }
@@ -249,10 +484,13 @@ bool Project::save(const QString& path, QString* err) {
 }
 
 bool Project::writeTo(const QString& path, QString* err) const {
-    QJsonArray sh, gr;
+    emit aboutToWrite();
+    QJsonArray sh, gr, an;
     for (const auto& s : sheets) sh.append(sheetJson(*s));
     for (const auto& g : graphs) gr.append(toJson(*g));
-    QJsonObject root{{"format", "singularity"}, {"version", 1}, {"sheets", sh}, {"graphs", gr}};
+    for (const auto& a : analyses)
+        an.append(QJsonObject{{"id", QString::number(a->id)}, {"kind", a->kind}, {"name", a->name}, {"state", a->state}});
+    QJsonObject root{{"constants", sheetJson(*constants_)}, {"format", "singularity"}, {"version", 1}, {"sheets", sh}, {"graphs", gr}, {"analyses", an}};
     QFile f(path);
     if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
         if (err) *err = tx("Impossibile scrivere ") + path;
@@ -276,15 +514,33 @@ bool Project::load(const QString& path, QString* err) {
     }
     clear();
     QJsonObject root = doc.object();
+    if (Worksheet k = sheetFrom(root["constants"].toObject());
+        k.columns.size() == 3 && k.columns[0].kind == ColumnKind::Text && k.columns[1].kind == ColumnKind::Number &&
+        k.columns[2].kind == ColumnKind::Text) {
+        k.name = constants_->name;  // in the language of now
+        *constants_ = k;
+    }
     for (const auto& sv : root["sheets"].toArray()) {
         auto w = std::make_shared<Worksheet>(sheetFrom(sv.toObject()));
-        w->recalc();
+        w->constants = table_;
         sheets.push_back(w);
     }
+    *table_ = sing::readConstants(*constants_, columnNames());
+    for (const auto& s : sheets) s->recalc();
     for (const auto& gv : root["graphs"].toArray()) {
         auto g = std::make_shared<GraphSpec>(graphFromJson(gv.toObject()));
         sing::reserveObjectId(g->id);
         graphs.push_back(g);
+    }
+    for (const auto& av : root["analyses"].toArray()) {
+        QJsonObject o = av.toObject();
+        auto a = std::make_shared<AnalysisSpec>();
+        a->id = o["id"].toString().toULongLong();
+        a->kind = o["kind"].toString();
+        a->name = o["name"].toString();
+        a->state = o["state"].toObject();
+        sing::reserveObjectId(a->id);
+        analyses.push_back(a);
     }
     filePath = path;
     setModified(false);
@@ -295,6 +551,8 @@ bool Project::load(const QString& path, QString* err) {
 void Project::clear() {
     sheets.clear();
     graphs.clear();
+    analyses.clear();
+    newConstants();
     undo_.clear();
     redo_.clear();
     filePath.clear();

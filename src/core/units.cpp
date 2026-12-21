@@ -543,6 +543,12 @@ double convertValue(double v, const Unit& from, const Unit& to) {
     return (v * from.factor + from.offset - to.offset) / to.factor;
 }
 
+Quad convertQuad(const Quad& v, const Unit& from, const Unit& to) {
+    if (from.factor == to.factor && from.offset == to.offset) return v;
+    const Quad si = v * quadFactor(from.factor) + quadFactor(from.offset) - quadFactor(to.offset);
+    return si / quadFactor(to.factor);
+}
+
 bool convertValues(std::vector<double>& v, const Unit& from, const Unit& to, std::string* err) {
     if (!from.compatible(to)) {
         if (err) *err = loc("unità incompatibili: ") + from.symbol() + " → " + to.symbol();

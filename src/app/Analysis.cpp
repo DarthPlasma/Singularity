@@ -190,8 +190,9 @@ void histogramOf(MainWindow& mw) {
         addCol(out, ColumnRole::Y, tx("Conteggio"), "", h.counts);
         addCol(out, ColumnRole::None, tx("Da"), C.unit, lo);
         addCol(out, ColumnRole::None, "A", C.unit, hi);
-        out->addColumn(ColumnRole::Y, ss(tx("Frequenza relativa")), "%").formula = "100*B/sum(B)";
-        out->addColumn(ColumnRole::Y, ss(tx("Cumulata")), "%").formula = "cumsum(E)";
+        const std::string n = out->columns[1].name;  // B, unless a constant has that name
+        out->addColumn(ColumnRole::Y, ss(tx("Frequenza relativa")), "%").formula = "100*" + n + "/sum(" + n + ")";
+        out->addColumn(ColumnRole::Y, ss(tx("Cumulata")), "%").formula = "cumsum(" + out->columns[4].name + ")";
         finish(mw, out);
         graphOf(mw, out, tx("Istogramma di ") + qs(C.displayName()), {{0, 1, SeriesStyle::Columns}});
         mw.log(tx("Istogramma — ") + qs(C.displayName()),
@@ -564,18 +565,16 @@ void savgol(MainWindow& mw) {
 
 void openEis(MainWindow& mw) {
     WorksheetWindow* sw = mw.lastSheetWindow();
-    auto* w = new EisWindow(&mw, sw ? sw->sheetId() : 0);
+    auto* w = qobject_cast<EisWindow*>(mw.newAnalysis("eis", sw ? sw->sheetId() : 0));
     QList<int> c = sw ? sw->selectedColumns() : QList<int>{};
-    if (sw && c.size() == 3) w->setSource(sw->sheetId(), c[0], c[1], c[2]);
-    mw.addTool(w, tx("Analisi di impedenza"), {1180, 760});
+    if (w && sw && c.size() == 3) w->setSource(sw->sheetId(), c[0], c[1], c[2]);
 }
 
 void openVolt(MainWindow& mw) {
     WorksheetWindow* sw = mw.lastSheetWindow();
-    auto* w = new VoltWindow(&mw, sw ? sw->sheetId() : 0);
+    auto* w = qobject_cast<VoltWindow*>(mw.newAnalysis("volt", sw ? sw->sheetId() : 0));
     QList<int> c = sw ? sw->selectedColumns() : QList<int>{};
-    if (sw && c.size() == 2) w->setSource(sw->sheetId(), c[0], c[1]);
-    mw.addTool(w, tx("Integrazione picchi di voltammetria"), {1180, 760});
+    if (w && sw && c.size() == 2) w->setSource(sw->sheetId(), c[0], c[1]);
 }
 
 void splitScans(MainWindow& mw) {

@@ -32,7 +32,13 @@ private:
     const sing::Worksheet& ws_;
     int col_;
     QLineEdit *name_, *longName_, *unit_, *comment_;
-    QComboBox *role_, *kind_, *funcs_, *cols_;
+    QComboBox *type_, *bits_;
+    QLabel* numberInfo_;
+    sing::Column::Fit loss_;  // what the chosen format does to the numbers
+    size_t values_ = 0;
+    bool formatChanged() const;
+    void updateNumberInfo();
+    QComboBox *role_, *kind_, *funcs_, *cols_, *consts_;
     QPlainTextEdit* formula_;
     QLabel *unitInfo_, *formulaInfo_;
     void updateUnitInfo();

@@ -6,6 +6,8 @@
 #include <QTableView>
 #include <QWidget>
 #include <functional>
+#include <utility>
+#include <vector>
 
 #include "app/Project.h"
 
@@ -48,6 +50,8 @@ public:
     void copy();
     void paste();
     void clearSelection();
+    void fillWith(const QModelIndex& from);  // "Riempi con questo valore"
+    bool canFillWith(const QModelIndex& from) const;
     void addColumn();
     void insertColumn();
     void deleteColumns();
@@ -72,6 +76,8 @@ private:
     QTableView* view_;
 
     void headerMenu(const QPoint& pos);
+    void hideMeta();  // the constants sheet has no rows of names, units, formulas
+    std::vector<std::pair<int, size_t>> fillTargets(const QModelIndex& from) const;
     void cellMenu(const QPoint& pos);
     void edit(const std::function<void(sing::Worksheet&)>& f);
 };

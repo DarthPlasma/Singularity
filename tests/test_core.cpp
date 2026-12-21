@@ -465,6 +465,320 @@ static void testMoreFunctions() {
     EQ(run("iqr(A)", "s").unit, "s");
 }
 
+// C(1): one cell of a column, as a number with the column's unit.
+static void testCells() {
+    sing::Worksheet w;
+    w.addColumn(sing::ColumnRole::X, "E", "V").data = {1, 2, 3};
+    w.addColumn(sing::ColumnRole::Y, "I", "µA").data = {2, 4, 6};
+    w.addColumn(sing::ColumnRole::Y, "area", "cm^2").data = {0.5};
+    auto run = [&](const char* f) {
+        sing::Worksheet k = w;
+        k.addColumn().formula = f;
+        k.recalc();
+        return k.columns.back();
+    };
+    sing::Column c = run("B/C(1)");
+    CHECK(c.formulaError.empty() && c.data == (std::vector<double>{4, 8, 12}));
+    EQ(c.unit, "µA/cm^2");
+    CHECK(run("B/area(1)").data == (std::vector<double>{4, 8, 12}));
+    CHECK(run("B - B(1)").data == (std::vector<double>{0, 2, 4}));
+    CHECK(run("B(i)").data == (std::vector<double>{2, 4, 6}));
+    c = run("B(i+1)");
+    CHECK(c.data.size() == 3 && c.data[0] == 4 && std::isnan(c.data[2]));
+    CHECK(!run("B/C(2)").formulaError.empty());    // empty cell
+    CHECK(!run("B/C(1.5)").formulaError.empty());  // not a row
+    CHECK(!run("foo(1)").formulaError.empty());
+    CHECK(!run("D(1)").formulaError.empty());      // itself
+    // a cell of a column with a formula to its right: calculated first
+    w.addColumn().formula = "B/E2(1)";
+    w.addColumn(sing::ColumnRole::Y, "E2").formula = "A*2";
+    w.recalc();
+    CHECK(w.columns[3].formulaError.empty() && w.columns[3].data.size() == 3 && w.columns[3].data[2] == 3);
+    // names that are functions stay functions
+    w.columns[1].longName = "mean";
+    CHECK(run("mean(A)").data[0] == 2);
+}
+
+// $name: the project's constants, from their sheet.
+static void testConstants() {
+    sing::Worksheet k;
+    k.addColumn(sing::ColumnRole::Label).kind = sing::ColumnKind::Text;
+    k.addColumn();
+    k.addColumn(sing::ColumnRole::Label).kind = sing::ColumnKind::Text;
+    k.columns[0].text = {"area", "2x", "n", "n", "vuota", "male", ""};
+    k.columns[1].data = {0.5, 1, 1, 2, sing::kNaN, 3, 7};
+    k.columns[2].text = {"cm^2", "", "", "", "", "boh!"};
+    auto t = std::make_shared<sing::ConstantTable>(sing::readConstants(k));
+    CHECK(t->size() == 7 && (*t)[0].error.empty());
+    for (size_t r = 1; r < 7; ++r) CHECK(!(*t)[r].error.empty());
+    CHECK((*t)[4].badColumn == 1 && (*t)[5].badColumn == 2 && (*t)[6].badColumn == 0);
+    // names of columns and of the built-in constants
+    sing::Worksheet r = k;
+    r.columns[0].text = {"A", "AB", "pi", "pigreco", "e", "c_F", "i", "a", "Ab", "T0", "PI2"};
+    r.columns[1].data.assign(11, 1.0);
+    r.columns[2].text.clear();
+    const sing::ConstantTable names = sing::readConstants(r, {"A", "AB", "B"});
+    CHECK(names[0].conflict && names[2].conflict && !names[7].conflict);
+    CHECK(sing::readConstants(r)[0].error.empty());  // capital letters are fine when no column has them
+    for (size_t n = 0; n < names.size(); ++n) CHECK(names[n].error.empty() == (n >= 7) && (n >= 7 || names[n].badColumn == 0));
+    // a complex constant
+    r.columns[0].text = {"z"};
+    r.columns[1].setNumberText(0, "3+4i");
+    CHECK(sing::readConstants(r)[0].error.empty() && sing::readConstants(r)[0].text == "3+4i");
+    sing::Worksheet w;
+    w.constants = std::make_shared<sing::ConstantTable>(sing::readConstants(r));
+    w.addColumn(sing::ColumnRole::X).data = {2};
+    w.addColumn().formula = "A*$z";
+    w.recalc();
+    EQ(w.columns[1].numberText(0, true), "6+8i");
+    w = sing::Worksheet();
+    w.constants = t;
+    w.addColumn(sing::ColumnRole::X, "I", "µA").data = {1, 2};
+    auto run = [&](const char* f) {
+        sing::Worksheet c = w;
+        c.addColumn().formula = f;
+        c.recalc();
+        return c.columns.back();
+    };
+    sing::Column c = run("A/$area");
+    CHECK(c.formulaError.empty() && c.data == (std::vector<double>{2, 4}));
+    EQ(c.unit, "µA/cm^2");
+    CHECK(run("$area*2").data.size() == 2);
+    for (const char* f : {"A*$n", "A*$vuota", "A*$male", "A*$niente", "A*$", "A*$2x"}) CHECK(!run(f).formulaError.empty());
+    CHECK(sing::stats::formulaParameters("a*x + $area") == (std::vector<std::string>{"a"}));
+}
+
+// 16/32/64/128 bits, float and signed integer.
+static void testFormats() {
+    using sing::NumberType;
+    auto fit = [](const char* t, NumberType ty, int bits) {
+        sing::Quad q;
+        sing::parseQuad(t, q);
+        const bool ok = sing::fitNumber(q, ty, bits);
+        return ok ? sing::formatQuad(q) : std::string("out");
+    };
+    EQ(fit("0.1", NumberType::Float, 16), "0.0999755859375");
+    EQ(fit("65504", NumberType::Float, 16), "65504");
+    EQ(fit("65520", NumberType::Float, 16), "out");
+    EQ(fit("2049", NumberType::Float, 16), "2048");  // tie to even
+    EQ(fit("2051", NumberType::Float, 16), "2052");
+    EQ(fit("1e-9", NumberType::Float, 16), "0");
+    EQ(fit("16777217", NumberType::Float, 32), "16777216");
+    EQ(fit("1e39", NumberType::Float, 32), "out");
+    EQ(fit("-2.5", NumberType::Integer, 16), "-3");
+    EQ(fit("32768", NumberType::Integer, 16), "out");
+    EQ(fit("-32768", NumberType::Integer, 16), "-32768");
+    EQ(fit("9223372036854775807", NumberType::Integer, 64), "9223372036854775807");
+    EQ(fit("9223372036854775808", NumberType::Integer, 64), "out");
+    sing::Worksheet w;
+    w.addColumn(sing::ColumnRole::X, "A", "mV").data = {1, 2, 3};
+    auto run = [&](const char* f, NumberType t, int bits, const char* unit = "") {
+        sing::Worksheet k = w;
+        sing::Column& c = k.addColumn();
+        c.formula = f;
+        c.unit = unit;
+        c.unitAuto = c.unit.empty();
+        c.type = t;
+        c.bits = bits;
+        k.recalc();
+        if (!k.columns.back().formulaError.empty()) return k.columns.back().formulaError;
+        return k.columns.back().numberText(0, true);
+    };
+    EQ(run("A/3[mV]", NumberType::Float, 128), "0.3333333333333333333333333333333");
+    EQ(run("A/3[mV]", NumberType::Float, 64), "0.3333333333333333");
+    EQ(run("A/3[mV]", NumberType::Float, 32), "0.33333334");
+    EQ(run("pi", NumberType::Float, 128), "3.14159265358979323846264338328");
+    EQ(run("pigreco - pi", NumberType::Float, 128), "0");
+    EQ(run("A", NumberType::Float, 128, "V"), "0.001");
+    EQ(run("0.1 + 0.2", NumberType::Float, 128), "0.3");
+    EQ(run("9007199254740993 + 0*i", NumberType::Integer, 64), "9007199254740993");
+    EQ(run("sqrt(2)^2 - 2 < 1e-30", NumberType::Float, 128), "1");
+    EQ(run("40000*i", NumberType::Integer, 16), "");
+    // narrower: rounded and counted; wide data kept in two halves
+    sing::Column c;
+    c.setFormat(NumberType::Float, 128);
+    CHECK(c.setNumberText(0, "0.1") && c.setNumberText(1, "70000") && c.setNumberText(2, "2"));
+    EQ(c.numberText(0, true), "0.1");
+    sing::Column d = c;
+    auto f = d.setFormat(NumberType::Float, 16);
+    CHECK(f.changed == 1 && f.lost == 1 && d.lo.empty());
+    EQ(d.numberText(0, true), "0.1");  // shortest text of the same draft number
+    c.eraseRow(1);
+    c.insertRow(0);
+    CHECK(c.numberText(0, true).empty() && c.numberText(1, true) == "0.1" && c.data.size() == c.lo.size());
+}
+
+// Division by zero, NaN and complex numbers stay in the column, marked.
+static void testNotNumbers() {
+    using sing::Mark;
+    sing::Worksheet w;
+    w.addColumn(sing::ColumnRole::X).data = {-4, 0, 4, sing::kNaN};
+    auto run = [&](const char* f, int bits = 64) {
+        sing::Worksheet k = w;
+        k.addColumn().formula = f;
+        k.columns.back().bits = bits;
+        k.recalc();
+        sing::Column& c = k.columns.back();
+        std::string s = c.formulaError;
+        for (size_t r = 0; r < c.data.size(); ++r) s += (r ? "|" : "") + c.numberText(r, false);
+        return s;
+    };
+    EQ(run("sqrt(A)"), "2i|0|2|");
+    EQ(run("sqrt(A)^2"), "-4|0|4|");
+    EQ(run("1/A"), "-0.25|DIV/0|0.25|");
+    EQ(run("1/A + 1"), "0.75|DIV/0|1.25|");
+    EQ(run("0*A/A"), "0|DIV/0|0|");
+    EQ(run("ln(A)"), "1.386294361+3.141592654i|-inf|1.386294361|");
+    EQ(run("exp(ln(A))"), "-4|0|4|");
+    EQ(run("log10(A)"), "0.6020599913+1.364376354i|-inf|0.6020599913|");
+    EQ(run("log(A)", 128), "0.6020599913+1.364376354i|-inf|0.6020599913|");
+    EQ(run("(2*A)^(1/3)"), "1+1.732050808i|0|2|");
+    EQ(run("asin(A/2)"), "-1.570796327+1.316957897i|0|1.570796327-1.316957897i|");
+    EQ(run("acos(A/2)"), "3.141592654-1.316957897i|1.570796327|1.316957897i|");
+    EQ(run("gamma(A)"), "NaN|" + std::string(run("gamma(0*i)").substr(0, run("gamma(0*i)").find('|'))) + "|6|");
+    EQ(run("sqrt(A) > 1"), "NaN|0|1|");
+    EQ(run("abs(sqrt(A) + 1)"), "2.236067977|1|3|");
+    EQ(run("im(sqrt(A))"), "2|0|0|");
+    EQ(run("conj(sqrt(A))"), "-2i|0|2|");
+    EQ(run("if(A < 0, 3+4i, A)"), "3+4i|0|4|");
+    EQ(run("(1+2i)*(3-1i) + 0*A"), "5+5i|5+5i|5+5i|");
+    EQ(run("sum(sqrt(A))").substr(0, 2), "2|");
+    EQ(run("cumsum(1/A)"), "-0.25|DIV/0|0|");
+    CHECK(run("2iA").find("Sintassi") != std::string::npos);
+    // skipped by whoever wants numbers; units and formulas that go on
+    w.addColumn().formula = "sqrt(A)";
+    w.recalc();
+    const sing::Column& c = w.columns[1];
+    CHECK(std::isnan(c.data[0]) && sing::markOf(c.data[0]) == Mark::Complex && sing::isEmptyCell(c.data[3]));
+    EQ(run("B*B"), "-4|0|4|");
+    EQ(run("B(1)*1i"), "-2|-2|-2|-2");
+    // typed
+    sing::Column t;
+    for (const char* s : {"3+4i", "-2.5i", "1i", "i", "1e-3-2e+1j", "NaN", "DIV/0", "5"}) CHECK(t.setNumberText(t.data.size(), s));
+    std::string all;
+    for (size_t r = 0; r < t.data.size(); ++r) all += t.numberText(r, true) + "|";
+    EQ(all, "3+4i|-2.5i|i|i|0.001-20i|NaN|DIV/0|5|");
+    CHECK(!t.setNumberText(0, "ciao") && !t.setNumberText(0, "3+i4") && !t.setNumberText(0, ""));
+    t.eraseRow(0);
+    EQ(t.numberText(0, true), "-2.5i");
+}
+
+// Constants calculated from others, with their units.
+static void testConstantFormulas() {
+    sing::Worksheet k;
+    k.addColumn(sing::ColumnRole::Label).kind = sing::ColumnKind::Text;
+    k.addColumn();
+    k.addColumn(sing::ColumnRole::Label).kind = sing::ColumnKind::Text;
+    auto add = [&](const char* name, const char* value, const char* unit = "") {
+        const size_t r = k.columns[0].text.size();
+        k.columns[0].setText(r, name);
+        k.columns[2].setText(r, unit);
+        if (!k.columns[1].setNumberText(r, value)) k.columns[1].setCellFormula(r, value);
+    };
+    add("vt", "c_R*$T0/c_F", "mV");  // before the constant it uses
+    add("T0", "298.15", "K");
+    add("rt", "c_R*$T0");
+    add("doppio", "2*$rt");
+    add("giro", "2*pi");
+    add("l", "5", "mm");
+    add("area", "$l^2", "cm^2");
+    add("somma", "$l + 1[cm]");
+    add("male", "$l + $T0");
+    add("dopo", "2*$male");
+    add("circ1", "$circ2");
+    add("circ2", "$circ1");
+    add("sbagliata", "$l", "s");
+    add("zero", "1/0");
+    add("vettore", "i*2");
+    add("niente", "$boh");
+    const sing::ConstantTable t = sing::readConstants(k);
+    auto get = [&](const std::string& n) -> const sing::UserConstant& {
+        for (const auto& c : t)
+            if (c.name == n) return c;
+        return t[0];
+    };
+    CHECK(get("vt").error.empty());
+    NEAR(get("vt").value, 25.6926, 1e-4);
+    NEAR(get("rt").value, 2478.957, 1e-3);
+    EQ(get("rt").unit, "J/mol");
+    CHECK(get("rt").unitAuto && !get("vt").unitAuto);
+    NEAR(get("doppio").value, 4957.914, 1e-3);
+    EQ(get("doppio").unit, "J/mol");
+    EQ(get("giro").unit, "");
+    NEAR(get("area").value, 0.25, 1e-12);
+    NEAR(get("somma").value, 15, 1e-12);
+    EQ(get("somma").unit, "mm");
+    CHECK(get("male").error.find("incompatibili") != std::string::npos && get("male").badColumn == 1);
+    for (const char* n : {"dopo", "circ1", "circ2", "sbagliata", "zero", "vettore", "niente"}) CHECK(!get(n).error.empty());
+    CHECK(get("sbagliata").badColumn == 2);
+    // the value is in the sheet too, and all the digits go on in 128 bits
+    NEAR(k.columns[1].value(2), 2478.957, 1e-3);
+    sing::Worksheet w;
+    w.constants = std::make_shared<sing::ConstantTable>(t);
+    w.addColumn(sing::ColumnRole::X).data = {1};
+    w.addColumn().formula = "A*$giro - 2*pi";
+    w.columns[1].bits = 128;
+    w.recalc();
+    EQ(w.columns[1].numberText(0, true), "0");
+    // the same rule in the columns: different quantities do not add up
+    for (const char* f : {"$l + $T0", "to(A, \"mV\") + 1[A]", "$l - $rt"}) {
+        w.columns[1].formula = f;
+        w.recalc();
+        CHECK(w.columns[1].formulaError.find("incompatibili") != std::string::npos);
+    }
+    k.columns[1].eraseRow(0);
+    EQ(k.columns[1].cellFormula(1), "c_R*$T0");
+}
+
+// Formulas follow the columns and constants that change name.
+static void testRenames() {
+    sing::Worksheet w;
+    w.addColumn(sing::ColumnRole::X, "potenziale", "V").data = {1, 2};
+    w.addColumn(sing::ColumnRole::Y, "I", "A").data = {3, 4};
+    for (const char* f : {"A*B + A(1)*2[A]", "potenziale*2", "col(\"potenziale\") + col('A')", "to(A, \"mV\")", "$A*A", "i*A", "exp(A/1[V])"})
+        w.addColumn().formula = f;
+    auto rename = [&](size_t c, const char* n, const char* l) {
+        sing::Worksheet k = w;
+        k.columns[c].name = n;
+        k.columns[c].longName = l;
+        sing::followColumnNames(w, k);
+        return k;
+    };
+    sing::Worksheet k = rename(0, "a", "potenziale");
+    EQ(k.columns[2].formula, "a*B + a(1)*2[A]");  // not the ampere
+    EQ(k.columns[3].formula, "potenziale*2");
+    EQ(k.columns[4].formula, "col(\"potenziale\") + col('a')");
+    EQ(k.columns[5].formula, "to(a, \"mV\")");
+    EQ(k.columns[6].formula, "$A*a");
+    EQ(k.columns[7].formula, "i*a");
+    k = rename(0, "A", "E di cella");
+    EQ(k.columns[3].formula, "A*2");  // two words: the short name
+    EQ(k.columns[4].formula, "col(\"E di cella\") + col('A')");
+    k = rename(0, "A", "tensione");
+    EQ(k.columns[3].formula, "tensione*2");
+    // a formula typed together with the new name
+    k = w;
+    k.columns[0].name = "x1";
+    k.columns[2].formula = "x1*B + A";
+    CHECK(sing::followColumnNames(w, k) == 6);
+    EQ(k.columns[2].formula, "x1*B + x1");
+    // a new column with the name another one was called by
+    w.columns[1].longName = "corr";
+    w.columns[3].formula = "corr*2";
+    k = w;
+    k.addColumn().name = "corr";
+    sing::followColumnNames(w, k);
+    EQ(k.columns[3].formula, "B*2");
+    EQ(sing::followConstantNames("$area*A/$area2 + area", {{"area", "S"}}), "$S*A/$area2 + area");
+    // new columns keep off the names of the constants
+    sing::Worksheet n;
+    n.constants = std::make_shared<sing::ConstantTable>(sing::ConstantTable{{"A"}, {"C"}});
+    n.addColumn();
+    n.addColumn();
+    EQ(n.columns[0].name, "B");
+    EQ(n.columns[1].name, "D");
+}
+
 int main() {
     std::printf("Unità\n");
     testUnits();
@@ -484,6 +798,12 @@ int main() {
     testStats();
     std::printf("Funzioni standard nelle formule\n");
     testMoreFunctions();
+    testCells();
+    testConstants();
+    testConstantFormulas();
+    testFormats();
+    testNotNumbers();
+    testRenames();
     std::printf("Cinetica (Tafel, Butler-Volmer)\n");
     testKinetics();
     std::printf("Localizzazione di sistema\n");

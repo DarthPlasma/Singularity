@@ -1,4 +1,7 @@
 #include "app/MainWindow.h"
+#include "app/AnalysisView.h"
+#include "app/EisWindow.h"
+#include "app/VoltWindow.h"
 
 #include <cmath>
 
@@ -40,7 +43,7 @@ using sing::Worksheet;
 
 namespace {
 constexpr int kIdRole = Qt::UserRole + 1;
-constexpr int kKindRole = Qt::UserRole + 2;  // 1 sheet, 2 graph
+constexpr int kKindRole = Qt::UserRole + 2;  // 1 sheet, 2 graph, 3 analysis
 }
 
 MainWindow::MainWindow() {
@@ -63,6 +66,7 @@ MainWindow::MainWindow() {
         int kind = it->data(0, kKindRole).toInt();
         if (kind == 1) openSheet(id);
         else if (kind == 2) openGraph(id);
+        else if (kind == 3) openAnalysis(id);
     });
     connect(tree_, &QWidget::customContextMenuRequested, this, &MainWindow::treeMenu);
 
@@ -78,6 +82,13 @@ MainWindow::MainWindow() {
     resizeDocks({dockL}, {170}, Qt::Vertical);
 
     connect(project_, &Project::structureChanged, this, &MainWindow::refreshTree);
+    connect(project_, &Project::notice, this, &MainWindow::status);
+    connect(project_, &Project::conflict, this, [this](const QString& t) {
+        auto* box = new QMessageBox(QMessageBox::Warning, tx("Nome rifiutato"), t, QMessageBox::Ok, this);
+        box->setAttribute(Qt::WA_DeleteOnClose);
+        box->open();  // the cell editor is still closing
+    });
+    connect(project_, &Project::aboutToWrite, this, &MainWindow::syncAnalyses);
     connect(project_, &Project::modifiedChanged, this, &MainWindow::updateTitle);
     connect(mdi_, &QMdiArea::subWindowActivated, this, [this](QMdiSubWindow* w) {
         if (w)
@@ -349,9 +360,12 @@ WorksheetWindow* MainWindow::openSheet(quint64 id) {
     sub->setWindowIcon(style()->standardIcon(QStyle::SP_FileDialogDetailedView));
     sub->resize(640, 480);
     windows_[id] = sub;
-    connect(sub, &QObject::destroyed, this, [this, id] { windows_.remove(id); });
+    connect(sub, &QObject::destroyed, this, [this, id, sub] {
+        if (windows_.value(id) == sub) windows_.remove(id);  // not a window opened again meanwhile
+    });
     sub->show();
     lastSheet_ = id;
+    if (project_->isConstants(id)) status(tx("Una costante per riga: nome, valore (anche un calcolo, es. c_R*$T0), unità. Nelle formule si scrive $ e il nome, es. B/$area"));
     return sw;
 }
 
@@ -370,18 +384,92 @@ GraphWindow* MainWindow::openGraph(quint64 id) {
     sub->setWindowIcon(style()->standardIcon(QStyle::SP_DesktopIcon));
     sub->resize(680, 500);
     windows_[id] = sub;
-    connect(sub, &QObject::destroyed, this, [this, id] { windows_.remove(id); });
+    connect(sub, &QObject::destroyed, this, [this, id, sub] {
+        if (windows_.value(id) == sub) windows_.remove(id);  // not a window opened again meanwhile
+    });
     sub->show();
     return gw;
 }
 
-QMdiSubWindow* MainWindow::addTool(QWidget* w, const QString& title, QSize size) {
-    QMdiSubWindow* sub = mdi_->addSubWindow(w);
+static QString analysisTitle(const AnalysisSpec& a) {
+    return a.name + " — " + (a.kind == "eis" ? tx("Analisi di impedenza") : tx("Integrazione picchi di voltammetria"));
+}
+
+QWidget* MainWindow::newAnalysis(const QString& kind, quint64 sheetId) {
+    if (project_->isConstants(sheetId)) sheetId = 0;
+    Worksheet* w = project_->sheet(sheetId);
+    const QString on = w ? qs(w->name) : QString();
+    AnalysisSpec* a = project_->addAnalysis(kind, ((kind == "eis" ? tx("Impedenza ") : tx("Voltammetria ")) + on).trimmed());
+    if (w) a->state["sheet"] = QString::number(sheetId);
+    return openAnalysis(a->id);
+}
+
+QWidget* MainWindow::openAnalysis(quint64 id) {
+    if (QMdiSubWindow* w = windows_.value(id)) {
+        mdi_->setActiveSubWindow(w);
+        w->showNormal();
+        return w->widget();
+    }
+    AnalysisSpec* a = project_->analysis(id);
+    if (!a) return nullptr;
+    const quint64 sheetId = a->state["sheet"].toString().toULongLong();
+    QWidget* view = nullptr;
+    if (a->kind == "eis") view = new EisWindow(this, sheetId);
+    else if (a->kind == "volt") view = new VoltWindow(this, sheetId);
+    else {
+        status(tx("Analisi di un tipo sconosciuto: serve una versione più recente di Singularity."));
+        return nullptr;
+    }
+    auto* av = dynamic_cast<AnalysisView*>(view);
+    if (a->state.size() > 1) av->restore(a->state);  // only the sheet: a new one
+    a->state = av->state();
+    QMdiSubWindow* sub = mdi_->addSubWindow(view);
     sub->setAttribute(Qt::WA_DeleteOnClose);
-    sub->setWindowTitle(title);
-    sub->resize(size);
+    sub->setWindowTitle(analysisTitle(*a));
+    sub->setWindowIcon(style()->standardIcon(QStyle::SP_FileDialogContentsView));
+    sub->resize(1180, 760);
+    sub->installEventFilter(this);  // its state is taken when it closes
+    windows_[id] = sub;
+    connect(sub, &QObject::destroyed, this, [this, id, sub] {
+        if (windows_.value(id) == sub) windows_.remove(id);  // not a window opened again meanwhile
+    });
     sub->show();
-    return sub;
+    mdi_->setActiveSubWindow(sub);
+    return view;
+}
+
+void MainWindow::syncAnalysis(quint64 id) {
+    AnalysisSpec* a = project_->analysis(id);
+    QMdiSubWindow* w = windows_.value(id);
+    auto* av = a && w ? dynamic_cast<AnalysisView*>(w->widget()) : nullptr;
+    if (!av) return;
+    QJsonObject s = av->state();
+    if (s == a->state) return;
+    a->state = s;
+    project_->setModified();
+}
+
+void MainWindow::syncAnalyses() {
+    for (const auto& a : project_->analyses) syncAnalysis(a->id);
+}
+
+void MainWindow::analysisTouched(QWidget* w) {
+    for (auto it = windows_.begin(); it != windows_.end(); ++it)
+        if (it.value()->widget() == w) {
+            syncAnalysis(it.key());
+            return;
+        }
+}
+
+bool MainWindow::eventFilter(QObject* o, QEvent* e) {
+    if (e->type() == QEvent::Close)
+        for (auto it = windows_.begin(); it != windows_.end(); ++it)
+            if (it.value() == o) {
+                syncAnalysis(it.key());
+                windows_.erase(it);  // deleted later: opening the analysis again makes a new window
+                break;
+            }
+    return QMainWindow::eventFilter(o, e);
 }
 
 GraphWindow* MainWindow::plotColumns(quint64 sheetId, const QList<int>& cols, SeriesStyle style, GraphWindow* into) {
@@ -470,6 +558,14 @@ void MainWindow::refreshTree() {
     tree_->clear();
     auto* sheets = new QTreeWidgetItem(tree_, {tx("Fogli")});
     auto* graphs = new QTreeWidgetItem(tree_, {tx("Grafici")});
+    {
+        const Worksheet* k = project_->constantsSheet();
+        auto* it = new QTreeWidgetItem(sheets, {qs(k->name)});
+        it->setData(0, kIdRole, QVariant::fromValue<quint64>(k->id));
+        it->setData(0, kKindRole, 1);
+        it->setIcon(0, style()->standardIcon(QStyle::SP_FileDialogDetailedView));
+        it->setToolTip(0, tx("Le costanti del progetto: nome, valore e unità. Nelle formule: $nome"));
+    }
     for (const auto& s : project_->sheets) {
         auto* it = new QTreeWidgetItem(sheets, {qs(s->name)});
         it->setData(0, kIdRole, QVariant::fromValue<quint64>(s->id));
@@ -484,6 +580,14 @@ void MainWindow::refreshTree() {
         it->setIcon(0, style()->standardIcon(QStyle::SP_DesktopIcon));
         if (QMdiSubWindow* w = windows_.value(g->id)) w->setWindowTitle(g->name);
     }
+    auto* analyses = new QTreeWidgetItem(tree_, {tx("Analisi")});
+    for (const auto& a : project_->analyses) {
+        auto* it = new QTreeWidgetItem(analyses, {a->name});
+        it->setData(0, kIdRole, QVariant::fromValue<quint64>(a->id));
+        it->setData(0, kKindRole, 3);
+        it->setIcon(0, style()->standardIcon(QStyle::SP_FileDialogContentsView));
+        if (QMdiSubWindow* w = windows_.value(a->id)) w->setWindowTitle(analysisTitle(*a));
+    }
     tree_->expandAll();
 }
 
@@ -493,7 +597,15 @@ void MainWindow::treeMenu(const QPoint& pos) {
     quint64 id = it->data(0, kIdRole).toULongLong();
     int kind = it->data(0, kKindRole).toInt();
     QMenu m(this);
-    m.addAction(tx("Apri"), this, [=, this] { kind == 1 ? (void)openSheet(id) : (void)openGraph(id); });
+    m.addAction(tx("Apri"), this, [=, this] {
+        if (kind == 1) openSheet(id);
+        else if (kind == 2) openGraph(id);
+        else openAnalysis(id);
+    });
+    if (project_->isConstants(id)) {
+        m.exec(tree_->viewport()->mapToGlobal(pos));
+        return;
+    }
     m.addAction(tx("Rinomina…"), this, [=, this] {
         bool ok = false;
         QString n = QInputDialog::getText(this, tx("Rinomina"), tx("Nuovo nome:"), QLineEdit::Normal, it->text(0), &ok);
@@ -503,7 +615,8 @@ void MainWindow::treeMenu(const QPoint& pos) {
         if (QMessageBox::question(this, tx("Elimina"), tx("Eliminare «") + it->text(0) + "»?") != QMessageBox::Yes) return;
         if (QMdiSubWindow* w = windows_.value(id)) w->close();
         if (kind == 1) project_->removeSheet(id);
-        else project_->removeGraph(id);
+        else if (kind == 2) project_->removeGraph(id);
+        else project_->removeAnalysis(id);
     });
     m.exec(tree_->viewport()->mapToGlobal(pos));
 }
@@ -516,6 +629,7 @@ void MainWindow::updateTitle() {
 }
 
 bool MainWindow::maybeSave() {
+    syncAnalyses();
     if (!project_->isModified()) return true;
     auto r = QMessageBox::question(this, tx("Singularity"), tx("Il progetto è stato modificato. Salvarlo?"),
                                    QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel);
@@ -574,6 +688,7 @@ bool MainWindow::openFile(const QString& path) {
         QMessageBox::warning(this, tx("Apri"), err);
         return false;
     }
+    for (const auto& a : project_->analyses) openAnalysis(a->id);  // first: sheets and graphs stay in front
     for (const auto& s : project_->sheets) openSheet(s->id);
     for (const auto& g : project_->graphs) openGraph(g->id);
     updateTitle();

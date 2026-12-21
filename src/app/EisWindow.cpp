@@ -1,6 +1,8 @@
 #include "app/Lang.h"
 #include "app/EisWindow.h"
 
+#include <QCryptographicHash>
+#include <QJsonArray>
 #include <QTextStream>
 #include <QApplication>
 #include <QCheckBox>
@@ -261,6 +263,9 @@ EisWindow::EisWindow(MainWindow* mw, quint64 sheetId, QWidget* parent)
         parseCircuit(t);
     });
     connect(project_, &Project::structureChanged, this, &EisWindow::fillSheets);
+    connect(params_, &QTableWidget::itemChanged, this, [this] {
+        if (!loading_) mw_->analysisTouched(this);
+    });
 
     fillSheets();
     if (sheetId) setSource(sheetId);
@@ -474,7 +479,9 @@ void EisWindow::readParams() {
         auto val = [&](int c, double& out) {
             if (!params_->item(r, c)) return;
             bool ok = false;
-            double v = params_->item(r, c)->text().replace(',', '.').toDouble(&ok);
+            QString t = params_->item(r, c)->text();
+            if (t == num(out, c == 1 ? 6 : 4)) return;  // not edited: keep all its digits
+            double v = t.replace(',', '.').toDouble(&ok);
             if (ok) out = v;
         };
         val(1, p.value);
@@ -735,6 +742,112 @@ void EisWindow::redraw() {
         K.title = capitalized(qs(kk_.verdict().second));
     }
     for (PlotWidget* p : {nyq_, bode_, res_, kkPlot_}) p->update();
+    mw_->analysisTouched(this);
+}
+
+QString EisWindow::dataKey() const {
+    QCryptographicHash h(QCryptographicHash::Md5);
+    h.addData(QByteArray(reinterpret_cast<const char*>(f_.data()), static_cast<qsizetype>(f_.size() * sizeof(double))));
+    h.addData(QByteArray(reinterpret_cast<const char*>(z_.data()), static_cast<qsizetype>(z_.size() * sizeof(cd))));
+    return QString::fromLatin1(h.result().toHex());
+}
+
+QJsonObject EisWindow::state() {
+    readParams();
+    QJsonObject o;
+    const quint64 sid = sheet_->currentData().toULongLong();
+    o["sheet"] = QString::number(sid);
+    Worksheet* w = project_->sheet(sid);
+    auto column = [&](QComboBox* c) {
+        int i = c->currentIndex();
+        return QString::number(w && i >= 0 && i < static_cast<int>(w->columns.size()) ? w->columns[static_cast<size_t>(i)].id : 0);
+    };
+    o["f"] = column(fCol_);
+    o["re"] = column(reCol_);
+    o["im"] = column(imCol_);
+    o["sign"] = sign_->currentIndex();
+    o["circuit"] = circuit_ ? qs(circuit_->text()) : QString();
+    QJsonArray ps;
+    if (circuit_)
+        for (const auto& p : circuit_->parameters)
+            ps.append(QJsonObject{{"name", qs(p.name)}, {"value", p.value}, {"fixed", p.fixed}, {"min", p.lower}, {"max", p.upper}});
+    o["parameters"] = ps;
+    o["weights"] = weight_->currentIndex();
+    o["target"] = target_->currentIndex();
+    o["starts"] = starts_->value();
+    o["spread"] = spread_->value();
+    o["simFrom"] = simFrom_->text();
+    o["simTo"] = simTo_->text();
+    o["simulated"] = simulated_;
+    o["data"] = dataKey();
+    o["kk"] = haveKK_;
+    o["result"] = result_->text();
+    if (haveFit_) {
+        QJsonArray se;
+        for (double v : fit_.stderr_) se.append(std::isfinite(v) ? QJsonValue(v) : QJsonValue());
+        o["stderr"] = se;
+    }
+    return o;
+}
+
+void EisWindow::restore(const QJsonObject& o) {
+    loading_ = true;
+    const quint64 sid = o["sheet"].toString().toULongLong();
+    sheet_->setCurrentIndex(sheet_->findData(QVariant::fromValue<quint64>(sid)));  // -1: the sheet is gone
+    loading_ = false;
+    fillColumns();
+    loading_ = true;
+    if (Worksheet* w = project_->sheet(sid)) {
+        auto column = [&](QComboBox* c, const char* key) {
+            quint64 id = o[key].toString().toULongLong();
+            for (size_t k = 0; k < w->columns.size(); ++k)
+                if (w->columns[k].id == id) c->setCurrentIndex(static_cast<int>(k));
+        };
+        column(fCol_, "f");
+        column(reCol_, "re");
+        column(imCol_, "im");
+    }
+    sign_->setCurrentIndex(o["sign"].toInt());
+    weight_->setCurrentIndex(o["weights"].toInt());
+    target_->setCurrentIndex(o["target"].toInt());
+    starts_->setValue(o["starts"].toInt(1));
+    spread_->setValue(o["spread"].toDouble(2));
+    simFrom_->setText(o["simFrom"].toString());
+    simTo_->setText(o["simTo"].toString());
+    simulated_ = o["simulated"].toBool();
+    loading_ = false;
+    loadData();
+    setCircuitText(o["circuit"].toString());
+    if (circuit_)
+        for (const auto& v : o["parameters"].toArray()) {
+            QJsonObject q = v.toObject();
+            for (auto& p : circuit_->parameters)
+                if (qs(p.name) == q["name"].toString()) {
+                    p.value = q["value"].toDouble(p.value);
+                    p.fixed = q["fixed"].toBool();
+                    p.lower = q["min"].toDouble(p.lower);
+                    p.upper = q["max"].toDouble(p.upper);
+                }
+        }
+    // results: only if the sheet still has the data they came from
+    const bool same = o["data"].toString() == dataKey();
+    const bool hadFit = o.contains("stderr"), hadKK = o["kk"].toBool();
+    result_->setText(same ? o["result"].toString() : QString());
+    if (same && hadFit && circuit_) {
+        fit_ = eis::FitResult{};
+        for (const auto& v : o["stderr"].toArray()) fit_.stderr_.push_back(v.toDouble(NAN));
+        haveFit_ = true;
+    }
+    if (same && hadKK) {
+        try {
+            kk_ = eis::linKK(f_, z_);
+            haveKK_ = true;
+        } catch (const std::exception&) {
+        }
+    }
+    if (!same && (hadFit || hadKK)) result_->setText(tx("I dati del foglio sono cambiati: ripeti il fit o la verifica."));
+    fillParams();
+    redraw();
 }
 
 void EisWindow::exportToSheet() {

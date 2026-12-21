@@ -8,6 +8,7 @@
 #include <cmath>
 #include <functional>
 #include <map>
+#include <type_traits>
 
 #include "core/expr.h"
 
@@ -66,6 +67,48 @@ const char* roleName(ColumnRole r) {
 }
 // i18n: end
 
+// ---------------------------------------------------------------- numbers
+
+namespace {
+// Nearest number with 11 bits of mantissa (ties to even), as IEEE binary16.
+double toHalf(double x) {
+    int e = 0;
+    std::frexp(x, &e);
+    const double step = std::ldexp(1.0, std::max(e - 11, -24));
+    return std::nearbyint(x / step) * step;
+}
+}  // namespace
+
+bool fitNumber(Quad& x, NumberType type, int bits) {
+    if (isnan(x)) return true;
+    if (type == NumberType::Integer) {
+        if (!isfinite(x)) { x = kNaN; return false; }
+        x = round(x);
+        // 128 bits: as far as a Quad keeps every digit, 2^106 (31 digits)
+        const Quad top = std::ldexp(1.0, bits >= 128 ? 106 : bits - 1);
+        if (x >= top || x < -top) { x = kNaN; return false; }
+        if (x.hi == 0) x = 0.0;  // no -0
+        return true;
+    }
+    if (bits >= 128 || !isfinite(x)) return true;
+    double h = x.hi;
+    if (bits < 64) {
+        // the low half only matters to tell a tie from its neighbours
+        if (x.lo != 0) h = std::nextafter(h, x.lo > 0 ? HUGE_VAL : -HUGE_VAL);
+        if (bits == 32) h = std::fabs(h) < 3.5e38 ? static_cast<double>(static_cast<float>(h)) : HUGE_VAL;
+        else h = toHalf(h);
+        if (std::fabs(h) > (bits == 32 ? 3.4028234663852886e38 : 65504.0)) { x = kNaN; return false; }
+    }
+    x = h;
+    return true;
+}
+
+std::string formatName(NumberType type, int bits) {
+    if (type == NumberType::Integer) return loc("Intero a ") + std::to_string(bits) + " bit";
+    const char* n = bits == 16 ? "Draft" : bits == 32 ? "Single" : bits == 64 ? "Double" : "Quad";
+    return std::string(n) + " (" + std::to_string(bits) + " bit)";
+}
+
 // ---------------------------------------------------------------- Column
 
 std::string Column::axisLabel() const {
@@ -78,8 +121,182 @@ std::string Column::axisLabel() const {
 double Column::value(size_t row) const { return row < data.size() ? data[row] : kNaN; }
 
 void Column::setValue(size_t row, double v) {
+    setQuad(row, v);
+}
+
+Quad Column::quad(size_t row) const {
+    if (row >= data.size()) return kNaN;
+    const double h = data[row], l = wide() && row < lo.size() ? lo[row] : 0.0;
+    return h + l == h ? Quad(h, l) : Quad(h);
+}
+
+void Column::setQuad(size_t row, const Quad& v) {
     if (row >= data.size()) data.resize(row + 1, kNaN);
-    data[row] = v;
+    data[row] = v.hi;
+    if (wide()) {
+        lo.resize(data.size(), 0.0);
+        lo[row] = v.lo;
+    }
+}
+
+void Column::setCellFormula(size_t row, const std::string& f) {
+    if (f.empty()) {
+        if (row < cellFormulas.size()) cellFormulas[row].clear();
+        return;
+    }
+    if (row >= data.size()) setValue(row, kNaN);
+    if (row >= cellFormulas.size()) cellFormulas.resize(row + 1);
+    cellFormulas[row] = f;
+}
+
+void Column::setComplex(size_t row, const CQuad& z) {
+    setQuad(row, z.im.hi == 0 ? z.re : Quad(marked(Mark::Complex)));
+    if (z.im.hi == 0) return;
+    cx.resize(std::max(cx.size(), data.size()));
+    cx[row] = z;
+}
+
+bool Column::setNumberText(size_t row, const std::string& text) {
+    CQuad z;
+    if (parseComplex(text, z)) {
+        setComplex(row, z);
+        return true;
+    }
+    if (text != "NaN" && text != "DIV/0") return false;
+    setQuad(row, marked(text == "NaN" ? Mark::NotANumber : Mark::DivZero));
+    return true;
+}
+
+Column::Fit Column::fit() {
+    Fit f;
+    if (kind != ColumnKind::Number) return f;
+    if (!wide()) lo.clear();
+    if (type == NumberType::Float && bits >= 64) {
+        if (wide()) lo.resize(data.size(), 0.0);
+        fitComplex();
+        return f;
+    }
+    for (size_t r = 0; r < data.size(); ++r) {
+        const Quad was = quad(r);
+        if (isnan(was)) continue;
+        Quad q = was;
+        if (!fitNumber(q, type, bits)) ++f.lost;
+        else if (q != was) ++f.changed;
+        else continue;
+        setQuad(r, q);
+    }
+    if (wide()) lo.resize(data.size(), 0.0);
+    fitComplex();
+    return f;
+}
+
+void Column::fitComplex() {
+    for (size_t r = 0; r < std::min(cx.size(), data.size()); ++r)
+        if (markOf(data[r]) == Mark::Complex)
+            for (Quad* p : {&cx[r].re, &cx[r].im}) fitNumber(*p, type, bits);
+}
+
+Column::Fit Column::setFormat(NumberType t, int newBits) {
+    Fit f;
+    std::vector<Quad> q(data.size());
+    for (size_t r = 0; r < q.size(); ++r) q[r] = quad(r);
+    type = t;
+    bits = newBits;
+    lo.clear();
+    for (size_t r = 0; r < q.size(); ++r) {
+        const Quad was = q[r];
+        if (!fitNumber(q[r], type, bits)) ++f.lost;
+        else if (!isnan(was) && q[r] != was) ++f.changed;
+        setQuad(r, q[r]);
+    }
+    fitComplex();
+    return f;
+}
+
+std::string Column::numberText(size_t row, bool full) const {
+    const Quad q = quad(row);
+    switch (markOf(q)) {
+    case Mark::NotANumber: return "NaN";
+    case Mark::DivZero: return "DIV/0";
+    case Mark::Complex: {
+        if (row >= cx.size()) return "NaN";
+        const CQuad& z = cx[row];
+        std::string im = numberText(z.im, full);
+        if (im == "1" || im == "-1") im.pop_back();
+        if (z.re.hi == 0) return im + "i";
+        return numberText(z.re, full) + (z.im.hi < 0 ? "" : "+") + im + "i";
+    }
+    default: return numberText(q, full);
+    }
+}
+
+std::string Column::numberText(const Quad& q, bool full) const {
+    if (isnan(q)) return {};
+    if (!isfinite(q)) return ascii::formatG(q.hi);
+    if (type == NumberType::Integer) return formatQuad(q, 32);
+    if (bits > 64) return full ? formatQuad(q) : ascii::formatG(q.hi, 10);
+    if (bits == 64 && !full) return ascii::formatG(q.hi, 10);
+    // the shortest text that gives the same number back: 0.1, not 0.09997558594
+    const int first = bits == 16 ? 3 : bits == 32 ? 6 : 15, last = bits == 16 ? 5 : bits == 32 ? 9 : 17;
+    for (int d = first; d < last; ++d) {
+        const std::string s = ascii::formatG(q.hi, d);
+        Quad back;
+        if (parseQuad(s, back) && fitNumber(back, type, bits) && back.hi == q.hi) return s;
+    }
+    return ascii::formatG(q.hi, last);
+}
+
+void Column::eraseRow(size_t row) {
+    auto cut = [row](auto& v) { if (row < v.size()) v.erase(v.begin() + static_cast<long>(row)); };
+    cut(data);
+    cut(lo);
+    cut(cx);
+    cut(text);
+    cut(cellFormulas);
+}
+
+void Column::insertRow(size_t row) {
+    if (kind == ColumnKind::Text) {
+        if (row <= text.size()) text.insert(text.begin() + static_cast<long>(row), "");
+        return;
+    }
+    if (row <= lo.size() && !lo.empty()) lo.insert(lo.begin() + static_cast<long>(row), 0.0);
+    if (row <= cx.size() && !cx.empty()) cx.insert(cx.begin() + static_cast<long>(row), CQuad());
+    if (row <= cellFormulas.size() && !cellFormulas.empty()) cellFormulas.insert(cellFormulas.begin() + static_cast<long>(row), "");
+    if (row <= data.size()) data.insert(data.begin() + static_cast<long>(row), kNaN);
+}
+
+void Column::clearCell(size_t row) {
+    if (row < text.size()) text[row].clear();
+    if (row < data.size()) data[row] = kNaN;
+    if (row < lo.size()) lo[row] = 0.0;
+    setCellFormula(row, "");
+}
+
+void Column::trim() {
+    while (!data.empty() && isEmptyCell(data.back()) && cellFormula(data.size() - 1).empty()) data.pop_back();
+    if (cellFormulas.size() > data.size()) cellFormulas.resize(data.size());
+    if (cx.size() > data.size()) cx.resize(data.size());
+    if (lo.size() > data.size()) lo.resize(data.size());
+    while (!text.empty() && text.back().empty()) text.pop_back();
+}
+
+void Column::copyCell(size_t row, const Column& from, size_t fromRow) {
+    setQuad(row, from.quad(fromRow));
+    setCellFormula(row, from.cellFormula(fromRow));
+    if (fromRow < from.cx.size() && markOf(data[row]) == Mark::Complex) {
+        cx.resize(std::max(cx.size(), row + 1));
+        cx[row] = from.cx[fromRow];
+    }
+}
+
+void Column::convert(const Unit& from, const Unit& to) {
+    for (CQuad& z : cx) z = {convertQuad(z.re, from, to), z.im * quadFactor(from.factor) / quadFactor(to.factor)};
+    if (!wide()) {
+        convertValues(data, from, to);
+        return;
+    }
+    for (size_t r = 0; r < data.size(); ++r) setQuad(r, convertQuad(quad(r), from, to));
 }
 
 std::string Column::textAt(size_t row) const { return row < text.size() ? text[row] : std::string(); }
@@ -100,7 +317,11 @@ size_t Worksheet::rowCount() const {
 std::string Worksheet::nextColumnName() const {
     for (int k = 0;; ++k) {
         std::string s = letters(k);
-        if (std::none_of(columns.begin(), columns.end(), [&](const Column& c) { return c.name == s; })) return s;
+        bool used = false;
+        for (const Column& c : columns) used = used || c.name == s;
+        if (constants)
+            for (const UserConstant& k : *constants) used = used || k.name == s;
+        if (!used) return s;
     }
 }
 
@@ -180,6 +401,19 @@ public:
         return true;
     }
 
+    bool constant(const std::string& name, Value& out) override {
+        if (!ws_.constants) return false;
+        for (const UserConstant& k : *ws_.constants)
+            if (k.name == name) {
+                if (!k.error.empty()) throw EvalError("$" + name + ": " + k.error);
+                out = Value::number(k.value, k.unit.empty() ? Unit{} : parseUnit(k.unit).unit);
+                if (markOf(k.value) == Mark::Complex) out.cx = {k.z};
+                else out.lo = {k.lo};
+                return true;
+            }
+        return false;
+    }
+
 private:
     Worksheet& ws_;
     size_t rows_;
@@ -187,6 +421,8 @@ private:
     void fill(const Column& c, Value& out) {
         if (c.kind == ColumnKind::Text) throw EvalError(loc("la colonna ") + c.name + loc(" contiene testo"));
         out = Value::vector(c.data);
+        if (c.wide()) out.lo = c.lo;
+        out.cx = c.cx;
         if (!c.unit.empty()) {
             UnitParse up = c.parsedUnit();
             if (up.ok)
@@ -197,9 +433,48 @@ private:
     }
 };
 
+// The result of a formula in its column, in the unit of the column. Throws EvalError.
+template <class T>
+void store(Column& c, const BasicValue<T>& v, size_t rows) {
+    const size_t n = v.scalar ? std::max<size_t>(rows, 1) : v.v.size();
+    std::vector<T> out(n);
+    for (size_t r = 0; r < n; ++r) out[r] = v.at(r);
+    std::vector<CQuad> cx(v.cx.empty() ? 0 : n);
+    for (size_t r = 0; r < cx.size(); ++r)
+        if (markOf(out[r]) == Mark::Complex) cx[r] = v.cat(r);
+    if (c.unitAuto || c.unit.empty()) {
+        c.unitAuto = true;
+        c.unit = v.unit.symbol();
+    } else {
+        UnitParse target = c.parsedUnit();
+        if (!target.ok) throw EvalError(loc("Unità della colonna non valida: ") + target.error);
+        if (!v.unit.isPlain()) {
+            if (!v.unit.compatible(target.unit))
+                throw EvalError(loc("Il risultato è in ") + v.unit.pretty() + loc(", non convertibile in ") + target.unit.pretty());
+            for (T& x : out) {
+                if constexpr (std::is_same_v<T, Quad>) x = convertQuad(x, v.unit, target.unit);
+                else x = convertValue(x, v.unit, target.unit);
+            }
+            for (CQuad& z : cx)
+                z = {convertQuad(z.re, v.unit, target.unit), z.im * quadFactor(v.unit.factor) / quadFactor(target.unit.factor)};
+        }
+    }
+    c.cx = std::move(cx);
+    if constexpr (std::is_same_v<T, Quad>) {
+        c.data.assign(n, kNaN);
+        c.lo.clear();
+        for (size_t r = 0; r < n; ++r) c.setQuad(r, out[r]);
+    } else {
+        c.data = std::move(out);
+        c.lo.clear();
+    }
+}
+
 }  // namespace
 
 void Worksheet::recalc() {
+    for (Column& c : columns)
+        if (c.formula.empty()) c.fit();
     std::vector<int> fcols;
     for (size_t k = 0; k < columns.size(); ++k) {
         columns[k].formulaError.clear();
@@ -224,7 +499,7 @@ void Worksheet::recalc() {
             if (!r.empty() && r[0] == '#') {
                 idx = std::stoi(r.substr(1)) - 1;
                 if (idx >= static_cast<int>(columns.size())) idx = -1;
-            } else if (const Column* rc = byName(r)) {
+            } else if (const Column* rc = byName(!r.empty() && r[0] == '@' ? r.substr(1) : r)) {
                 idx = indexOf(rc->id);
             }
             if (idx >= 0) deps[k].push_back(idx);
@@ -258,34 +533,185 @@ void Worksheet::recalc() {
         if (!c.formulaError.empty()) continue;
         SheetContext ctx(*this, rows);
         try {
-            Value v = exprs.at(k).evaluate(ctx);
-            size_t n = v.scalar ? std::max<size_t>(rows, 1) : v.v.size();
-            std::vector<double> out(n);
-            for (size_t r = 0; r < n; ++r) out[r] = v.at(r);
-            if (c.unitAuto || c.unit.empty()) {
-                c.unitAuto = true;
-                c.unit = v.unit.symbol();
-            } else {
-                UnitParse target = c.parsedUnit();
-                if (!target.ok) {
-                    c.formulaError = loc("Unità della colonna non valida: ") + target.error;
-                    continue;
-                }
-                if (!v.unit.isPlain()) {
-                    if (!v.unit.compatible(target.unit)) {
-                        c.formulaError = loc("Il risultato è in ") + v.unit.pretty() + loc(", non convertibile in ") +
-                                         target.unit.pretty();
-                        continue;
-                    }
-                    for (double& x : out) x = convertValue(x, v.unit, target.unit);
-                }
-            }
-            c.data = std::move(out);
+            // 128-bit arithmetic when the result or one of the columns needs it
+            bool wide = c.wide();
+            for (int d : deps[k]) wide = wide || columns[static_cast<size_t>(d)].wide();
+            if (wide) store(c, exprs.at(k).evaluateQuad(ctx), rows);
+            else store(c, exprs.at(k).evaluate(ctx), rows);
             c.formulaWarnings = ctx.warnings;
+            if (const size_t lost = c.fit().lost)
+                c.formulaWarnings.push_back(std::to_string(lost) + loc(" valori fuori dall'intervallo di ") +
+                                            formatName(c.type, c.bits) + loc(": celle vuote"));
         } catch (const EvalError& e) {
             c.formulaError = e.what();
         }
     }
+}
+
+namespace {
+void fail(UserConstant& k, int column, const std::string& why) {
+    if (!k.error.empty()) return;
+    k.error = why;
+    k.badColumn = column;
+}
+
+// Calculates the constants given by a formula, each after those it uses.
+class ConstantSolver : public EvalContext {
+public:
+    explicit ConstantSolver(ConstantTable& t) : t_(t), state_(t.size(), 0) {}
+
+    void solve(size_t r) {
+        UserConstant& k = t_[r];
+        if (state_[r] == 2 || k.formula.empty()) return;
+        if (state_[r] == 1) throw EvalError(loc("riferimento circolare tra costanti"));
+        state_[r] = 1;
+        try {
+            Expression e;
+            std::string msg;
+            if (!e.parse(k.formula, msg)) throw EvalError(msg);
+            QuadValue v = e.evaluateQuad(*this);
+            if (!v.scalar || v.v.size() != 1) throw EvalError(loc("il risultato deve essere un numero solo"));
+            const bool cplx = markOf(v.v[0]) == Mark::Complex;
+            if (!cplx && !isfinite(v.v[0])) throw EvalError(loc("il risultato non è un numero"));
+            CQuad z = cplx ? v.cat(0) : CQuad(v.v[0]);
+            if (k.unit.empty()) {
+                k.unit = v.unit.symbol();
+                k.unitAuto = !k.unit.empty();
+            } else if (const UnitParse want = parseUnit(k.unit); want.ok && !v.unit.isPlain()) {
+                if (!v.unit.compatible(want.unit))
+                    fail(k, 2, loc("Il risultato è in ") + v.unit.pretty() + loc(", non convertibile in ") + want.unit.pretty());
+                else
+                    z = {convertQuad(z.re, v.unit, want.unit), z.im * quadFactor(v.unit.factor) / quadFactor(want.unit.factor)};
+            }
+            k.z = z;
+            k.value = cplx ? marked(Mark::Complex) : z.re.hi;
+            k.lo = cplx ? 0.0 : z.re.lo;
+        } catch (const EvalError& e) {
+            fail(k, 1, e.what());
+        }
+        state_[r] = 2;
+    }
+
+    bool constant(const std::string& name, Value& out) override {
+        for (size_t r = 0; r < t_.size(); ++r) {
+            UserConstant& k = t_[r];
+            if (k.name != name) continue;
+            solve(r);
+            if (!k.error.empty()) throw EvalError("$" + name + ": " + k.error);
+            out = Value::number(k.value, k.unit.empty() ? Unit{} : parseUnit(k.unit).unit);
+            if (markOf(k.value) == Mark::Complex) out.cx = {k.z};
+            else out.lo = {k.lo};
+            return true;
+        }
+        return false;
+    }
+
+private:
+    ConstantTable& t_;
+    std::vector<int> state_;  // 0 new, 1 in progress, 2 done
+};
+}  // namespace
+
+int followColumnNames(const Worksheet& before, Worksheet& after) {
+    bool renamed = false;
+    for (const Column& c : after.columns) {
+        const Column* old = before.byId(c.id);
+        renamed = renamed || !old || old->name != c.name || old->longName != c.longName;
+    }
+    if (!renamed) return 0;
+    auto identifier = [](const std::string& s) {
+        bool ok = !s.empty() && !ascii::isDigit(static_cast<unsigned char>(s[0])) && s != "i";
+        for (unsigned char c : s) ok = ok && (ascii::isAlnum(c) || c == '_' || c >= 0x80);
+        return ok;
+    };
+    int count = 0;
+    for (Column& c : after.columns) {
+        if (c.formula.empty()) continue;
+        const Column* self = before.byId(c.id);
+        const bool typedNow = !self || self->formula != c.formula;  // may already use the new names
+        const std::string f = rewriteNames(c.formula, [&](const std::string& name, NameUse use) -> std::string {
+            const Column *was = before.byName(name), *is = after.byName(name);
+            if (!was || (is && (typedNow || is->id == was->id))) return name;
+            const Column* now = after.byId(was->id);
+            if (!now) return name;  // deleted
+            const std::string& l = now->longName;
+            const bool byLong = was->name != name && after.byName(l) == now &&
+                                (use == NameUse::Text ? l.find_first_of("\"'") == std::string::npos
+                                                      : identifier(l) && !(use == NameUse::Cell && isFunctionName(l)));
+            return byLong ? l : now->name;
+        });
+        if (f == c.formula) continue;
+        c.formula = f;
+        ++count;
+    }
+    return count;
+}
+
+std::string followConstantNames(const std::string& formula, const std::map<std::string, std::string>& names) {
+    if (formula.find('$') == std::string::npos) return formula;
+    return rewriteNames(formula, [&](const std::string& name, NameUse) -> std::string {
+        if (name[0] != '$') return name;
+        const auto it = names.find(name.substr(1));
+        return it == names.end() ? name : "$" + it->second;
+    });
+}
+
+ConstantTable readConstants(Worksheet& w, const std::set<std::string>& columnNames) {
+    ConstantTable t;
+    if (w.columns.size() < 3) return t;
+    auto word = [](unsigned char c, bool first) {
+        return ascii::isAlpha(c) || c == '_' || c >= 0x80 || (!first && ascii::isDigit(c));
+    };
+    for (size_t r = 0; r < w.rowCount(); ++r) {
+        UserConstant k;
+        k.name = w.columns[0].textAt(r);
+        k.formula = w.columns[1].cellFormula(r);
+        k.value = k.formula.empty() ? w.columns[1].value(r) : kNaN;
+        k.lo = quadFromDecimal(k.value).lo;  // the decimal number typed
+        if (r < w.columns[1].cx.size()) k.z = w.columns[1].cx[r];
+        k.unit = w.columns[2].textAt(r);
+        auto bad = [&k](int column, const std::string& why) { fail(k, column, why); };
+        if (k.name.empty()) {
+            if (!std::isnan(k.value) || !k.unit.empty() || !k.formula.empty()) bad(0, loc("manca il nome"));
+        } else {
+            bool ok = true;
+            for (size_t i = 0; i < k.name.size(); ++i) ok = ok && word(static_cast<unsigned char>(k.name[i]), i == 0);
+            if (!ok) bad(0, loc("il nome può avere solo lettere, cifre e _, e non inizia con una cifra"));
+            auto taken = [&](const std::string& why) {
+                if (k.error.empty()) k.conflict = true;
+                bad(0, why);
+            };
+            if (columnNames.count(k.name)) taken(loc("è già il nome breve di una colonna"));
+            bool known = k.name == "i";
+            for (const ConstantInfo& c : constantList()) known = known || k.name == c.name;
+            if (known) taken( loc("è già il nome di una costante fondamentale o del numero di riga"));
+            for (const UserConstant& o : t)
+                if (o.name == k.name) taken(loc("il nome è già usato in un'altra riga"));
+            if (k.formula.empty() && std::isnan(k.value) && markOf(k.value) != Mark::Complex) bad(1, loc("manca il valore"));
+            if (!k.unit.empty())
+                if (UnitParse up = parseUnit(k.unit); !up.ok) bad(2, loc("unità non riconosciuta: ") + up.error);
+        }
+        t.push_back(k);
+    }
+    // a name used twice cannot be trusted from either row
+    for (UserConstant& a : t)
+        for (const UserConstant& b : t)
+            if (&a != &b && !a.name.empty() && a.name == b.name && a.error.empty()) {
+                a.error = loc("il nome è già usato in un'altra riga");
+                a.badColumn = 0;
+            }
+    ConstantSolver solver(t);
+    Column& values = w.columns[1];
+    for (size_t r = 0; r < t.size(); ++r) {
+        UserConstant& k = t[r];
+        if (!k.formula.empty()) {
+            solver.solve(r);
+            if (!k.error.empty()) values.setQuad(r, kNaN);
+            else values.setComplex(r, k.z);
+        }
+        k.text = values.numberText(r, false);
+    }
+    return t;
 }
 
 }  // namespace sing

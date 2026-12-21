@@ -408,7 +408,7 @@ std::vector<std::string> formulaParameters(const std::string& formula, std::stri
     }
     std::vector<std::string> out;
     for (const std::string& r : e.references())
-        if (r != "x" && r[0] != '#') out.push_back(r);
+        if (r != "x" && r[0] != '#' && r[0] != '@') out.push_back(r);
     return out;
 }
 

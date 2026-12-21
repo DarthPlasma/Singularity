@@ -2,6 +2,7 @@
 
 #include <deque>
 
+#include <QJsonDocument>
 #include <QApplication>
 #include <QDateTime>
 #include <QDir>
@@ -115,7 +116,8 @@ void writeSheet(QTextStream& out, const sing::Worksheet& w) {
         << w.columns.size() << " columns\n";
     for (const sing::Column& c : w.columns) {
         out << "  " << QString::fromStdString(c.name) << " [" << roleText(c.role)
-            << (c.kind == sing::ColumnKind::Text ? ", text" : "") << "] \"" << QString::fromStdString(c.longName)
+            << (c.kind == sing::ColumnKind::Text ? std::string(", text")
+                                                     : std::string(c.type == sing::NumberType::Integer ? ", int" : ", float") + std::to_string(c.bits)).c_str() << "] \"" << QString::fromStdString(c.longName)
             << "\" unit \"" << QString::fromStdString(c.unit) << "\"" << (c.unitAuto ? "" : " (fixed)");
         if (!c.formula.empty()) out << " = " << QString::fromStdString(c.formula);
         out << ", " << c.size() << " values";
@@ -254,8 +256,17 @@ QString write(MainWindow& mw, QString* where) {
 
     out << "== Sheets ==\n";
     for (const auto& w : p.sheets) writeSheet(out, *w);
+    out << "\n== Constants ==\n";
+    for (const auto& k : p.constants())
+        out << "  $" << QString::fromStdString(k.name) << " = " << num(k.value) << " " << QString::fromStdString(k.unit)
+            << (k.formula.empty() ? "" : "  <- ") << QString::fromStdString(k.formula) << (k.error.empty() ? "" : "  ERROR: ") << QString::fromStdString(k.error) << "\n";
     out << "\n== Graphs ==\n";
     for (const auto& g : p.graphs) writeGraph(out, p, *g);
+
+    out << "\n== Analyses ==\n";
+    for (const auto& a : p.analyses)
+        out << a->kind << " \"" << a->name << "\" id " << a->id << "\n  "
+            << QJsonDocument(a->state).toJson(QJsonDocument::Compact) << "\n";
 
     out << "\n== Last message boxes (newest last) ==\n";
     if (boxes.empty()) out << "  (none)\n";

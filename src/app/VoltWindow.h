@@ -8,6 +8,8 @@
 
 #include "volt/volt.h"
 
+#include "app/AnalysisView.h"
+
 class MainWindow;
 class Project;
 class PlotWidget;
@@ -20,12 +22,14 @@ class QRadioButton;
 class QCheckBox;
 struct GraphSpec;
 
-class VoltWindow : public QWidget {
+class VoltWindow : public QWidget, public AnalysisView {
     Q_OBJECT
 public:
     VoltWindow(MainWindow* mw, quint64 sheetId = 0, QWidget* parent = nullptr);
     QString debugState() const;  // for Segnala: choices and last result, plain text
     ~VoltWindow() override;
+    QJsonObject state() override;
+    void restore(const QJsonObject& s) override;
     void setSource(quint64 sheetId, int xCol = -1, int yCol = -1);
     void addAnchor(double x, double y);
     void setAnchorsX(const std::vector<double>& xs);
@@ -60,4 +64,5 @@ private:
     void redraw();
     bool factors(double& kx, double& ky, double& rate, QString* err);
     void logResult();
+    bool calculate(QString* err);
 };

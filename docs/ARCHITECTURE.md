@@ -54,6 +54,17 @@ aggregates (NaN ignored), vector functions (`deriv`, `integ`, `trapz`,
 `interp`, `smooth`, `cumsum`, `diff`, `linspace`, …), `if()`, `to(x,"unit")`.
 Formula columns recalculate automatically in dependency order.
 
+`C(1)` is one cell of a column, `$name` a constant of the project (its value
+may itself be a formula). `followColumnNames` / `followConstantNames` rewrite
+the formulas when a column or a constant changes name.
+
+A column has a number format: float or signed integer, 16 to 128 bits. 128-bit
+numbers and 64-bit integers are a `Quad` (two doubles, about 31 digits); the
+evaluator is a template and runs on `Quad` when the result or a column it uses
+needs it. Results that are not numbers (NaN, division by zero, complex) are
+NaNs marked in their low bits (`Mark`), so graphs and statistics skip them;
+the complex values are kept beside, in `Column::cx`.
+
 ## Numerics
 
 - Linear least squares: Householder QR + one-sided Jacobi SVD with numpy's

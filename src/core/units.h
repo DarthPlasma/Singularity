@@ -11,6 +11,8 @@
 #include <utility>
 #include <vector>
 
+#include "core/quad.h"
+
 namespace sing {
 
 constexpr int kBaseDims = 7;  // m, kg, s, A, K, mol, cd
@@ -59,6 +61,7 @@ UnitParse parseUnit(std::string_view text);
 
 // Value conversion between compatible units: v_to = (v*f1 + o1 - o2) / f2.
 double convertValue(double v, const Unit& from, const Unit& to);
+Quad convertQuad(const Quad& v, const Unit& from, const Unit& to);
 bool convertValues(std::vector<double>& v, const Unit& from, const Unit& to, std::string* err = nullptr);
 
 // Best SI expression for a dimension ("V", "F", "kg·m^2·s^-3").

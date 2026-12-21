@@ -2,6 +2,7 @@
 #include "app/Settings.h"
 #include "app/VoltWindow.h"
 
+#include <QJsonArray>
 #include <QTextStream>
 #include <QButtonGroup>
 #include <QCheckBox>
@@ -379,29 +380,29 @@ bool VoltWindow::factors(double& kx, double& ky, double& rate, QString* err) {
 
 void VoltWindow::compute() {
     QString err;
-    double kx, ky, rate;
-    if (xw_.empty()) {
-        QMessageBox::warning(this, tx("Calcolo"), tx("Nessuna scansione di lavoro."));
-        return;
-    }
-    if (!factors(kx, ky, rate, &err)) {
+    if (!calculate(&err)) {
         QMessageBox::warning(this, tx("Calcolo"), err);
         return;
     }
-    if (linear_->isChecked() && ax_.size() != 2) {
-        QMessageBox::warning(this, tx("Calcolo"), tx("La linea di base lineare richiede 2 punti."));
-        return;
-    }
-    if (ax_.size() < 2) {
-        QMessageBox::warning(this, tx("Calcolo"), tx("Servono almeno 2 punti della linea di base: attiva «Clicca i punti» e cliccali sul grafico."));
-        return;
-    }
+    logResult();
+}
+
+bool VoltWindow::calculate(QString* err) {
+    double kx, ky, rate;
+    auto fail = [err](const QString& m) {
+        *err = m;
+        return false;
+    };
+    if (xw_.empty()) return fail(tx("Nessuna scansione di lavoro."));
+    if (!factors(kx, ky, rate, err)) return false;
+    if (linear_->isChecked() && ax_.size() != 2) return fail(tx("La linea di base lineare richiede 2 punti."));
+    if (ax_.size() < 2)
+        return fail(tx("Servono almeno 2 punti della linea di base: attiva «Clicca i punti» e cliccali sul grafico."));
     try {
         res_ = volt::integrate(xw_, yw_, linear_->isChecked() ? volt::BaselineKind::Linear : volt::BaselineKind::Spline, ax_, ay_,
                                kx, ky, rate);
     } catch (const std::exception& e) {
-        QMessageBox::warning(this, tx("Calcolo"), QString::fromStdString(e.what()));
-        return;
+        return fail(QString::fromStdString(e.what()));
     }
     haveResult_ = true;
     QString xu = xUnit_->text().isEmpty() ? "V" : xUnit_->text(), yu = yUnit_->text().isEmpty() ? "A" : yUnit_->text();
@@ -413,7 +414,7 @@ void VoltWindow::compute() {
                               m.fwhm ? num(*m.fwhm) + " " + xu : QString("n/d"))
                          .arg(num(res_.xLo), num(res_.xHi)));
     redraw();
-    logResult();
+    return true;
 }
 
 void VoltWindow::logResult() {
@@ -558,6 +559,80 @@ void VoltWindow::redraw() {
     }
     anchorInfo_->setText(QString(tx("Punti: %1 di %2")).arg(ax_.size()).arg(linear_->isChecked() ? "2" : "3–6"));
     plot_->update();
+    mw_->analysisTouched(this);
+}
+
+QJsonObject VoltWindow::state() {
+    QJsonObject o;
+    const quint64 sid = sheet_->currentData().toULongLong();
+    o["sheet"] = QString::number(sid);
+    Worksheet* w = project_->sheet(sid);
+    auto column = [&](QComboBox* c) {
+        int i = c->currentIndex();
+        return QString::number(w && i >= 0 && i < static_cast<int>(w->columns.size()) ? w->columns[static_cast<size_t>(i)].id : 0);
+    };
+    o["x"] = column(xCol_);
+    o["y"] = column(yCol_);
+    o["xUnit"] = xUnit_->text();
+    o["yUnit"] = yUnit_->text();
+    o["rate"] = rate_->value();
+    o["rateUnit"] = rateUnit_->text();
+    o["work"] = work_->currentIndex();
+    o["background"] = background_->currentIndex();
+    o["spline"] = spline_->isChecked();
+    QJsonArray a;
+    for (double x : ax_) a.append(x);
+    o["anchors"] = a;
+    o["showAll"] = showAll_->isChecked();
+    o["showHeight"] = showHeight_->isChecked();
+    o["showFwhm"] = showFwhm_->isChecked();
+    o["computed"] = haveResult_;
+    o["logSheet"] = QString::number(logSheet_);
+    o["logCount"] = logCount_;
+    return o;
+}
+
+void VoltWindow::restore(const QJsonObject& o) {
+    logSheet_ = o["logSheet"].toString().toULongLong();
+    logCount_ = o["logCount"].toInt();
+    fillSheets();
+    loading_ = true;
+    const quint64 sid = o["sheet"].toString().toULongLong();
+    sheet_->setCurrentIndex(sheet_->findData(QVariant::fromValue<quint64>(sid)));  // -1: the sheet is gone
+    loading_ = false;
+    fillColumns();
+    loading_ = true;
+    if (Worksheet* w = project_->sheet(sid)) {
+        auto column = [&](QComboBox* c, const char* key) {
+            quint64 id = o[key].toString().toULongLong();
+            for (size_t k = 0; k < w->columns.size(); ++k)
+                if (w->columns[k].id == id) c->setCurrentIndex(static_cast<int>(k));
+        };
+        column(xCol_, "x");
+        column(yCol_, "y");
+    }
+    loading_ = false;
+    ax_.clear();
+    ay_.clear();
+    loadData();  // takes the units of the columns: those of the analysis come after
+    loading_ = true;
+    xUnit_->setText(o["xUnit"].toString());
+    yUnit_->setText(o["yUnit"].toString());
+    rate_->setValue(o["rate"].toDouble(50));
+    rateUnit_->setText(o["rateUnit"].toString());
+    if (o["work"].toInt() < work_->count()) work_->setCurrentIndex(o["work"].toInt());
+    if (o["background"].toInt() < background_->count()) background_->setCurrentIndex(o["background"].toInt());
+    showAll_->setChecked(o["showAll"].toBool(true));
+    showHeight_->setChecked(o["showHeight"].toBool(true));
+    showFwhm_->setChecked(o["showFwhm"].toBool(true));
+    (o["spline"].toBool() ? spline_ : linear_)->setChecked(true);
+    loading_ = false;
+    applyScan();
+    std::vector<double> xs;
+    for (const auto& v : o["anchors"].toArray()) xs.push_back(v.toDouble());
+    if (!xs.empty()) setAnchorsX(xs);
+    QString err;
+    if (o["computed"].toBool() && !calculate(&err)) result_->setText(err.toHtmlEscaped());
 }
 
 QString VoltWindow::debugState() const {

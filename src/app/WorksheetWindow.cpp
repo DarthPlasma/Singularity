@@ -11,6 +11,7 @@
 #include <QKeyEvent>
 #include <QMenu>
 #include <QMessageBox>
+#include <QRegularExpression>
 #include <QTextStream>
 #include <QVBoxLayout>
 #include <algorithm>
@@ -28,32 +29,48 @@ using sing::Worksheet;
 
 namespace {
 
-// as files want it: always the decimal point
-QString formatNumber(double v) {
-    if (!std::isfinite(v)) return std::isnan(v) ? QString() : (v > 0 ? "∞" : "−∞");
-    return QString::number(v, 'g', 10);
+// With the decimal point, as files want it; full: every digit of the number.
+QString cellNumber(const Column& c, size_t row, bool full) {
+    const double v = c.value(row);
+    if (std::isinf(v)) return v > 0 ? "∞" : "−∞";
+    return qs(c.numberText(row, full));
 }
 
-// as the sheet shows it (Impostazioni: point or comma)
-QString showNumber(double v) { return prefs::inSheet(formatNumber(v)); }
-
-bool readNumber(QString t, double& v) {
+// "1,5", "3+4i", "∞" in a cell of numbers
+bool writeNumber(Column& c, size_t row, QString t) {
     t = t.trimmed();
     if (t.isEmpty()) return false;
     if (t.contains(',') && !t.contains('.')) t.replace(',', '.');
+    if (c.setNumberText(row, ss(t))) return true;
+    if (t == "∞" || t == "−∞") {
+        c.setValue(row, t == "∞" ? HUGE_VAL : -HUGE_VAL);
+        return true;
+    }
     bool ok = false;
-    v = t.toDouble(&ok);
+    const double v = t.toDouble(&ok);  // inf, nan
+    if (ok) c.setValue(row, v);
     return ok;
 }
 
-void trimTail(Column& c) {
-    while (!c.data.empty() && std::isnan(c.data.back())) c.data.pop_back();
-    while (!c.text.empty() && c.text.back().empty()) c.text.pop_back();
+// A cell of the constants sheet: a number, or a calculation such as "c_R*$T0"
+bool writeConstant(Column& c, size_t row, QString t) {
+    t = t.trimmed();
+    if (t.startsWith('=')) t = t.mid(1).trimmed();
+    if (t.isEmpty()) return false;
+    c.setCellFormula(row, "");
+    if (writeNumber(c, row, t)) return true;
+    // 2,5*$area: a decimal comma, unless it may separate two arguments
+    static const QRegularExpression comma("(\\d),(\\d)");
+    if (!t.contains('(')) t.replace(comma, "\\1.\\2");
+    c.setCellFormula(row, ss(t));
+    return true;
 }
 
 const QColor kMetaBg(236, 241, 248);
 const QColor kErrBg(253, 222, 222);
 const QColor kFormulaBg(255, 250, 230);
+const QColor kNotNumberBg(255, 205, 140);  // NaN, division by zero, infinite
+const QColor kComplexBg(205, 240, 205);
 
 }  // namespace
 
@@ -123,13 +140,48 @@ QVariant WorksheetModel::data(const QModelIndex& idx, int role) const {
         return {};
     }
     size_t row = static_cast<size_t>(r - kMeta);
+    if (project_->isConstants(id_) && row < project_->constants().size()) {
+        const sing::UserConstant& k = project_->constants()[row];
+        if (idx.column() == 1 && !k.formula.empty()) {
+            if (role == Qt::EditRole || (role == Qt::DisplayRole && !k.error.empty())) return qs(k.formula);
+            if (role == Qt::ToolTipRole && k.error.empty()) return "= " + qs(k.formula);
+        }
+        if (idx.column() == 2 && k.unitAuto && k.error.empty()) {
+            if (role == Qt::DisplayRole) return qs(sing::parseUnit(k.unit).unit.pretty());
+            if (role == Qt::ForegroundRole) return QColor(120, 120, 120);
+            if (role == Qt::ToolTipRole) return tx("Unità calcolata: scrivine un'altra dello stesso tipo per convertire");
+        }
+    }
     if (role == Qt::DisplayRole || role == Qt::EditRole) {
         if (c.kind == ColumnKind::Text) return qs(c.textAt(row));
-        return showNumber(c.value(row));
+        return prefs::inSheet(cellNumber(c, row, role == Qt::EditRole));
     }
     if (role == Qt::TextAlignmentRole)
         return c.kind == ColumnKind::Text ? QVariant(Qt::AlignLeft | Qt::AlignVCenter) : QVariant(Qt::AlignRight | Qt::AlignVCenter);
+    if (c.kind == ColumnKind::Number && (role == Qt::BackgroundRole || role == Qt::ToolTipRole)) {
+        const double v = c.value(row);
+        const sing::Mark m = sing::markOf(v);
+        if (m == sing::Mark::Complex)
+            return role == Qt::BackgroundRole ? QVariant(kComplexBg)
+                                              : QVariant(prefs::inSheet(cellNumber(c, row, true)) + "\n" + tx("Numero complesso: i grafici lo saltano"));
+        if (m != sing::Mark::None || std::isinf(v)) {
+            if (role == Qt::BackgroundRole) return kNotNumberBg;
+            return m == sing::Mark::DivZero ? tx("Divisione per zero: i grafici la saltano")
+                   : std::isinf(v)          ? tx("Valore infinito: i grafici lo saltano")
+                                            : tx("Risultato non definito (NaN): i grafici lo saltano");
+        }
+    }
+    if (role == Qt::ToolTipRole && c.kind == ColumnKind::Number && c.bits > 64 && row < c.data.size())
+        return prefs::inSheet(cellNumber(c, row, true));  // the cell shows ten digits
     if (role == Qt::BackgroundRole && !c.formula.empty()) return kFormulaBg;
+    if (project_->isConstants(id_) && row < project_->constants().size()) {
+        const sing::UserConstant& k = project_->constants()[row];
+        if (role == Qt::BackgroundRole && k.badColumn == idx.column()) return kErrBg;
+        if (role == Qt::ToolTipRole) {
+            if (!k.error.empty()) return qs(k.error);
+            if (!k.name.empty()) return tx("Nelle formule: ") + "$" + qs(k.name);
+        }
+    }
     return {};
 }
 
@@ -156,11 +208,16 @@ QVariant WorksheetModel::headerData(int section, Qt::Orientation o, int role) co
     if (!w) return {};
     if (o == Qt::Horizontal) {
         if (section >= static_cast<int>(w->columns.size())) return {};
+        if (project_->isConstants(id_)) {
+            const QString kHeads[] = {tx("Nome"), tx("Valore"), tx("Unità")};
+            return role == Qt::DisplayRole && section < 3 ? QVariant(kHeads[section]) : QVariant();
+        }
         const Column& c = w->columns[static_cast<size_t>(section)];
         if (role == Qt::DisplayRole) return QString("%1(%2)").arg(qs(c.name), sing::roleTag(c.role));
         if (role == Qt::ToolTipRole) {
             QString t = qs(c.displayName()) + " — " + tx(sing::roleName(c.role));
             if (c.kind == ColumnKind::Text) t += " (testo)";
+            else t += "\n" + qs(sing::formatName(c.type, c.bits));
             return t;
         }
         return {};
@@ -210,9 +267,8 @@ bool WorksheetModel::setData(const QModelIndex& idx, const QVariant& v, int role
         if (c.kind == ColumnKind::Text) {
             c.setText(row, ss(text));
         } else {
-            double x;
-            if (readNumber(text, x)) c.setValue(row, x);
-            else if (text.trimmed().isEmpty()) { if (row < c.data.size()) c.data[row] = sing::kNaN; }
+            if (project_->isConstants(id_) ? writeConstant(c, row, text) : writeNumber(c, row, text)) {}
+            else if (text.trimmed().isEmpty()) c.clearCell(row);
             else {
                 // a word in a numeric column: turn the column into text if it is empty
                 if (c.data.empty()) {
@@ -224,7 +280,7 @@ bool WorksheetModel::setData(const QModelIndex& idx, const QVariant& v, int role
                 }
             }
         }
-        trimTail(c);
+        c.trim();
     }
     project_->endEdit(id_);
     return true;
@@ -275,12 +331,19 @@ WorksheetWindow::WorksheetWindow(Project* p, quint64 id, QWidget* parent)
         if (sid != id_) return;
         QModelIndex cur = view_->currentIndex();
         model_->refresh();
+        hideMeta();
         if (cur.isValid()) view_->setCurrentIndex(model_->index(cur.row(), cur.column()));
     });
 
     auto* lay = new QVBoxLayout(this);
     lay->setContentsMargins(0, 0, 0, 0);
     lay->addWidget(view_);
+
+    if (project_->isConstants(id_)) {
+        hideMeta();
+        view_->horizontalHeader()->resizeSection(0, 170);
+        view_->setCurrentIndex(model_->index(WorksheetModel::kMeta, 0));
+    }
 
     // keyboard shortcuts local to the table
     auto add = [this](const QKeySequence& k, auto fn) {
@@ -296,12 +359,17 @@ WorksheetWindow::WorksheetWindow(Project* p, quint64 id, QWidget* parent)
     add(QKeySequence(Qt::Key_Backspace), [this] { clearSelection(); });
 }
 
+void WorksheetWindow::hideMeta() {
+    if (!project_->isConstants(id_)) return;
+    for (int r = 0; r < WorksheetModel::kMeta; ++r) view_->setRowHidden(r, true);
+}
+
 void WorksheetWindow::edit(const std::function<void(Worksheet&)>& f) {
     Worksheet* w = sheet();
     if (!w) return;
     project_->beginEdit(id_);
     f(*w);
-    for (Column& c : w->columns) trimTail(c);
+    for (Column& c : w->columns) c.trim();
     project_->endEdit(id_);
 }
 
@@ -356,8 +424,8 @@ void WorksheetWindow::paste() {
         // header line above numbers pasted on the first data row: names and units
         auto isNumericLine = [&](const QString& l) {
             for (const QString& cell : l.split(delim)) {
-                double v;
-                if (!cell.trimmed().isEmpty() && !readNumber(cell, v)) return false;
+                Column probe;
+                if (!cell.trimmed().isEmpty() && !writeNumber(probe, 0, cell)) return false;
             }
             return true;
         };
@@ -391,12 +459,12 @@ void WorksheetWindow::paste() {
                 if (!c.formula.empty()) continue;
                 size_t row = static_cast<size_t>(r - WorksheetModel::kMeta);
                 if (c.kind == ColumnKind::Text) { c.setText(row, ss(cell)); continue; }
-                double v;
-                if (readNumber(cell, v)) c.setValue(row, v);
-                else if (cell.trimmed().isEmpty()) c.setValue(row, sing::kNaN);
+                if (project_->isConstants(id_) ? writeConstant(c, row, cell) : writeNumber(c, row, cell)) continue;
+                if (cell.trimmed().isEmpty()) c.setValue(row, sing::kNaN), c.clearCell(row);
                 else if (c.data.empty() || std::all_of(c.data.begin(), c.data.end(), [](double x) { return std::isnan(x); })) {
                     c.kind = ColumnKind::Text;
                     c.data.clear();
+                    c.lo.clear();
                     c.setText(row, ss(cell));
                 } else c.setValue(row, sing::kNaN);
             }
@@ -421,10 +489,60 @@ void WorksheetWindow::clearSelection() {
             }
             if (!c.formula.empty()) continue;
             size_t row = static_cast<size_t>(r - WorksheetModel::kMeta);
-            if (c.kind == ColumnKind::Text) { if (row < c.text.size()) c.text[row].clear(); }
-            else if (row < c.data.size()) c.data[row] = sing::kNaN;
+            c.clearCell(row);
         }
     });
+}
+
+// The cells "Riempi con questo valore" writes: the selected ones if they are
+// more than one, else those below the cell, down to the last row of the sheet.
+std::vector<std::pair<int, size_t>> WorksheetWindow::fillTargets(const QModelIndex& from) const {
+    std::vector<std::pair<int, size_t>> out;
+    Worksheet* w = sheet();
+    if (!w || !from.isValid() || from.row() < WorksheetModel::kMeta) return out;
+    const size_t rows = w->rowCount();
+    auto add = [&](int c, size_t r) {
+        if (c >= static_cast<int>(w->columns.size()) || !w->columns[static_cast<size_t>(c)].formula.empty()) return;
+        if (c != from.column() || r != static_cast<size_t>(from.row() - WorksheetModel::kMeta)) out.push_back({c, r});
+    };
+    const QItemSelectionModel* s = view_->selectionModel();
+    const QModelIndexList sel = s->selectedIndexes();
+    if (sel.size() > 1 && s->isSelected(from)) {
+        std::set<int> whole;  // a whole column: only as far as the sheet has rows
+        for (const QModelIndex& i : s->selectedColumns()) whole.insert(i.column());
+        for (const QModelIndex& i : sel) {
+            if (i.row() < WorksheetModel::kMeta) continue;
+            const size_t r = static_cast<size_t>(i.row() - WorksheetModel::kMeta);
+            if (r < rows || !whole.count(i.column())) add(i.column(), r);
+        }
+    } else {
+        for (size_t r = static_cast<size_t>(from.row() - WorksheetModel::kMeta) + 1; r < rows; ++r) add(from.column(), r);
+    }
+    return out;
+}
+
+bool WorksheetWindow::canFillWith(const QModelIndex& from) const {
+    return from.isValid() && !from.data(Qt::DisplayRole).toString().isEmpty() && !fillTargets(from).empty();
+}
+
+void WorksheetWindow::fillWith(const QModelIndex& from) {
+    if (!canFillWith(from)) return;
+    const auto cells = fillTargets(from);
+    const size_t row = static_cast<size_t>(from.row() - WorksheetModel::kMeta);
+    size_t written = 0;
+    edit([&](Worksheet& w) {
+        const Column src = w.columns[static_cast<size_t>(from.column())];
+        const bool text = src.kind == ColumnKind::Text;
+        const std::string t = text ? src.text[row] : src.numberText(row, true);
+        for (const auto& [c, r] : cells) {
+            Column& col = w.columns[static_cast<size_t>(c)];
+            if (col.kind == ColumnKind::Text) col.setText(r, t);
+            else if (!text) col.copyCell(r, src, row);
+            else if (!writeNumber(col, r, qs(t))) continue;  // words do not go in a column of numbers
+            ++written;
+        }
+    });
+    emit statusMessage(QString(tx("%1 celle riempite con %2.")).arg(written).arg(from.data(Qt::DisplayRole).toString()));
 }
 
 void WorksheetWindow::addColumn() {
@@ -456,6 +574,7 @@ void WorksheetWindow::setRole(ColumnRole r) {
 }
 
 void WorksheetWindow::columnProperties(int col) {
+    if (project_->isConstants(id_)) return;
     if (col < 0) col = currentColumn();
     Worksheet* w = sheet();
     if (!w || col < 0 || col >= static_cast<int>(w->columns.size())) return;
@@ -466,6 +585,7 @@ void WorksheetWindow::columnProperties(int col) {
 }
 
 void WorksheetWindow::setColumnFormula(int col) {
+    if (project_->isConstants(id_)) return;
     if (col < 0) col = currentColumn();
     Worksheet* w = sheet();
     if (!w || col < 0 || col >= static_cast<int>(w->columns.size())) return;
@@ -475,6 +595,7 @@ void WorksheetWindow::setColumnFormula(int col) {
 }
 
 void WorksheetWindow::convertUnits(int col) {
+    if (project_->isConstants(id_)) return;
     if (col < 0) col = currentColumn();
     Worksheet* w = sheet();
     if (!w || col < 0 || col >= static_cast<int>(w->columns.size())) return;
@@ -502,7 +623,7 @@ void WorksheetWindow::convertUnits(int col) {
     }
     edit([&](Worksheet& ws) {
         Column& cc = ws.columns[static_cast<size_t>(col)];
-        if (cc.formula.empty()) sing::convertValues(cc.data, from.unit, to.unit);
+        if (cc.formula.empty()) cc.convert(from.unit, to.unit);
         cc.unit = ss(target.trimmed());
         cc.unitAuto = false;
     });
@@ -517,6 +638,7 @@ void WorksheetWindow::fillRowNumbers() {
             col.formula.clear();
             col.kind = ColumnKind::Number;
             col.data.resize(n);
+            col.lo.clear();
             for (size_t i = 0; i < n; ++i) col.data[i] = static_cast<double>(i + 1);
         }
     });
@@ -531,9 +653,7 @@ void WorksheetWindow::deleteRows() {
         for (Column& c : w.columns) {
             if (!c.formula.empty()) continue;
             for (auto it = rows.rbegin(); it != rows.rend(); ++it) {
-                size_t r = static_cast<size_t>(*it);
-                if (c.kind == ColumnKind::Text) { if (r < c.text.size()) c.text.erase(c.text.begin() + static_cast<long>(r)); }
-                else if (r < c.data.size()) c.data.erase(c.data.begin() + static_cast<long>(r));
+                c.eraseRow(static_cast<size_t>(*it));
             }
         }
     });
@@ -546,8 +666,7 @@ void WorksheetWindow::insertRow() {
     edit([&](Worksheet& w) {
         for (Column& c : w.columns) {
             if (!c.formula.empty()) continue;
-            if (c.kind == ColumnKind::Text) { if (r <= c.text.size()) c.text.insert(c.text.begin() + static_cast<long>(r), ""); }
-            else if (r <= c.data.size()) c.data.insert(c.data.begin() + static_cast<long>(r), sing::kNaN);
+            c.insertRow(r);
         }
     });
 }
@@ -563,9 +682,9 @@ void WorksheetWindow::sortBy(bool ascending) {
         for (size_t i = 0; i < n; ++i) idx[i] = i;
         std::stable_sort(idx.begin(), idx.end(), [&](size_t a, size_t b) {
             if (k.kind == ColumnKind::Text) return ascending ? k.textAt(a) < k.textAt(b) : k.textAt(a) > k.textAt(b);
-            double x = k.value(a), y = k.value(b);
-            if (std::isnan(x)) return false;
-            if (std::isnan(y)) return true;
+            const sing::Quad x = k.quad(a), y = k.quad(b);
+            if (isnan(x)) return false;
+            if (isnan(y)) return true;
             return ascending ? x < y : x > y;
         });
         for (Column& c : ws.columns) {
@@ -575,9 +694,11 @@ void WorksheetWindow::sortBy(bool ascending) {
                 for (size_t i = 0; i < n; ++i) t[i] = c.textAt(idx[i]);
                 c.text = t;
             } else {
-                std::vector<double> d(n);
-                for (size_t i = 0; i < n; ++i) d[i] = c.value(idx[i]);
-                c.data = d;
+                Column d = c;
+                for (size_t i = 0; i < n; ++i) d.copyCell(i, c, idx[i]);
+                c.data = d.data;
+                c.lo = d.lo;
+                c.cx = d.cx;
             }
         }
     });
@@ -604,13 +725,14 @@ void WorksheetWindow::exportText() {
     for (size_t r = 0; r < w->rowCount(); ++r) {
         QStringList cells;
         for (const Column& c : w->columns)
-            cells << (c.kind == ColumnKind::Text ? qs(c.textAt(r)) : formatNumber(c.value(r)));
+            cells << (c.kind == ColumnKind::Text ? qs(c.textAt(r)) : cellNumber(c, r, true));
         out << cells.join(sep) << "\n";
     }
     emit statusMessage(tx("Foglio esportato in ") + path);
 }
 
 void WorksheetWindow::headerMenu(const QPoint& pos) {
+    if (project_->isConstants(id_)) return;
     int c = view_->horizontalHeader()->logicalIndexAt(pos);
     if (c >= 0 && !view_->selectionModel()->isColumnSelected(c, {})) view_->selectColumn(c);
     QMenu m(this);
@@ -643,10 +765,14 @@ void WorksheetWindow::cellMenu(const QPoint& pos) {
     m.addAction(tx("Copia"), this, &WorksheetWindow::copy);
     m.addAction(tx("Incolla"), this, &WorksheetWindow::paste);
     m.addAction(tx("Cancella"), this, &WorksheetWindow::clearSelection);
+    const QModelIndex at = view_->indexAt(pos);
+    m.addAction(tx("Riempi con questo valore"), this, [this, at] { fillWith(at); })->setEnabled(canFillWith(at));
     m.addSeparator();
     m.addAction(tx("Inserisci riga"), this, &WorksheetWindow::insertRow);
     m.addAction(tx("Elimina righe selezionate"), this, &WorksheetWindow::deleteRows);
-    m.addSeparator();
-    m.addAction(tx("Proprietà colonna…"), this, [this] { columnProperties(); });
+    if (!project_->isConstants(id_)) {
+        m.addSeparator();
+        m.addAction(tx("Proprietà colonna…"), this, [this] { columnProperties(); });
+    }
     m.exec(view_->viewport()->mapToGlobal(pos));
 }

@@ -9,6 +9,8 @@
 
 #include "eis/eisfit.h"
 
+#include "app/AnalysisView.h"
+
 class MainWindow;
 class Project;
 class PlotWidget;
@@ -22,12 +24,14 @@ class QLabel;
 class QTabWidget;
 struct GraphSpec;
 
-class EisWindow : public QWidget {
+class EisWindow : public QWidget, public AnalysisView {
     Q_OBJECT
 public:
     EisWindow(MainWindow* mw, quint64 sheetId = 0, QWidget* parent = nullptr);
     QString debugState() const;  // for Segnala: choices and last result, plain text
     ~EisWindow() override;
+    QJsonObject state() override;
+    void restore(const QJsonObject& s) override;
 
     void setSource(quint64 sheetId, int fCol = -1, int reCol = -1, int imCol = -1);
     void setCircuitText(const QString& t);
@@ -63,6 +67,7 @@ private:
     sing::eis::KKResult kk_;
     bool loading_ = false;
 
+    QString dataKey() const;  // tells whether the data are those of a saved fit
     void fillSheets();
     void fillColumns();
     bool loadData(QString* err = nullptr);
