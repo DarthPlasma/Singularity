@@ -1,0 +1,66 @@
+#include <QApplication>
+#include <clocale>
+#include <QFileOpenEvent>
+#include <QIcon>
+#include <QImage>
+#include <QPainter>
+#include <QSvgRenderer>
+
+#include "app/Demo.h"
+#include "app/Lang.h"
+#include "app/Report.h"
+#include "app/MainWindow.h"
+
+namespace {
+class App : public QApplication {
+public:
+    using QApplication::QApplication;
+    MainWindow* main = nullptr;
+
+protected:
+    bool event(QEvent* e) override {
+        if (e->type() == QEvent::FileOpen && main) {
+            main->openFile(static_cast<QFileOpenEvent*>(e)->file());
+            return true;
+        }
+        return QApplication::event(e);
+    }
+};
+}  // namespace
+
+int main(int argc, char** argv) {
+    App app(argc, argv);
+    // numbers in files and formulas always use the decimal point
+    std::setlocale(LC_NUMERIC, "C");
+    QApplication::setOrganizationName("Singularity");
+    QApplication::setApplicationName("Singularity");
+    QApplication::setApplicationVersion(SINGULARITY_VERSION);
+    lang::install(app);  // Italian or English (Impostazioni › Lingua)
+    report::install(app);  // message boxes and warnings remembered for Segnala
+    QApplication::setWindowIcon(QIcon(":/icon/singularity.png"));
+
+    // scripts/make-icons.sh: --render-svg in.svg out.png size (no window)
+    if (int at = app.arguments().indexOf("--render-svg"); at > 0 && at + 3 < app.arguments().size()) {
+        const QStringList a = app.arguments();
+        QSvgRenderer svg(a[at + 1]);
+        const int size = a[at + 3].toInt();
+        QImage img(size, size, QImage::Format_ARGB32_Premultiplied);
+        img.fill(Qt::transparent);
+        QPainter p(&img);
+        p.setRenderHint(QPainter::Antialiasing);
+        svg.render(&p, QRectF(0, 0, size, size));
+        p.end();
+        return svg.isValid() && img.save(a[at + 2]) ? 0 : 1;
+    }
+    MainWindow w;
+    app.main = &w;
+    w.show();
+    QStringList args = app.arguments();
+    int demoAt = args.indexOf("--demo-shots");
+    if (demoAt > 0 && demoAt + 1 < args.size()) {
+        demo::run(w, args[demoAt + 1], demoAt + 2 < args.size() ? args[demoAt + 2] : QString());
+        return 0;
+    }
+    for (int i = 1; i < args.size(); ++i) w.openFile(args[i]);
+    return app.exec();
+}

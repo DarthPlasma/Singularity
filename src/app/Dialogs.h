@@ -1,0 +1,115 @@
+// Dialogs: column properties and formula, text import, graph properties,
+// function/unit reference.
+#pragma once
+
+#include <QDialog>
+
+#include "app/GraphSpec.h"
+#include "core/textio.h"
+#include "core/worksheet.h"
+
+class QLineEdit;
+class QComboBox;
+class QLabel;
+class QPlainTextEdit;
+class QSpinBox;
+class QTableWidget;
+class QCheckBox;
+class QDoubleSpinBox;
+class QListWidget;
+class QTabWidget;
+
+class ColumnDialog : public QDialog {
+    Q_OBJECT
+public:
+    ColumnDialog(const sing::Worksheet& ws, int col, QWidget* parent, bool focusFormula = false);
+    void apply(sing::Worksheet& ws) const;
+
+protected:
+    void accept() override;
+
+private:
+    const sing::Worksheet& ws_;
+    int col_;
+    QLineEdit *name_, *longName_, *unit_, *comment_;
+    QComboBox *role_, *kind_, *funcs_, *cols_;
+    QPlainTextEdit* formula_;
+    QLabel *unitInfo_, *formulaInfo_;
+    void updateUnitInfo();
+    void updateFormulaInfo();
+};
+
+class ImportDialog : public QDialog {
+    Q_OBJECT
+public:
+    explicit ImportDialog(const QString& path, QWidget* parent = nullptr);
+    // Chosen columns only, rows restricted to the chosen range, names and
+    // units as edited in the preview.
+    sing::ImportResult result() const;
+    std::vector<sing::ColumnRole> roles() const;  // one per column of result()
+    QString path() const { return path_; }
+
+protected:
+    void accept() override;
+
+private:
+    QString path_, text_;
+    sing::ImportResult parsed_;
+    QComboBox *delim_, *decimal_;
+    QSpinBox *skip_, *from_, *to_;
+    QTableWidget* preview_;
+    QLabel* info_;
+    bool filling_ = false;
+
+    // per parsed column
+    struct ColState {
+        bool use = true;
+        sing::ColumnRole role = sing::ColumnRole::Y;
+        QString name, unit;
+    };
+    std::vector<ColState> cols_;
+
+    void reparse();
+    void fillPreview();
+    void updateLook();
+    void updateInfo();
+};
+
+class GraphPropertiesDialog : public QDialog {
+    Q_OBJECT
+public:
+    GraphPropertiesDialog(const GraphSpec& g, int layer, QWidget* parent = nullptr);
+    GraphSpec graph() const { return g_; }
+
+private:
+    GraphSpec g_;
+    int layer_ = 0;
+    int series_ = -1;
+    bool loading_ = false;
+
+    QComboBox* layerBox_;
+    QLineEdit* title_;
+    struct AxisW {
+        QLineEdit* title;
+        QCheckBox *autoR, *log, *rev;
+        QLineEdit *min, *max;
+    } ax_[3];
+    QCheckBox *equal_, *legend_, *grid_;
+    QListWidget* seriesList_;
+    QLineEdit* sName_;
+    QComboBox *sStyle_, *sSymbol_, *sPen_;
+    QDoubleSpinBox *sWidth_, *sSize_;
+    QCheckBox *sY2_, *sNeg_, *sLegend_;
+    QPushButton* sColor_;
+
+    void loadLayer();
+    void storeLayer();
+    void loadSeries();
+    void storeSeries();
+};
+
+class ReferenceDialog : public QDialog {
+    Q_OBJECT
+public:
+    explicit ReferenceDialog(QWidget* parent = nullptr);
+};
