@@ -1334,6 +1334,15 @@ std::string rewriteNames(const std::string& formula, const std::function<std::st
 Value Expression::evaluate(EvalContext& ctx) const { return evaluateAs<double>(root_, ctx); }
 QuadValue Expression::evaluateQuad(EvalContext& ctx) const { return evaluateAs<Quad>(root_, ctx); }
 
+bool Expression::usesRows() const {
+    std::function<bool(const ExprNode&)> f = [&](const ExprNode& n) {
+        if (n.kind == ExprNode::Ident && n.text == "i") return true;
+        if (n.kind == ExprNode::Call && (n.text == "rnd" || n.text == "grnd" || n.text == "nrows")) return true;
+        return std::any_of(n.args.begin(), n.args.end(), [&](const auto& a) { return f(*a); });
+    };
+    return root_ && f(*root_);
+}
+
 std::vector<std::string> Expression::references() const {
     std::vector<std::string> out;
     if (root_) collectRefs(*root_, out);

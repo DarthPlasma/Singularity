@@ -779,6 +779,33 @@ static void testRenames() {
     EQ(n.columns[1].name, "D");
 }
 
+// Sheets made of formulas only: seq() makes the rows, the others fill them.
+static void testRows() {
+    sing::Worksheet w;
+    auto add = [&](const char* f) { w.addColumn().formula = f; };
+    add("rnd()*1[A]");               // A, before the column that makes the rows
+    add("seq(0, 10, 0.10)*1[s]");    // B
+    add("rnd()*1[A]");               // C
+    add("i");                        // D
+    add("5");                        // E
+    add("E*D");                      // F, of columns that waited
+    add("mean(B)");                  // G
+    add("grnd()");                   // H
+    add("nrows()");                  // I
+    w.recalc();
+    for (const sing::Column& c : w.columns) CHECK(c.formulaError.empty() && c.data.size() == 101);
+    CHECK(w.columns[5].data[100] == 505 && w.columns[8].data[0] == 101);
+    CHECK(w.columns[0].data != w.columns[2].data);
+    for (double x : w.columns[0].data) CHECK(x >= 0 && x < 1);
+    const std::vector<double> before = w.columns[2].data;
+    w.recalc();
+    CHECK(w.columns[2].data == before);  // the same numbers when recalculated
+    sing::Worksheet e;
+    e.addColumn().formula = "5";
+    e.recalc();
+    CHECK(e.columns[0].data.size() == 1);
+}
+
 int main() {
     std::printf("Unità\n");
     testUnits();
@@ -804,6 +831,7 @@ int main() {
     testFormats();
     testNotNumbers();
     testRenames();
+    testRows();
     std::printf("Cinetica (Tafel, Butler-Volmer)\n");
     testKinetics();
     std::printf("Localizzazione di sistema\n");

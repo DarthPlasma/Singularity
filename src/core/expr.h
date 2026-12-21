@@ -127,6 +127,8 @@ public:
     // Column names referenced (short/long names, or "#k" for col(k)).
     // names; "#n" for col(n), "@name" for a cell, name(row)
     std::vector<std::string> references() const;
+    // Uses the number of rows of the sheet: i, rnd(), grnd(), nrows().
+    bool usesRows() const;
 
 private:
     std::shared_ptr<ExprNode> root_;

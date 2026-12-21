@@ -528,16 +528,29 @@ void Worksheet::recalc() {
     for (const Column& c : columns)
         if (c.formula.empty()) rows = std::max(rows, c.size());
 
-    for (int k : order) {
+    // Formulas such as seq() make rows of their own. Those that fill the rows
+    // there are (i, rnd(), a single number) wait for them: last = true.
+    // Gives false for a formula that has to wait.
+    auto calculate = [&](int k, bool last) {
         Column& c = columns[static_cast<size_t>(k)];
-        if (!c.formulaError.empty()) continue;
+        if (!c.formulaError.empty()) return true;
+        if (!last && exprs.at(k).usesRows()) return false;
         SheetContext ctx(*this, rows);
+        ctx.rng.seed(20261221ULL ^ (c.id * 0x9E3779B97F4A7C15ULL));  // each column its own numbers, always the same
         try {
             // 128-bit arithmetic when the result or one of the columns needs it
             bool wide = c.wide();
             for (int d : deps[k]) wide = wide || columns[static_cast<size_t>(d)].wide();
-            if (wide) store(c, exprs.at(k).evaluateQuad(ctx), rows);
-            else store(c, exprs.at(k).evaluate(ctx), rows);
+            if (wide) {
+                const QuadValue v = exprs.at(k).evaluateQuad(ctx);
+                if (v.scalar && !last) return false;
+                store(c, v, rows);
+            } else {
+                const Value v = exprs.at(k).evaluate(ctx);
+                if (v.scalar && !last) return false;
+                store(c, v, rows);
+            }
+            rows = std::max(rows, c.data.size());
             c.formulaWarnings = ctx.warnings;
             if (const size_t lost = c.fit().lost)
                 c.formulaWarnings.push_back(std::to_string(lost) + loc(" valori fuori dall'intervallo di ") +
@@ -545,6 +558,25 @@ void Worksheet::recalc() {
         } catch (const EvalError& e) {
             c.formulaError = e.what();
         }
+        return true;
+    };
+    std::set<int> pending(order.begin(), order.end()), waiting;
+    auto ready = [&](int k) {
+        return std::none_of(deps[k].begin(), deps[k].end(), [&](int d) { return pending.count(d) > 0; });
+    };
+    while (!pending.empty()) {
+        bool moved = false;
+        for (int k : order) {
+            if (!pending.count(k) || waiting.count(k) || !ready(k)) continue;
+            if (calculate(k, false)) pending.erase(k);
+            else waiting.insert(k);
+            moved = true;
+        }
+        if (moved) continue;
+        const auto next = std::find_if(order.begin(), order.end(), [&](int k) { return pending.count(k) && ready(k); });
+        if (next == order.end()) break;
+        calculate(*next, true);
+        pending.erase(*next);
     }
 }
 
