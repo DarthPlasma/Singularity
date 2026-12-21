@@ -158,13 +158,15 @@ void MainWindow::buildSettingsMenu() {
     auto decimalMenu = [menu](const QString& title, QChar now, void (*set)(QChar)) {
         QMenu* sub = menu->addMenu(title);
         auto* group = new QActionGroup(sub);
-        for (const auto& [c, name] : {std::pair<QChar, QString>{'.', tx("Punto ( 1.5 )")}, {',', tx("Virgola ( 1,5 )")}}) {
-            QAction* a = sub->addAction(name);
+        const std::pair<QChar, QString> choices[] = {{'.', tx("Punto ( 1.5 )")}, {',', tx("Virgola ( 1,5 )")}};
+        for (const auto& choice : choices) {
+            const QChar c = choice.first;
+            QAction* a = sub->addAction(choice.second);
             a->setCheckable(true);
             a->setChecked(now == c);
             a->setMenuRole(QAction::NoRole);
             group->addAction(a);
-            QObject::connect(a, &QAction::triggered, sub, [set, c = c] { set(c); });
+            QObject::connect(a, &QAction::triggered, sub, [set, c] { set(c); });
         }
     };
     decimalMenu(tx("Separatore decimale nei fogli"), prefs::sheetDecimal(), prefs::setSheetDecimal);
@@ -174,13 +176,15 @@ void MainWindow::buildSettingsMenu() {
     menu->addSeparator();
     QMenu* languages = menu->addMenu(tx("Lingua"));
     auto* group = new QActionGroup(languages);
-    for (const auto& [code, name] : {std::pair<QString, QString>{"it", tx("Italiano")}, {"en", tx("English")}}) {
-        QAction* a = languages->addAction(name);
+    const std::pair<QString, QString> languageChoices[] = {{"it", tx("Italiano")}, {"en", tx("English")}};
+    for (const auto& choice : languageChoices) {
+        const QString code = choice.first;
+        QAction* a = languages->addAction(choice.second);
         a->setCheckable(true);
         a->setChecked(lang::current() == code);
         a->setMenuRole(QAction::NoRole);
         group->addAction(a);
-        connect(a, &QAction::triggered, this, [this, code = code] {
+        connect(a, &QAction::triggered, this, [this, code] {
             if (lang::current() == code) return;
             lang::setChosen(code);
             auto answer = QMessageBox::question(this, tx("Lingua"),

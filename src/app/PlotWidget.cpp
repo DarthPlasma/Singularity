@@ -29,10 +29,10 @@ QFont pxFont(double px, bool bold = false) {
     return f;
 }
 
-bool finite(double v) { return std::isfinite(v); }
+bool isFiniteValue(double v) { return std::isfinite(v); }
 
 double niceStep(double raw, double* mantissa = nullptr) {
-    if (!(raw > 0) || !finite(raw)) return 1.0;
+    if (!(raw > 0) || !isFiniteValue(raw)) return 1.0;
     double e = std::floor(std::log10(raw));
     double f = raw / std::pow(10.0, e);
     double n = f < 1.5 ? 1 : f < 3 ? 2 : f < 7 ? 5 : 10;
@@ -172,7 +172,7 @@ bool hasLine(SeriesStyle s) { return s == SeriesStyle::Line || s == SeriesStyle:
 bool hasSymbol(SeriesStyle s) { return s == SeriesStyle::Scatter || s == SeriesStyle::LineSymbol; }
 
 void autoExtent(double& lo, double& hi, bool log, double pixLen) {
-    if (!finite(lo) || !finite(hi)) { lo = log ? 1 : 0; hi = log ? 10 : 1; return; }
+    if (!isFiniteValue(lo) || !isFiniteValue(hi)) { lo = log ? 1 : 0; hi = log ? 10 : 1; return; }
     if (log) {
         if (hi <= lo) { lo /= 10; hi *= 10; }
         lo = std::pow(10.0, std::floor(std::log10(lo) + 1e-9));
@@ -311,9 +311,9 @@ void PlotWidget::renderLayer(QPainter& p, const QRectF& page, LayerSpec& L, Geo&
             const QVector<double>& v = forX ? s.d.x : s.d.y;
             for (int i = 0; i < v.size(); ++i) {
                 double a = v[i];
-                if (!finite(a) || (log && a <= 0)) continue;
-                if (!forX && (i >= s.d.x.size() || !finite(s.d.x[i]))) continue;
-                double e = (!forX && i < s.d.err.size() && finite(s.d.err[i])) ? std::fabs(s.d.err[i]) : 0;
+                if (!isFiniteValue(a) || (log && a <= 0)) continue;
+                if (!forX && (i >= s.d.x.size() || !isFiniteValue(s.d.x[i]))) continue;
+                double e = (!forX && i < s.d.err.size() && isFiniteValue(s.d.err[i])) ? std::fabs(s.d.err[i]) : 0;
                 double l = a - e, h = a + e;
                 if (log && l <= 0) l = a;
                 lo = std::min(lo, l);
@@ -433,7 +433,7 @@ void PlotWidget::renderLayer(QPainter& p, const QRectF& page, LayerSpec& L, Geo&
         v.reserve(n);
         for (int i = 0; i < n; ++i) {
             double px = g.x.toPix(s.d.x[i]), py = ya.toPix(s.d.y[i]);
-            v.append(QPointF(finite(s.d.x[i]) && finite(s.d.y[i]) ? px : NAN, py));
+            v.append(QPointF(isFiniteValue(s.d.x[i]) && isFiniteValue(s.d.y[i]) ? px : NAN, py));
         }
         return v;
     };
@@ -444,7 +444,7 @@ void PlotWidget::renderLayer(QPainter& p, const QRectF& page, LayerSpec& L, Geo&
         QVector<QPointF> a = pts(s);
         QPolygonF poly;
         for (const QPointF& q : a)
-            if (finite(q.x()) && finite(q.y())) poly << q;
+            if (isFiniteValue(q.x()) && isFiniteValue(q.y())) poly << q;
         if (poly.size() < 2) continue;
         if (s.spec->fillTo == -2) {
             const Axis& ya = s.spec->y2 ? g.y2 : g.y;
@@ -457,7 +457,7 @@ void PlotWidget::renderLayer(QPainter& p, const QRectF& page, LayerSpec& L, Geo&
             if (target < 0) continue;
             QVector<QPointF> b = pts(ser[target]);
             for (int i = b.size() - 1; i >= 0; --i)
-                if (finite(b[i].x()) && finite(b[i].y())) poly << b[i];
+                if (isFiniteValue(b[i].x()) && isFiniteValue(b[i].y())) poly << b[i];
         }
         p.setPen(Qt::NoPen);
         p.setBrush(s.spec->fillColor);
@@ -470,8 +470,8 @@ void PlotWidget::renderLayer(QPainter& p, const QRectF& page, LayerSpec& L, Geo&
         if (sp.style == SeriesStyle::Columns) {
             double dx = std::numeric_limits<double>::infinity();
             for (int i = 1; i < v.size(); ++i)
-                if (finite(v[i].x()) && finite(v[i - 1].x())) dx = std::min(dx, std::fabs(v[i].x() - v[i - 1].x()));
-            if (!finite(dx)) dx = plot.width() / 10;
+                if (isFiniteValue(v[i].x()) && isFiniteValue(v[i - 1].x())) dx = std::min(dx, std::fabs(v[i].x() - v[i - 1].x()));
+            if (!isFiniteValue(dx)) dx = plot.width() / 10;
             double w = dx * 0.9;
             double y0 = ya.log ? plot.bottom() : ya.toPix(0.0);
             p.setPen(QPen(sp.color.darker(130), 1));
@@ -479,7 +479,7 @@ void PlotWidget::renderLayer(QPainter& p, const QRectF& page, LayerSpec& L, Geo&
             fill.setAlpha(170);
             p.setBrush(fill);
             for (const QPointF& q : v)
-                if (finite(q.x()) && finite(q.y())) p.drawRect(QRectF(q.x() - w / 2, std::min(q.y(), y0), w, std::fabs(y0 - q.y())));
+                if (isFiniteValue(q.x()) && isFiniteValue(q.y())) p.drawRect(QRectF(q.x() - w / 2, std::min(q.y(), y0), w, std::fabs(y0 - q.y())));
             continue;
         }
         if (hasLine(sp.style) && sp.pen != Qt::NoPen) {
@@ -487,7 +487,7 @@ void PlotWidget::renderLayer(QPainter& p, const QRectF& page, LayerSpec& L, Geo&
             p.setBrush(Qt::NoBrush);
             QPolygonF seg;
             for (const QPointF& q : v) {
-                if (finite(q.x()) && finite(q.y())) seg << q;
+                if (isFiniteValue(q.x()) && isFiniteValue(q.y())) seg << q;
                 else {
                     if (seg.size() > 1) p.drawPolyline(seg);
                     seg.clear();
@@ -500,10 +500,10 @@ void PlotWidget::renderLayer(QPainter& p, const QRectF& page, LayerSpec& L, Geo&
             p.setPen(QPen(sp.color, 1));
             for (int i = 0; i < v.size() && i < s.d.err.size(); ++i) {
                 double e = s.d.err[i];
-                if (!finite(e) || !finite(v[i].x())) continue;
+                if (!isFiniteValue(e) || !isFiniteValue(v[i].x())) continue;
                 double yv = s.d.y[i];
                 double y1 = ya.toPix(yv - std::fabs(e)), y2 = ya.toPix(yv + std::fabs(e));
-                if (!finite(y1)) y1 = plot.bottom();
+                if (!isFiniteValue(y1)) y1 = plot.bottom();
                 p.drawLine(QPointF(v[i].x(), y1), QPointF(v[i].x(), y2));
                 p.drawLine(QPointF(v[i].x() - 3, y1), QPointF(v[i].x() + 3, y1));
                 p.drawLine(QPointF(v[i].x() - 3, y2), QPointF(v[i].x() + 3, y2));
@@ -513,7 +513,7 @@ void PlotWidget::renderLayer(QPainter& p, const QRectF& page, LayerSpec& L, Geo&
             p.setPen(QPen(sp.color.darker(120), 1));
             p.setBrush(sp.color);
             for (const QPointF& q : v)
-                if (finite(q.x()) && finite(q.y())) drawSymbol(p, sp.symbol, q, sp.symbolSize);
+                if (isFiniteValue(q.x()) && isFiniteValue(q.y())) drawSymbol(p, sp.symbol, q, sp.symbolSize);
         }
     }
     p.restore();
