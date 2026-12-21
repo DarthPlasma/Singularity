@@ -1,0 +1,181 @@
+# Singularity built for a release only -- a version tag (v0.1.0, ...) -- or
+# when started by hand (Actions > Build > Run workflow), never at each push.
+# Windows and Linux here; the Mac's package is made by hand
+# (scripts/package-macos.sh) and added to the release.
+#   Windows: Qt 6.8.3 (MSVC 2022, 64 bit), a zip of a self-contained folder.
+#   Linux:   Qt 6.8.3 on Ubuntu 22.04 (older systems run it too), an AppImage.
+# Each package is tried on its own: the core's tests, then the app's demo
+# run without a screen (it draws every window and writes a report).
+# A version tag also makes a GitHub Release with both packages attached;
+# the tag must match project(... VERSION) in CMakeLists.txt.
+name: Build
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tag and version agree
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $v = (Select-String -Path CMakeLists.txt -Pattern 'project\(singularity VERSION ([0-9.]+)').Matches[0].Groups[1].Value
+          if ("v$v" -ne "${{ github.ref_name }}") { throw "tag ${{ github.ref_name }} but CMakeLists.txt says v$v" }
+
+      - name: Qt 6
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.3'
+          arch: win64_msvc2022_64
+          cache: true
+
+      - name: Configure
+        run: cmake -S . -B out -A x64 -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR"
+        shell: pwsh
+
+      - name: Build
+        run: cmake --build out --config RelWithDebInfo --parallel
+
+      - name: Core tests
+        run: .\out\RelWithDebInfo\sing-tests.exe
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $pkg = "Singularity-windows"
+          New-Item -ItemType Directory -Force $pkg | Out-Null
+          Copy-Item out\RelWithDebInfo\Singularity.exe $pkg
+          & "$env:QT_ROOT_DIR\bin\windeployqt.exe" --release --translations it "$pkg\Singularity.exe"
+          foreach ($dll in "vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll", "msvcp140_1.dll", "msvcp140_2.dll") {
+            if ((Test-Path "C:\Windows\System32\$dll") -and -not (Test-Path "$pkg\$dll")) { Copy-Item "C:\Windows\System32\$dll" $pkg }
+          }
+          "{0:N0} MB" -f ((Get-ChildItem $pkg -Recurse | Measure-Object Length -Sum).Sum / 1MB)
+
+      - name: The package on its own
+        shell: pwsh
+        run: |
+          $env:PATH = "C:\Windows\System32;C:\Windows"
+          $env:QT_QPA_PLATFORM = "offscreen"
+          .\Singularity-windows\Singularity.exe --demo-shots "$PWD\windows-shots" "$PWD\tests\data"
+          if (-not (Test-Path windows-shots\7-butler-volmer.png)) { throw "the packaged app did not finish the demo" }
+          if (Test-Path Singularity-windows\debug) { Remove-Item -Recurse -Force Singularity-windows\debug }
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-shots
+          path: windows-shots
+          if-no-files-found: ignore
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Singularity-windows
+          path: Singularity-windows
+          retention-days: 1
+
+  linux:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build libgl1-mesa-dev libfreetype-dev \
+            libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 \
+            libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1 \
+            libegl1 libfuse2 file
+
+      - name: Qt 6
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.3'
+          arch: linux_gcc_64
+          cache: true
+
+      - name: Configure
+        run: cmake -S . -B out -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR"
+
+      - name: Build
+        run: cmake --build out --parallel
+
+      - name: Core tests
+        run: ./out/sing-tests
+
+      - name: Package (AppImage)
+        run: |
+          app=AppDir
+          mkdir -p $app/usr/bin $app/usr/share/applications $app/usr/share/icons/hicolor/256x256/apps
+          cp out/Singularity $app/usr/bin/
+          cp resources/icon/singularity.png $app/usr/share/icons/hicolor/256x256/apps/singularity.png
+          printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Singularity' \
+            'Comment=Analisi, calcolo e grafici con unità di misura' 'Exec=Singularity' 'Icon=singularity' \
+            'Categories=Science;Education;' > $app/usr/share/applications/singularity.desktop
+          wget -q https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
+          wget -q https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-x86_64.AppImage
+          chmod +x linuxdeploy*.AppImage
+          export LD_LIBRARY_PATH="$QT_ROOT_DIR/lib" QMAKE="$QT_ROOT_DIR/bin/qmake" EXTRA_QT_MODULES="svg"
+          ./linuxdeploy-x86_64.AppImage --appdir $app --executable $app/usr/bin/Singularity \
+            --desktop-file $app/usr/share/applications/singularity.desktop \
+            --icon-file $app/usr/share/icons/hicolor/256x256/apps/singularity.png \
+            --plugin qt --output appimage
+          mkdir -p Singularity-linux
+          mv Singularity*.AppImage Singularity-linux/Singularity-x86_64.AppImage
+          ls -la Singularity-linux
+
+      - name: The package on its own
+        run: |
+          cd Singularity-linux
+          ./Singularity-x86_64.AppImage --appimage-extract >/dev/null
+          ls squashfs-root/usr/translations 2>/dev/null | head || echo "no translations folder"
+          env -i PATH=/usr/bin:/bin HOME="$HOME" QT_QPA_PLATFORM=offscreen APPIMAGE="$PWD/x" \
+            ./squashfs-root/AppRun --demo-shots "$PWD/../linux-shots" "$GITHUB_WORKSPACE/tests/data"
+          test -f ../linux-shots/7-butler-volmer.png
+          rm -rf squashfs-root debug
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-shots
+          path: linux-shots
+          if-no-files-found: ignore
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Singularity-linux
+          path: Singularity-linux
+          retention-days: 1
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Singularity-*
+          path: packages
+
+      - name: Name the packages
+        run: |
+          cd packages
+          zip -qr "../Singularity-${GITHUB_REF_NAME}-windows.zip" Singularity-windows
+          cp Singularity-linux/Singularity-x86_64.AppImage "../Singularity-${GITHUB_REF_NAME}-linux-x86_64.AppImage"
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: Singularity ${{ github.ref_name }}
+          generate_release_notes: true
+          files: |
+            Singularity-${{ github.ref_name }}-windows.zip
+            Singularity-${{ github.ref_name }}-linux-x86_64.AppImage

@@ -58,6 +58,7 @@ void install(QApplication& app) {
     auto* qt = new QTranslator(&app);
     if (qt->load("qtbase_it", QLibraryInfo::path(QLibraryInfo::TranslationsPath)) ||
         qt->load("qtbase_it", QCoreApplication::applicationDirPath() + "/translations") ||
+        qt->load("qtbase_it", QCoreApplication::applicationDirPath() + "/../translations") ||  // AppImage
         qt->load("qtbase_it", QCoreApplication::applicationDirPath() + "/../Resources/translations"))
         QCoreApplication::installTranslator(qt);
 }
