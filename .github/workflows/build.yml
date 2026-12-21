@@ -63,7 +63,8 @@ jobs:
         run: |
           $env:PATH = "C:\Windows\System32;C:\Windows"
           $env:QT_QPA_PLATFORM = "offscreen"
-          .\Singularity-windows\Singularity.exe --demo-shots "$PWD\windows-shots" "$PWD\tests\data"
+          # piping the output makes PowerShell wait for a windowed program to end
+          .\Singularity-windows\Singularity.exe --demo-shots "$PWD\windows-shots" "$PWD\tests\data" | Out-Host
           if (-not (Test-Path windows-shots\7-butler-volmer.png)) { throw "the packaged app did not finish the demo" }
           if (Test-Path Singularity-windows\debug) { Remove-Item -Recurse -Force Singularity-windows\debug }
 
@@ -122,7 +123,7 @@ jobs:
           wget -q https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
           wget -q https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-x86_64.AppImage
           chmod +x linuxdeploy*.AppImage
-          export LD_LIBRARY_PATH="$QT_ROOT_DIR/lib" QMAKE="$QT_ROOT_DIR/bin/qmake" EXTRA_QT_MODULES="svg"
+          export LD_LIBRARY_PATH="$QT_ROOT_DIR/lib" QMAKE="$QT_ROOT_DIR/bin/qmake" EXTRA_QT_MODULES="svg" EXTRA_PLATFORM_PLUGINS="libqoffscreen.so"
           ./linuxdeploy-x86_64.AppImage --appdir $app --executable $app/usr/bin/Singularity \
             --desktop-file $app/usr/share/applications/singularity.desktop \
             --icon-file $app/usr/share/icons/hicolor/256x256/apps/singularity.png \
