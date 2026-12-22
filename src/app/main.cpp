@@ -60,6 +60,7 @@ int main(int argc, char** argv) {
         demo::figures(w, args[at + 1]);
         return 0;
     }
+    if (int at = args.indexOf("--make-examples"); at > 0 && at + 1 < args.size()) return demo::examples(w, args[at + 1]) ? 0 : 1;
     int demoAt = args.indexOf("--demo-shots");
     if (demoAt > 0 && demoAt + 1 < args.size()) {
         demo::run(w, args[demoAt + 1], demoAt + 2 < args.size() ? args[demoAt + 2] : QString());

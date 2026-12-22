@@ -67,7 +67,7 @@ def texts():
     found = {}
     for d in ('src/app', 'src/core', 'src/eis', 'src/volt', 'src/chrom', 'src/stats', 'src/electro'):
         for f in sorted(os.listdir(os.path.join(ROOT, d))):
-            if not f.endswith(('.cpp', '.h')) or f in ('Demo.cpp', 'Report.cpp'):
+            if not f.endswith(('.cpp', '.h')) or f in ('Demo.cpp', 'Examples.cpp', 'Report.cpp'):
                 continue
             path = os.path.join(d, f)
             src = strip_comments(open(os.path.join(ROOT, path), encoding='utf-8').read())

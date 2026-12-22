@@ -1,0 +1,13 @@
+#!/bin/zsh
+# The pictures of the manual, in docs/manuale/raw/ (not in git): the app's own
+# demos, drawn twice as dense without a window. build.py makes them small.
+#   zsh docs/manuale/figure.sh
+cd "${0:A:h}/../.."
+RAW=docs/manuale/raw
+mkdir -p $RAW
+APP=build-qt/Singularity.app/Contents/MacOS/Singularity
+export QT_SCALE_FACTOR=2 QT_QPA_PLATFORM=offscreen
+$APP --demo-shots $RAW "$PWD/tests/data" >/dev/null 2>&1 &
+$APP --demo-figures $RAW >/dev/null 2>&1 &
+wait
+ls $RAW/*.png | wc -l

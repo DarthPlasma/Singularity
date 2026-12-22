@@ -1,0 +1,464 @@
+# Introduzione
+
+Singularity serve ad analizzare, calcolare e disegnare dati di laboratorio. I dati stanno in fogli a colonne, come in Origin, ma ogni colonna conosce la propria **unità di misura**: se moltiplichi una corrente per un tempo ottieni una carica, e se sommi volt e ampere il programma segnala l'errore.
+
+Accanto ai fogli ci sono i grafici per le pubblicazioni, la statistica, i fit e le analisi elettrochimiche e cromatografiche: impedenza, voltammetria, Tafel, Butler-Volmer, picchi e tarature.
+
+Questo manuale descrive la versione **{{version}}** per macOS, Windows e Linux.
+
+> Le scorciatoie sono scritte per Windows e Linux. Sul Mac al posto di Ctrl si usa ⌘ Cmd.
+
+## Un primo giro in cinque minuti
+
+- **Importa i dati:** *File → Importa dati…*, scegli un file di testo, controlla l'anteprima e premi *Importa*.
+- **Controlla le unità:** la riga *Unità* in cima al foglio deve dire `V`, `mA`, `h` e così via. Se manca, scrivila.
+- **Calcola una colonna:** aggiungi una colonna (*Foglio → Aggiungi colonna*) e nella riga *F(x)=* scrivi per esempio `integ(B, A)`.
+- **Disegna:** seleziona le colonne Y e scegli *Grafico → Linea*.
+- **Salva:** *File → Salva* mette fogli, grafici e analisi in un solo file `.sgp`.
+
+# Installazione
+
+I file si scaricano dalla pagina delle release su GitHub: `github.com/DarthPlasma/Singularity/releases`.
+
+## macOS
+
+Scarica `Singularity-v{{version}}-macos.dmg`, aprilo e trascina **Singularity** su **Applicazioni**. Servono un Mac con processore Apple e macOS 26 o successivo.
+
+L'app non è firmata da Apple, quindi al primo avvio macOS la blocca. Apri **Impostazioni di Sistema → Privacy e sicurezza** e premi **Apri comunque**.
+
+## Windows
+
+Scarica `Singularity-v{{version}}-windows.zip`, estrailo in una cartella e avvia **Singularity.exe**. Se compare SmartScreen, scegli *Ulteriori informazioni* e poi *Esegui comunque*.
+
+## Linux
+
+Scarica `Singularity-v{{version}}-linux-x86_64.AppImage`, rendilo eseguibile e aprilo:
+
+`chmod +x Singularity-v{{version}}-linux-x86_64.AppImage`
+
+Il pacchetto è costruito su Ubuntu 22.04 a 64 bit: serve un sistema almeno altrettanto recente.
+
+## Lingua e separatore decimale
+
+- **Lingua:** *Impostazioni → Lingua* passa da italiano a inglese. Il programma si riavvia.
+- **Virgola o punto:** *Impostazioni* ha due scelte separate, una per i fogli e una per i grafici.
+
+> Nelle formule e nei file di testo esportati il separatore decimale è sempre il punto.
+
+# La finestra e il progetto
+
+![La finestra principale: a sinistra il navigatore del progetto, al centro un foglio con colonne calcolate e il suo grafico.](finestra)
+
+- **Navigatore del progetto**, a sinistra: elenca fogli, grafici, analisi, layout, note e preset. Un doppio clic apre l'elemento; il tasto destro lo rinomina o lo elimina.
+- **Area centrale:** le finestre aperte. Il menu *Finestra* le affianca, le mette a cascata o a schede. Chiudere una finestra non cancella il suo contenuto.
+- **Risultati**, in basso: i numeri di statistiche, fit e analisi, con l'ora.
+
+## File del programma
+
+| Estensione | Contenuto |
+|---|---|
+| `.sgp` | Il progetto intero: fogli, costanti, grafici, analisi, tarature, layout, note e preset |
+| `.gsd` | Un preset di grafico o di layout, da portare in altri progetti |
+| `.sgcal` | Una taratura cromatografica |
+
+## Note di testo
+
+*Foglio → Nuova nota di testo* crea una pagina per appunti, salvata nel progetto.
+
+## Segnalare un problema
+
+Il pulsante rosso con il punto esclamativo salva nella cartella `debug`, accanto al programma, lo stato (`.dmp`), il progetto (`.sgp`) e un'immagine della finestra. I file restano sul tuo computer e contengono i tuoi dati.
+
+# I fogli
+
+## Importare dati
+
+*File → Importa dati…* legge file di testo (TXT, CSV, DAT). Separatore e decimale si riconoscono da soli e si possono correggere.
+
+![L'importazione: si scelgono colonne, ruoli e righe. La colonna non spuntata e le righe fuori dall'intervallo sono in grigio.](importa)
+
+- Con la spunta scegli quali **colonne** importare.
+- Il **ruolo** dice se una colonna è X, Y, Z, un errore o un'etichetta.
+- **Nomi e unità** vengono letti dalle intestazioni come `E (V)`, `Ewe/V` o `freq_Hz`. Un doppio clic li corregge.
+- **Righe di dati da… a** importa solo una parte del file.
+
+## Colonne
+
+Ogni colonna ha un nome breve (`A`, `B`…), che si usa nelle formule, e quattro righe di intestazione: *Nome lungo*, *Unità*, *Commento* e *F(x)=*. Le colonne calcolate hanno lo sfondo giallo.
+
+Il tasto destro sull'intestazione di una colonna apre il menu con grafici, ruolo, formula, unità, ordinamento e riempimento. *Proprietà colonna…* riunisce tutto in una finestra.
+
+![Le proprietà di una colonna calcolata: sotto la formula c'è l'anteprima del risultato, con la sua unità.](colonna)
+
+- **Riempi con questo valore**, con il tasto destro su una cella, copia quel valore nelle celle selezionate.
+- **Riempi con numeri di riga** scrive 1, 2, 3… La stessa cosa si ottiene con la formula `i`.
+- **Annulla e Ripeti** (Ctrl+Z) valgono per ogni foglio separatamente.
+
+## Precisione dei numeri
+
+Ogni colonna può contenere numeri in virgola mobile o interi con segno, da 16 a 128 bit. La scelta normale è *Double (64 bit)*, circa 16 cifre. I 128 bit ne tengono circa 31.
+
+> Se riduci la precisione, le cifre perse nei dati scritti a mano non tornano aumentandola di nuovo: si può solo annullare la modifica.
+
+## Celle che non sono numeri
+
+Un calcolo può dare un numero complesso, una divisione per zero, un infinito o un risultato non definito. Queste celle sono colorate, e i grafici le saltano.
+
+# Unità di misura
+
+## Scrivere un'unità
+
+Si scrive come sulla carta: `mA`, `kΩ`, `mA/cm^2`, `mV/s`, `J/(mol·K)`.
+
+- I **prefissi** vanno da y (10⁻²⁴) a Y (10²⁴). Al posto di µ si può scrivere `u`: `uA` vale µA.
+- `Ω` si può scrivere `Ohm` o `ohm`.
+- `M` è la molarità (mol/L).
+- Le **potenze** si scrivono con `^` (`cm^-2`) o con gli apici (`cm⁻²`). Va bene anche `cm2`.
+
+## Regole nei calcoli
+
+| Formula | Risultato |
+|---|---|
+| corrente in `mA` × tempo in `h` | `mAh` |
+| `mAh` × `V` | `mWh` |
+| `C / V` | `F` |
+| `mV + V` | in mV: il secondo termine viene convertito |
+| `mV + A` | errore: grandezze diverse |
+| `mV / V` | numero puro, già moltiplicato per 0,001 |
+| `A + 5`, con A in mV | somma 5 mV |
+
+- Se scrivi tu l'unità di una colonna calcolata, il risultato viene **convertito** in quella.
+- Se la lasci vuota, l'unità arriva dal calcolo.
+- *Converti unità…* cambia l'unità di una colonna di dati ricalcolando i numeri.
+
+> Funzioni come `ln`, `exp` e `sin` vogliono numeri puri. Con una grandezza usano il numero e danno un avviso.
+
+# Formule
+
+Una formula vale per tutta la colonna e si ricalcola da sola quando cambiano i dati. Si scrive nella riga *F(x)=*, oppure con *Imposta valori (formula)…* (Ctrl+Q), che offre l'elenco di funzioni, colonne e costanti.
+
+## Sintassi
+
+| Scrittura | Significato |
+|---|---|
+| `B*2 + C` | riga per riga, sulle colonne B e C |
+| `C(1)` | la sola cella della riga 1 di C |
+| `col("Nome lungo")` | una colonna per nome lungo |
+| `col(3)` | la terza colonna |
+| `i` | il numero di riga |
+| `5[mV]` | un numero con la sua unità |
+| `$area` | una costante del foglio Costanti |
+| `3+4i`, `1i` | numeri complessi (`i` da solo è il numero di riga) |
+
+Gli operatori sono `+ - * / ^`, i confronti `< > <= >= == !=` e i logici `&& || !`.
+
+## Esempi
+
+| Formula | A che cosa serve |
+|---|---|
+| `B/B(1)` | normalizza al primo valore |
+| `integ(B, A)` | carica, se B è una corrente e A un tempo |
+| `(B - mean(B))/std(B)` | valori standardizzati |
+| `cumsum(B)` | somma progressiva |
+| `if(B > 0, B, nan)` | tiene solo i valori positivi |
+| `to(C, "mA")` | converte in mA |
+| `rnd()` | numeri casuali tra 0 e 1 |
+
+Se rinomini una colonna, le formule del foglio che la usano si aggiornano da sole.
+
+## Il foglio Costanti
+
+È sempre presente nel navigatore e ha tre colonne: nome, valore e unità. Una costante vale in tutti i fogli e si richiama con il `$`.
+
+![Il foglio Costanti. In rosso le righe con un errore: un nome non valido e una somma tra grandezze diverse.](costanti)
+
+- Il valore può essere un calcolo che usa altre costanti, per esempio `c_R*$T0`.
+- Il nome può avere solo lettere, cifre e `_`, e non inizia con una cifra.
+- Un nome già usato da una colonna o da una costante fondamentale viene rifiutato.
+- Rinominando una costante, le formule che la usano la seguono.
+
+# Grafici
+
+Seleziona le colonne Y e scegli un tipo dal menu *Grafico*: linea, dispersione, linea + simboli o colonne. La X è la colonna con quel ruolo; se manca si usa il numero di riga.
+
+## Muoversi nel grafico
+
+| Gesto | Effetto |
+|---|---|
+| Rotella | zoom; sopra un asse, solo quell'asse |
+| Trascinamento | sposta la vista |
+| Maiusc + trascinamento | zoom sul rettangolo |
+| Doppio clic nel grafico | scala automatica |
+| Doppio clic su un asse o sul titolo | caratteri dell'asse |
+| Tasto destro | tutte le altre funzioni |
+
+## Proprietà del grafico
+
+![Le proprietà del grafico: assi in alto, serie in basso.](proprieta)
+
+- **Assi:** titolo, intervallo, scala logaritmica o invertita.
+- **Un numero ogni:** la distanza tra un numero e il successivo. Vuoto è automatico; su un asse logaritmico sono decadi.
+- **Unità negli assi:** *Grandezza [unità]*, *Grandezza (unità)* o *Grandezza / unità*. Vale per i titoli automatici: quelli scritti a mano restano come sono.
+- **Serie:** colonne, barre di errore, righe da usare, stile, colore, asse Y destro. *Aggiungi serie* ne mette altre, anche da un altro foglio.
+
+## Caratteri degli assi
+
+Un doppio clic su un asse apre la finestra dei caratteri, con numeri e titolo separati. L'elenco propone i caratteri tipici degli articoli scientifici presenti sul computer.
+
+![I caratteri di un asse: numeri e titolo si cambiano separatamente.](caratteri)
+
+Le dimensioni predefinite sono 7 pt per i numeri e 8 pt per i titoli, adatte a una figura in singola colonna. Legenda, titolo del grafico ed etichette dei cursori usano lo stesso carattere dei numeri dell'asse X.
+
+## Dimensioni
+
+| Scelta | Misure |
+|---|---|
+| Singola colonna | 85 × 65 mm |
+| Doppia colonna | 175 × 110 mm |
+| Personalizzata | quelle che scrivi, con proporzioni libere o bloccate |
+
+Si scelgono con il tasto destro, *Dimensioni*. Se cambi la grandezza della finestra a mano, si torna a *Personalizzata*.
+
+![Un grafico in singola colonna con i caratteri predefiniti.](singola)
+
+## Cursori
+
+Con il tasto destro, *Cursori*, metti sul grafico un segno con i valori di x e y e le loro unità.
+
+- **Massimo e minimo più vicino:** si agganciano al picco più vicino al clic.
+- **Cursore libero:** si mette sulla curva più vicina al clic e scorre lungo di essa. Agli incroci resta sulla sua curva.
+- **Δx e Δy:** la differenza tra i cursori liberi.
+
+![Due cursori su un massimo e un minimo e due liberi con le differenze. Quello selezionato ha il bordo tratteggiato.](cursori)
+
+I cursori si trascinano. Un clic ne seleziona uno e **Canc** lo elimina. L'etichetta cerca da sola un posto che non copra curve, legenda e assi.
+
+## Esportare un'immagine
+
+*Esporta immagine…* (Ctrl+E) salva in PNG, JPEG, SVG o PDF. Misure e risoluzione si scelgono nella finestra. SVG e PDF sono vettoriali e non perdono qualità ingrandendo.
+
+![L'esportazione, con le misure in centimetri e la risoluzione.](esporta)
+
+## Preset
+
+*Salva preset di progetto…*, con il tasto destro, conserva dimensioni, caratteri e stile delle serie. Il preset compare nel navigatore e si applica ad altri grafici con *Applica preset*. Dati, titoli e intervalli non ne fanno parte.
+
+Dal navigatore un preset si rinomina, si elimina o si esporta come file `.gsd`. *File → Importa preset (.gsd)…* lo porta in un altro progetto.
+
+> Caratteri, dimensioni, cursori e preset valgono per i grafici del progetto, non per i disegni dentro le finestre di analisi.
+
+# Layout: più grafici in una pagina
+
+*Grafico → Nuovo layout…* riunisce più grafici in una sola figura.
+
+![Un layout in doppia colonna: il grafico largo occupa entrambe le colonne.](layout)
+
+La finestra delle proprietà si riapre con il tasto destro sul layout.
+
+![Le proprietà del layout.](finestra-layout)
+
+- **Aggiungi e togli** i grafici con i menu a tendina; *Su* e *Giù* cambiano l'ordine.
+- **Disposizione:** in linea a singola colonna, a quadrato in doppia colonna, oppure libera. Se trascini un grafico, la disposizione diventa libera.
+- **Larghezza:** un grafico a doppia colonna occupa due colonne; si può cambiare per ognuno.
+- **Indici:** lettere maiuscole, minuscole o numeri, con o senza parentesi. Seguono l'ordine dei grafici.
+
+Il layout segue i grafici: se ne modifichi uno, cambia anche qui. Un doppio clic lo apre. Si esporta come un grafico normale e anche la sua disposizione si salva come preset.
+
+# Statistica e fit
+
+Seleziona una o più colonne e scegli dal menu *Statistica*.
+
+| Comando | Che cosa serve |
+|---|---|
+| Statistica descrittiva | una o più colonne |
+| Istogramma | una colonna; il numero di classi può essere automatico |
+| Correlazione | almeno due colonne; dà Pearson e Spearman |
+| Test t | una colonna contro un valore, oppure due colonne (varianze uguali, Welch o appaiato) |
+| ANOVA a una via | una colonna per gruppo |
+
+## Fit
+
+In *Analisi → Fit* ci sono la regressione lineare, quella polinomiale e il fit non lineare.
+
+I modelli pronti sono: lineare, esponenziale semplice, doppio e crescente, gaussiana, lorentziana, potenza, logaritmica, sigmoide, Hill/Michaelis-Menten, Cottrell e Arrhenius. Per questi i valori iniziali si stimano dai dati.
+
+Puoi scrivere anche una **funzione tua**, per esempio `a*exp(-x/t) + y0`: `x` è la variabile e ogni altro nome è un parametro. In questo caso i valori iniziali li scrivi tu. Un parametro si può tenere fisso.
+
+> Nel modello di Arrhenius la temperatura deve essere in kelvin.
+
+## Segnale
+
+*Analisi → Segnale* offre derivata, integrale cumulativo, media mobile, Savitzky-Golay e normalizzazione. Derivata, integrale, media mobile e normalizzazione aggiungono colonne con una formula, che si aggiornano con i dati.
+
+# Elettrochimica
+
+## Impedenza
+
+*Analisi → Elettrochimica → Impedenza* chiede tre colonne: frequenza, Z′ e Z″. Il segno di Z″ si riconosce da solo, oppure lo indichi tu.
+
+![Il fit di uno spettro con due archi, nel piano di Nyquist.](nyquist)
+
+Il circuito si sceglie dai modelli pronti, si disegna con i pulsanti *+ Serie* e *+ Parallelo*, oppure si scrive: il trattino mette in serie, `p(…, …)` in parallelo. Per esempio `R0-p(R1,CPE1)` è un circuito di Randles con CPE.
+
+| Elemento | Significato | Parametri |
+|---|---|---|
+| `R` | resistenza | Ω |
+| `C` | condensatore | F |
+| `L` | induttanza | H |
+| `CPE` | elemento a fase costante | Q, n |
+| `W` | Warburg semi-infinito | Ω·s^-1/2 |
+| `Wo` | Warburg finito, aperto | R, T |
+| `Ws` | Warburg finito, in corto | R, T |
+| `G` | Gerischer | R, t |
+
+- **Stima iniziale** propone i valori di partenza.
+- **Fit** trova i parametri, con errore standard e χ² ridotto. Ognuno può essere fisso o avere limiti.
+- **Avvii** ripete il fit da valori casuali, per non fermarsi in un minimo locale.
+- **Simula** disegna il circuito anche senza dati, tra le frequenze che indichi.
+- **Kramers-Kronig** controlla se i dati sono coerenti, prima di fidarsi di un fit.
+- **Esporta in un foglio** porta dati e curve in un foglio nuovo.
+
+![La verifica di Kramers-Kronig: residui piccoli e senza andamento sono compatibili con il solo rumore.](kk)
+
+## Voltammetria
+
+*Integrazione picchi di voltammetria* divide i dati in scansioni e misura un picco.
+
+![Un picco integrato sopra la linea di base, con altezza e larghezza a metà altezza.](voltammetria)
+
+- Scegli le colonne e scrivi la **velocità di scansione**: serve per passare dall'area alla carica.
+- Scegli la **scansione di lavoro** e, se vuoi, una scansione di fondo da sottrarre.
+- Premi **Clicca i punti sul grafico** e segna la linea di base: 2 punti per una retta, da 3 a 6 per una spline.
+- **Calcola area e carica**. *Registra nel foglio dei risultati* aggiunge una riga al foglio dei picchi.
+
+*Dividi in scansioni* mette invece ogni scansione in colonne separate.
+
+## Tafel e Butler-Volmer
+
+Seleziona la colonna della corrente; la X deve essere un potenziale.
+
+**Analisi di Tafel** fa passare una retta per ciascun ramo e dà pendenze, coefficienti α, E_corr, i_corr e il coefficiente di Stern-Geary. Le finestre dei due rami sono sovratensioni rispetto al potenziale di corrente minima.
+
+![L'analisi di Tafel.](tafel)
+
+**Fit di Butler-Volmer** ricava la corrente di scambio, αa e αc e, se vuoi, il potenziale di equilibrio.
+
+![Il fit di Butler-Volmer, in scala lineare e di Tafel.](butler)
+
+## Elettrodi di riferimento
+
+Con il tasto destro su una colonna di potenziali:
+
+- **Scegli elettrodo di riferimento…** dice contro quale elettrodo sono stati misurati. I valori non cambiano.
+- **Cambia elettrodo di riferimento…** li ricalcola su un altro elettrodo.
+
+![Il passaggio da Hg/HgO a RHE, con pH e temperatura.](elettrodo)
+
+| Elettrodo | V contro SHE a 25 °C |
+|---|---|
+| SHE | 0 |
+| RHE, DHE | dipende da pH e temperatura |
+| Ag/AgCl (sat. KCl) | 0,197 |
+| Ag/AgCl (3 M KCl) | 0,210 |
+| SCE | 0,241 |
+| Hg/HgO (1 M NaOH) | 0,140 |
+| Hg/Hg₂SO₄ (sat. K₂SO₄) | 0,640 |
+
+Il valore si può correggere e si può aggiungere un elettrodo personalizzato. Ogni conversione riparte dai valori misurati, quindi gli errori di arrotondamento non si accumulano.
+
+# Cromatografia
+
+*Analisi → Cromatografia → Picchi e concentrazioni…* chiede il tipo di misura (GC o LC) e il risultato: concentrazioni, frazioni molari o volumi.
+
+![Un cromatogramma con quattro picchi, i composti riconosciuti e le concentrazioni. In arancione un valore fuori dall'intervallo tarato.](cromatografia)
+
+## Tarature
+
+![La finestra delle tarature.](tarature)
+
+Per ogni composto bastano nome, tempo di ritenzione, pendenza e unità. Intercetta, errori, intervallo tarato e massa molare sono facoltativi. Si possono incollare righe da Excel.
+
+Una taratura si salva nel progetto. *Su file…* e *Da file…* la portano in un altro (`.sgcal`).
+
+## Delimitare i picchi
+
+- **Clicca i punti della base** e segna l'inizio e la fine di ogni picco, uno dopo l'altro.
+- Per picchi sovrapposti usa **Clicca le cime sovrapposte** dentro un picco già delimitato.
+- In **Aree** scegli l'integrazione, il fit gaussiano o il fit con coda (EMG). Con l'integrazione i picchi sovrapposti si dividono alla valle; con i fit ognuno ha la sua curva.
+
+La tabella riporta tempo di ritenzione, area, altezza, larghezza, asimmetria, risoluzione e piatti teorici.
+
+## Risultati
+
+- **Concentrazioni:** dalle rette di taratura.
+- **Frazioni molari:** sulla somma dei composti. Con concentrazioni in massa serve la massa molare.
+- **Volumi:** per iniezioni di gas, con rette in µL contro area. Con il volume iniettato le percentuali sono sul campione intero, altrimenti sulla somma dei composti.
+
+> I picchi senza composto restano fuori dalla somma delle frazioni. Il programma segnala quanti sono.
+
+# Strumenti
+
+## Calcolatrice scientifica
+
+*Analisi → Calcolatrice scientifica…* accetta le stesse funzioni, unità e costanti dei fogli, comprese quelle del progetto con il `$`: `5[mV]/2[mA]` dà 2,5 Ω.
+
+![La calcolatrice, con la storia dei calcoli a destra.](calcolatrice)
+
+- `ans` è l'ultimo risultato.
+- **RAD/DEG** sceglie l'unità degli angoli.
+- Un doppio clic su un calcolo della storia lo riprende.
+
+## Tavola periodica e masse molari
+
+*Analisi → Tavola periodica…* mostra numero atomico, massa, tipo e stato a 25 °C di ogni elemento.
+
+![La tavola periodica con la massa molare di un sale idrato.](tavola)
+
+Nel campo in basso scrivi una formula: `CuSO4.5H2O` diventa CuSO₄·5H₂O, con i pedici messi da soli. Sotto compare il contributo di ogni elemento. Un doppio clic su un elemento lo aggiunge alla formula.
+
+**Aggiungi alle costanti** mette la massa molare nel foglio Costanti, con il nome M seguito dalla formula. Per esempio `98.072[g]/$MH2SO4` dà 1 mol. Parentesi e punti diventano `_`: Ca(OH)₂ è `$MCa_OH_2`.
+
+> Le masse tra parentesi quadre sono di elementi senza massa standard: conta l'isotopo più stabile.
+
+# Progetti di esempio
+
+Nella cartella `examples` della pagina GitHub ci sono otto progetti pronti. I dati sono **simulati**: la nota «Leggimi» di ognuno riporta i valori veri, così puoi controllare che cosa trovano le analisi.
+
+| Progetto | Che cosa mostra |
+|---|---|
+| `batteria-scarica` | scarica a tre correnti; carica, capacità specifica ed energia |
+| `cella-a-combustibile` | polarizzazione e potenza a due temperature, con cursori |
+| `impedenza-due-costanti-di-tempo` | fit con circuito equivalente e Kramers-Kronig |
+| `tafel-corrosione` | potenziale e corrente di corrosione |
+| `butler-volmer` | corrente di scambio e coefficienti di trasferimento |
+| `voltammetria-ciclica` | coppia reversibile a cinque velocità e Randles-Sevcik |
+| `co-stripping` | carica del picco e area attiva del platino |
+| `gascromatografia` | quattro gas, picchi sovrapposti, taratura |
+
+![L'esempio della cella a combustibile: la potenza è calcolata dal foglio e sta sull'asse destro.](esempio)
+
+# Funzioni delle formule
+
+L'elenco si trova anche nel programma, in *Aiuto → Funzioni, costanti e unità…*
+
+{{functions}}
+
+# Costanti fondamentali
+
+Si scrivono senza `$`, in ogni formula e nella calcolatrice.
+
+{{constants}}
+
+# Scorciatoie
+
+| Tasti | Comando |
+|---|---|
+| Ctrl+N, Ctrl+O, Ctrl+S | nuovo progetto, apri, salva |
+| Ctrl+I | importa dati |
+| Ctrl+E | esporta il grafico o il layout |
+| Ctrl+Z | annulla |
+| Ctrl+T | nuovo foglio |
+| Ctrl+D | aggiungi colonna |
+| Ctrl+Q | formula della colonna |
+| Canc | elimina il cursore selezionato, o svuota le celle |
+| F1 (⌘? sul Mac) | funzioni, costanti e unità |
