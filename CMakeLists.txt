@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(singularity VERSION 0.2.2 LANGUAGES CXX)
+project(singularity VERSION 0.3.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -32,6 +32,7 @@ add_library(singcore STATIC
   src/eis/circuit.cpp
   src/eis/eisfit.cpp
   src/volt/volt.cpp
+  src/chrom/chrom.cpp
   src/stats/stats.cpp src/electro/kinetics.cpp
 )
 target_include_directories(singcore PUBLIC src)

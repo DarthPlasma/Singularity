@@ -28,6 +28,7 @@ struct SeriesSpec {
     QVector<double> x, y, err;
 
     QString name;  // empty = column name
+    QString text;  // written above its first point (analyses only, not saved)
     SeriesStyle style = SeriesStyle::Line;
     QColor color = QColor(31, 119, 180);
     double width = 1.5;

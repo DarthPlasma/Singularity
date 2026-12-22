@@ -11,15 +11,25 @@
 
 #include "app/GraphSpec.h"
 #include "app/PlotWidget.h"
+#include "chrom/chrom.h"
 #include "core/worksheet.h"
 
-// An impedance or voltammetry analysis: its choices, as its window gives them.
+// An impedance, voltammetry or chromatography analysis: its choices, as its window gives them.
 struct AnalysisSpec {
     quint64 id = 0;
-    QString kind;  // "eis", "volt"
+    QString kind;  // "eis", "volt", "chrom"
     QString name;
     QJsonObject state;
 };
+
+// Calibration lines of a method, used by the chromatographies of the project.
+struct CalibrationSpec {
+    quint64 id = 0;
+    QString name;
+    sing::chrom::Calibration data;
+};
+QJsonObject toJson(const CalibrationSpec& c);
+CalibrationSpec calibrationFromJson(const QJsonObject& o);
 
 class Project : public QObject {
     Q_OBJECT
@@ -29,6 +39,7 @@ public:
     std::vector<std::shared_ptr<sing::Worksheet>> sheets;
     std::vector<std::shared_ptr<GraphSpec>> graphs;
     std::vector<std::shared_ptr<AnalysisSpec>> analyses;
+    std::vector<CalibrationSpec> calibrations;
     QString filePath;
 
     sing::Worksheet* sheet(quint64 id) const;  // the constants sheet too
@@ -38,6 +49,8 @@ public:
     const sing::ConstantTable& constants() const { return *table_; }
     GraphSpec* graph(quint64 id) const;
     AnalysisSpec* analysis(quint64 id) const;
+    const CalibrationSpec* calibration(quint64 id) const;
+    void setCalibrations(std::vector<CalibrationSpec> c);
     sing::Worksheet* addSheet(const QString& baseName = "Foglio");
     GraphSpec* addGraph(const QString& baseName = "Grafico");
     AnalysisSpec* addAnalysis(const QString& kind, const QString& baseName);
@@ -71,6 +84,7 @@ signals:
     void sheetChanged(quint64 id);
     void graphChanged(quint64 id);
     void structureChanged();
+    void calibrationsChanged();
     void notice(const QString& text);
     void conflict(const QString& text);  // a name was refused: to be shown in a box
     void aboutToWrite() const;  // open analysis windows put their state in the project

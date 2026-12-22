@@ -21,10 +21,13 @@ src/core    pure C++ (no Qt): units, formula engine, worksheet model,
             text import, dense linear algebra, bounded least squares, splines
 src/eis     circuits, CNLS fit, Lin-KK, initial guess          (uses core)
 src/volt    scans, baseline, integration, peak metrics         (uses core)
+src/chrom   chromatographic peaks (integration, Gaussian/EMG fit),
+            calibration lines, concentrations, mole fractions  (uses core, volt)
 src/stats   descriptive statistics, regressions, user-function
             nonlinear fit, smoothing, tests (t, ANOVA, correlation)
 src/app     Qt GUI: project, worksheet windows, plot engine, dialogs,
-            EIS window, voltammetry window, analysis menus
+            EIS, voltammetry and chromatography windows, calibrations,
+            analysis menus
 tests       sing-tests (ctest): core numerics checked against the Python tools
 ```
 

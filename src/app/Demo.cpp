@@ -18,6 +18,7 @@
 #include <QMdiArea>
 #include <QMdiSubWindow>
 #include <QMessageBox>
+#include <QPushButton>
 #include <QSpinBox>
 #include <QTableView>
 #include <QTableWidget>
@@ -36,6 +37,8 @@
 #include <QScrollBar>
 #include "app/GraphWindow.h"
 #include "app/MainWindow.h"
+#include "app/CalibrationDialog.h"
+#include "app/ChromWindow.h"
 #include "app/VoltWindow.h"
 #include "app/WorksheetWindow.h"
 #include "core/textio.h"
@@ -286,6 +289,70 @@ void run(MainWindow& mw, const QString& dir, const QString& dataDir) {
         ew->parentWidget()->close();
     }
 
+    // --- chromatography: a gas mixture, 1 % of noise-free drift, two peaks overlapped
+    {
+        namespace ch = sing::chrom;
+        sing::Worksheet* gc = p->addSheet("Cromatogramma GC");
+        gc->addColumn(ColumnRole::X, "Tempo", "min");
+        gc->addColumn(ColumnRole::Y, "TCD", "mV");
+        struct Truth { const char* name; double t, area, tau, slope, conc; };  // area = slope * conc
+        const Truth mix[] = {{"H2", 1.2, 30, 0.02, 1.5, 20}, {"O2", 2.6, 8, 0.02, 0.8, 10}, {"N2", 2.95, 32, 0.02, 0.8, 40}, {"CO2", 5.2, 27, 0.12, 0.9, 30}};
+        for (int k = 0; k <= 4000; ++k) {
+            const double t = k * 0.002;
+            double s = 2 + 0.05 * t;
+            for (const Truth& m : mix) s += m.area * ch::emg(t, m.t, 0.07, m.tau);
+            gc->columns[0].data.push_back(t);
+            gc->columns[1].data.push_back(s);
+        }
+        gc->recalc();
+        CalibrationDialog cal(p, 0, &mw);
+        for (int k = 0; k < 4; ++k) {
+            const QString cells[] = {mix[k].name, QString::number(mix[k].t + 0.02), "0,15", QString::number(mix[k].slope).replace('.', ','), "0,01", "0", "",
+                                     "mV·min", "%", "0", k == 2 ? "35" : "100"};
+            for (int c = 0; c < 11; ++c) cal.setCell(k, c, cells[c]);
+        }
+        cal.show();
+        settle();
+        cal.grab().save(QDir(dir).filePath("24-tarature.png"));
+        cal.accept();
+        ChromStartDialog start(&mw);
+        start.show();
+        settle();
+        start.grab().save(QDir(dir).filePath("25-cromatografia-scelta.png"));
+        start.close();
+        auto* cw = qobject_cast<ChromWindow*>(mw.newAnalysis("chrom", gc->id));
+        maximize(cw);
+        cw->setMode(ch::Technique::Gas, false);
+        cw->setCalibration(p->calibrations.empty() ? 0 : p->calibrations[0].id);
+        auto* plot = cw->findChild<PlotWidget*>();
+        auto click = [&](double t) { emit plot->pointPicked(0, t, 0); };
+        for (double t : {0.85, 1.7, 2.25, 3.6, 4.75, 7.8}) click(t);
+        for (QPushButton* b : cw->findChildren<QPushButton*>())
+            if (b->text().contains(tx("▶ Clicca le cime sovrapposte"))) b->click();
+        click(2.62);
+        click(2.97);
+        cw->setMethod(ch::Method::Emg);
+        shot(mw, dir, "26-cromatografia-concentrazioni");
+        cw->setMode(ch::Technique::Gas, true);
+        shot(mw, dir, "27-cromatografia-frazioni");
+        cw->logResult();
+        cw->logResult();
+        sing::Worksheet* log = p->sheets.back().get();
+        bool good = log->columns.size() == 15 && log->rowCount() == 8 && log->columns[11].unit == "%" && p->calibrations.size() == 1;
+        for (size_t k = 0; good && k < 4; ++k)
+            good = log->columns[3].textAt(k) == mix[k].name && std::fabs(log->columns[11].data[k] / mix[k].conc - 1) < 0.02 &&
+                   std::fabs(log->columns[14].data[k] / mix[k].conc - 1) < 0.02 && std::fabs(log->columns[5].data[k] / mix[k].area - 1) < 0.02;
+        std::printf("[demo] cromatografia: %s\n", good ? "ok" : "ERRORE");
+        if (!good) std::printf("%s\n", qPrintable(cw->debugState()));
+        if (WorksheetWindow* rw = mw.openSheet(log->id)) {
+            maximize(rw);
+            shot(mw, dir, "28-risultati-cromatografia");
+            rw->parentWidget()->close();
+        }
+        cw->parentWidget()->close();
+        settle();
+    }
+
     // --- 3. voltammetry
     sing::Worksheet* cv = load(mw, QDir(dataDir).filePath("cv_sintetica.txt"), "CV sintetica");
     if (cv) {
@@ -331,7 +398,7 @@ void run(MainWindow& mw, const QString& dir, const QString& dataDir) {
             type(0, 0, "$area"); type(0, 1, "0,1963"); type(0, 2, "cm^2");
             type(1, 0, "T0"); type(1, 1, "298.15"); type(1, 2, "K");
             type(2, 0, "raggio 1"); type(2, 1, "2,5"); type(2, 2, "mm");
-            type(3, 0, "rt"); type(3, 1, "c_R*$T0");
+            type(3, 0, "rt"); type(3, 1, "c_R*T0");  // the $ is put in
             type(4, 0, "vt"); type(4, 1, "=$rt/c_F"); type(4, 2, "mV");
             type(5, 0, "raggio"); type(5, 1, "2,5*1[mm]");
             type(6, 0, "cerchio"); type(6, 1, "pi*$raggio^2");
@@ -465,7 +532,8 @@ void run(MainWindow& mw, const QString& dir, const QString& dataDir) {
         for (const auto& an : mw.project()->analyses) before.push_back(an->state);
         QString tmp = QDir(dir).filePath("analisi.sgp"), err;
         Project copy;
-        bool same = mw.project()->writeTo(tmp, &err) && copy.load(tmp, &err) && copy.analyses.size() == before.size();
+        bool same = mw.project()->writeTo(tmp, &err) && copy.load(tmp, &err) && copy.analyses.size() == before.size() &&
+                    copy.calibrations.size() == 1 && toJson(copy.calibrations[0]) == toJson(mw.project()->calibrations[0]);
         QFile::remove(tmp);
         for (size_t k = 0; same && k < before.size(); ++k) {
             same = copy.analyses[k]->state == before[k];

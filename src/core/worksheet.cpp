@@ -732,8 +732,23 @@ ConstantTable readConstants(Worksheet& w, const std::set<std::string>& columnNam
                 a.error = loc("il nome è già usato in un'altra riga");
                 a.badColumn = 0;
             }
-    ConstantSolver solver(t);
+    // There are no columns here: a bare N is the constant N. It gets its $, so
+    // that it is written as in the sheets and follows a change of name.
+    std::set<std::string> names;
+    for (const UserConstant& k : t) names.insert(k.name);
+    names.erase("");
+    for (const ConstantInfo& c : constantList()) names.erase(c.name);
     Column& values = w.columns[1];
+    for (size_t r = 0; r < t.size(); ++r) {
+        if (t[r].formula.empty()) continue;
+        const std::string f = rewriteNames(t[r].formula, [&](const std::string& name, NameUse use) {
+            return use == NameUse::Bare && names.count(name) ? "$" + name : name;
+        });
+        if (f == t[r].formula) continue;
+        t[r].formula = f;
+        values.setCellFormula(r, f);
+    }
+    ConstantSolver solver(t);
     for (size_t r = 0; r < t.size(); ++r) {
         UserConstant& k = t[r];
         if (!k.formula.empty()) {

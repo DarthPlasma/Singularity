@@ -1,6 +1,7 @@
 #include "app/MainWindow.h"
 #include "app/AnalysisView.h"
 #include "app/EisWindow.h"
+#include "app/ChromWindow.h"
 #include "app/VoltWindow.h"
 
 #include <cmath>
@@ -399,14 +400,14 @@ GraphWindow* MainWindow::openGraph(quint64 id) {
 }
 
 static QString analysisTitle(const AnalysisSpec& a) {
-    return a.name + " — " + (a.kind == "eis" ? tx("Analisi di impedenza") : tx("Integrazione picchi di voltammetria"));
+    return a.name + " — " + (a.kind == "eis" ? tx("Analisi di impedenza") : a.kind == "chrom" ? tx("Cromatografia") : tx("Integrazione picchi di voltammetria"));
 }
 
 QWidget* MainWindow::newAnalysis(const QString& kind, quint64 sheetId) {
     if (project_->isConstants(sheetId)) sheetId = 0;
     Worksheet* w = project_->sheet(sheetId);
     const QString on = w ? qs(w->name) : QString();
-    AnalysisSpec* a = project_->addAnalysis(kind, ((kind == "eis" ? tx("Impedenza ") : tx("Voltammetria ")) + on).trimmed());
+    AnalysisSpec* a = project_->addAnalysis(kind, ((kind == "eis" ? tx("Impedenza ") : kind == "chrom" ? tx("Cromatografia ") : tx("Voltammetria ")) + on).trimmed());
     if (w) a->state["sheet"] = QString::number(sheetId);
     return openAnalysis(a->id);
 }
@@ -423,6 +424,7 @@ QWidget* MainWindow::openAnalysis(quint64 id) {
     QWidget* view = nullptr;
     if (a->kind == "eis") view = new EisWindow(this, sheetId);
     else if (a->kind == "volt") view = new VoltWindow(this, sheetId);
+    else if (a->kind == "chrom") view = new ChromWindow(this, sheetId);
     else {
         status(tx("Analisi di un tipo sconosciuto: serve una versione più recente di Singularity."));
         return nullptr;

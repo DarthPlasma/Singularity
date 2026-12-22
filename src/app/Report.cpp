@@ -25,6 +25,7 @@
 #include "app/Lang.h"
 #include "app/MainWindow.h"
 #include "app/Settings.h"
+#include "app/ChromWindow.h"
 #include "app/VoltWindow.h"
 #include "app/WorksheetWindow.h"
 
@@ -244,6 +245,7 @@ QString write(MainWindow& mw, QString* where) {
                            : qobject_cast<GraphWindow*>(w)   ? "graph"
                            : qobject_cast<EisWindow*>(w)     ? "impedance"
                            : qobject_cast<VoltWindow*>(w)    ? "voltammetry"
+                           : qobject_cast<ChromWindow*>(w)   ? "chromatography"
                                                              : (w ? w->metaObject()->className() : "?");
             out << "  " << kind << " \"" << sw->windowTitle() << "\" " << sw->geometry().width() << "x"
                 << sw->geometry().height() << (sw->isMinimized() ? " minimized" : "")
@@ -252,6 +254,8 @@ QString write(MainWindow& mw, QString* where) {
                 for (const QString& l : e->debugState().split('\n')) out << "      " << l << "\n";
             if (auto* v = qobject_cast<VoltWindow*>(w))
                 for (const QString& l : v->debugState().split('\n')) out << "      " << l << "\n";
+            if (auto* c = qobject_cast<ChromWindow*>(w))
+                for (const QString& l : c->debugState().split('\n')) out << "      " << l << "\n";
         }
     out << "status bar: " << mw.statusBar()->currentMessage() << "\n\n";
 
@@ -268,6 +272,9 @@ QString write(MainWindow& mw, QString* where) {
     for (const auto& a : p.analyses)
         out << a->kind << " \"" << a->name << "\" id " << a->id << "\n  "
             << QJsonDocument(a->state).toJson(QJsonDocument::Compact) << "\n";
+
+    out << "\n== Calibrations ==\n";
+    for (const auto& c : p.calibrations) out << QJsonDocument(toJson(c)).toJson(QJsonDocument::Compact) << "\n";
 
     out << "\n== Last message boxes (newest last) ==\n";
     if (boxes.empty()) out << "  (none)\n";

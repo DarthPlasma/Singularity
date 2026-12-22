@@ -531,6 +531,7 @@ private:
                 if (*c.unit) r.unit = parseUnit(c.unit).unit;
                 return r;
             }
+        if (Value c; ctx.constant(name, c)) throw EvalError("'" + name + loc("' è una costante del progetto: scrivi $") + name);
         throw EvalError(loc("nome sconosciuto '") + name + "'");
     }
 

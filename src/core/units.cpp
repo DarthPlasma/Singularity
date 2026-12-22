@@ -101,6 +101,7 @@ const Atom kAtoms[] = {
     {"deg", kDeg, dimOf(0), false, 0, "°"},
     {"%", 0.01, dimOf(0), false},
     {"ppm", 1e-6, dimOf(0), false},
+    {"ppb", 1e-9, dimOf(0), false},
     {"Å", 1e-10, dimOf(1), false},
     {"rpm", 1.0 / 60.0, dimOf(0, 0, -1), false},
 };

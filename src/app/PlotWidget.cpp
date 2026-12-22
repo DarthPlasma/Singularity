@@ -577,6 +577,20 @@ void PlotWidget::renderLayer(QPainter& p, const QRectF& page, LayerSpec& L, Geo&
         p.drawText(QRectF(plot.left(), page.top() + 4, plot.width(), top - 6), Qt::AlignHCenter | Qt::AlignVCenter, L.title);
     }
 
+    // ---- texts, inside the frame
+    p.setFont(pxFont(12, true));
+    for (const S& s : ser) {
+        if (s.spec->text.isEmpty() || s.d.x.isEmpty() || s.d.y.isEmpty()) continue;
+        const QPointF at(g.x.toPix(s.d.x[0]), (s.spec->y2 ? g.y2 : g.y).toPix(s.d.y[0]));
+        if (!isFiniteValue(at.y()) || at.x() < plot.left() || at.x() > plot.right() || at.y() < plot.top() - 1 || at.y() > plot.bottom() + 1) continue;
+        const QFontMetricsF fm(p.font());
+        const double w = fm.horizontalAdvance(s.spec->text);
+        p.setPen(s.spec->color.darker(130));
+        p.drawText(QPointF(std::clamp(at.x() - w / 2, plot.left() + 2, std::max(plot.left() + 2, plot.right() - w - 2)),
+                           std::clamp(at.y() - 6, plot.top() + fm.ascent() + 2, plot.bottom() - 3)),
+                   s.spec->text);
+    }
+
     // ---- legend
     if (L.legend) {
         QVector<const S*> items;

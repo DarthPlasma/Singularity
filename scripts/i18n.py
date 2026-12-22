@@ -65,7 +65,7 @@ def strip_comments(src):
 
 def texts():
     found = {}
-    for d in ('src/app', 'src/core', 'src/eis', 'src/volt', 'src/stats', 'src/electro'):
+    for d in ('src/app', 'src/core', 'src/eis', 'src/volt', 'src/chrom', 'src/stats', 'src/electro'):
         for f in sorted(os.listdir(os.path.join(ROOT, d))):
             if not f.endswith(('.cpp', '.h')) or f in ('Demo.cpp', 'Report.cpp'):
                 continue

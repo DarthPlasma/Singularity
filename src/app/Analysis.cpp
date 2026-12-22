@@ -22,6 +22,8 @@
 #include "app/EisWindow.h"
 #include "app/GraphWindow.h"
 #include "app/MainWindow.h"
+#include "app/CalibrationDialog.h"
+#include "app/ChromWindow.h"
 #include "app/VoltWindow.h"
 #include "app/WorksheetWindow.h"
 #include "electro/kinetics.h"
@@ -577,6 +579,17 @@ void openVolt(MainWindow& mw) {
     if (w && sw && c.size() == 2) w->setSource(sw->sheetId(), c[0], c[1]);
 }
 
+void openChrom(MainWindow& mw) {
+    ChromStartDialog start(&mw);
+    if (start.exec() != QDialog::Accepted) return;
+    WorksheetWindow* sw = mw.lastSheetWindow();
+    auto* w = qobject_cast<ChromWindow*>(mw.newAnalysis("chrom", sw ? sw->sheetId() : 0));
+    if (!w) return;
+    w->setMode(start.technique(), start.fractions());
+    QList<int> c = sw ? sw->selectedColumns() : QList<int>{};
+    if (sw && c.size() == 2) w->setSource(sw->sheetId(), c[0], c[1]);
+}
+
 void splitScans(MainWindow& mw) {
     Sel s = selection(mw, 1, tx("la colonna della corrente (o del potenziale)"));
     if (!s.w) return;
@@ -864,6 +877,9 @@ void buildMenus(MainWindow& mw, QMenuBar* bar) {
     el->addSeparator();
     el->addAction(tx("Analisi di Tafel…"), m, [m] { tafelAnalysis(*m); });
     el->addAction(tx("Fit di Butler-Volmer…"), m, [m] { butlerVolmerFit(*m); });
+    QMenu* ch = an->addMenu(tx("Cromatografia"));
+    ch->addAction(tx("Picchi e concentrazioni…"), m, [m] { openChrom(*m); });
+    ch->addAction(tx("Tarature…"), m, [m] { CalibrationDialog(m->project(), 0, m).exec(); });
 }
 
 void run(MainWindow& mw, const char* action) {

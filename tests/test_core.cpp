@@ -1,10 +1,12 @@
 // Core checks. Reference numbers come from the Python tools (IMPeDANCE,
 // voltammetria_integrazione.py, scipy) on the same data.
+#include <random>
 #include <cmath>
 #include <cstdio>
 #include <string>
 #include <vector>
 
+#include "chrom/chrom.h"
 #include "core/expr.h"
 #include "core/spline.h"
 #include "core/textio.h"
@@ -806,6 +808,147 @@ static void testRows() {
     CHECK(e.columns[0].data.size() == 1);
 }
 
+// In the constants sheet the $ may be left out.
+static void testBareConstants() {
+    sing::Worksheet k;
+    k.addColumn(sing::ColumnRole::Label).kind = sing::ColumnKind::Text;
+    k.addColumn();
+    k.addColumn(sing::ColumnRole::Label).kind = sing::ColumnKind::Text;
+    k.columns[0].setText(0, "k");
+    k.columns[1].setCellFormula(0, "c_F/N + 0[A]*0[h/mol]");
+    sing::readConstants(k);
+    EQ(k.columns[1].cellFormula(0), "c_F/N + 0[A]*0[h/mol]");  // no N yet
+    k.columns[0].setText(1, "N");
+    k.columns[1].setNumberText(1, "6.02214076e23");
+    k.columns[0].setText(2, "A");
+    k.columns[1].setCellFormula(2, "2*N + 0*pi");
+    auto t = std::make_shared<sing::ConstantTable>(sing::readConstants(k));
+    EQ(k.columns[1].cellFormula(0), "c_F/$N + 0[A]*0[h/mol]");  // the ampere is not the constant A
+    EQ(k.columns[1].cellFormula(2), "2*$N + 0*pi");
+    CHECK((*t)[0].error.empty() && std::fabs((*t)[0].value / 1.602176634e-19 - 1) < 1e-8);
+    CHECK((*t)[2].value == 2 * 6.02214076e23);
+    // in the other sheets a bare name is a column: the message says what to write
+    sing::Worksheet w;
+    w.constants = t;
+    w.addColumn().formula = "2*N";
+    w.recalc();
+    CHECK(w.columns[0].formulaError.find("$N") != std::string::npos);
+}
+
+static void testChromatography() {
+    namespace ch = sing::chrom;
+    auto near = [](double a, double b, double rel) { return std::fabs(a - b) <= rel * std::fabs(b); };
+    // the tailed peak has unit area and tends to a Gaussian without tail
+    double sum = 0;
+    for (int i = 0; i < 60000; ++i) sum += ch::emg(-5 + i * 1e-3, 1, 0.3, 1.7) * 1e-3;
+    CHECK(near(sum, 1, 1e-6));
+    CHECK(near(ch::emg(1.2, 1, 0.3, 1e-6), std::exp(-0.5 * 4.0 / 9) / (0.3 * std::sqrt(2 * 3.14159265358979323846)), 1e-4));
+
+    std::vector<double> x, y;
+    auto gauss = [](double t, double a, double m, double s) { return a * std::exp(-0.5 * (t - m) * (t - m) / s / s) / (s * std::sqrt(2 * 3.14159265358979323846)); };
+    for (int i = 0; i <= 6000; ++i) {
+        const double t = i * 0.002;
+        x.push_back(t);
+        y.push_back(1 + 0.05 * t + gauss(t, 4, 2, 0.05) + 6 * ch::emg(t, 4.9, 0.05, 0.12) + gauss(t, 3, 8, 0.08) + gauss(t, 2, 8.25, 0.08) -
+                    gauss(t, 1, 10.5, 0.06));
+    }
+    // one peak on a sloping baseline, by points
+    ch::ZoneResult r = ch::analyse(x, y, {{1.6, 2.4}, {}}, ch::Method::Integration);
+    CHECK(r.peaks.size() == 1 && near(r.peaks[0].area, 4, 1e-5) && near(r.peaks[0].time, 2, 1e-4));
+    CHECK(near(*r.peaks[0].fwhm, 2.35482 * 0.05, 1e-3) && near(*r.peaks[0].asymmetry, 1, 2e-2));
+    CHECK(near(r.peaks[0].height, 4 / (0.05 * std::sqrt(2 * 3.14159265358979323846)), 1e-3));
+    r = ch::analyse(x, y, {{1.6, 2.4}, {}}, ch::Method::Gaussian);
+    CHECK(near(r.peaks[0].area, 4, 1e-5) && r.r2 > 0.99999);
+    // a tail
+    r = ch::analyse(x, y, {{4.5, 6.9}, {}}, ch::Method::Emg);
+    CHECK(near(r.peaks[0].area, 6, 2e-3) && *r.peaks[0].asymmetry > 1.8);
+    // a negative peak
+    for (ch::Method m : {ch::Method::Integration, ch::Method::Gaussian, ch::Method::Emg}) {
+        r = ch::analyse(x, y, {{10, 11}, {}}, m);
+        CHECK(near(r.peaks[0].area, -1, 5e-3) && r.peaks[0].height < 0 && r.peaks[0].fwhm.has_value());
+    }
+    // overlapped: whole, divided at the valley, fitted (tops clicked not exactly)
+    const ch::Zone both{{7.5, 8.8}, {8.27, 7.98}};
+    CHECK(near(ch::analyse(x, y, {{7.5, 8.8}, {}}, ch::Method::Integration).peaks[0].area, 5, 1e-4));
+    r = ch::analyse(x, y, both, ch::Method::Integration);
+    CHECK(r.peaks.size() == 2 && near(r.peaks[0].area + r.peaks[1].area, 5, 1e-4) && r.peaks[0].time < r.peaks[1].time);
+    r = ch::analyse(x, y, both, ch::Method::Gaussian);
+    CHECK(near(r.peaks[0].area, 3, 1e-4) && near(r.peaks[1].area, 2, 1e-4) && near(r.peaks[1].time, 8.25, 1e-4));
+    CHECK(near(*ch::resolution(r.peaks[0], r.peaks[1]), 1.18 * 0.25 / (2 * 2.35482 * 0.08), 1e-3));
+    r = ch::analyse(x, y, both, ch::Method::Emg);
+    CHECK(near(r.peaks[0].area, 3, 2e-2) && near(r.peaks[1].area, 2, 2e-2));
+    // with noise (1 % of the top), a shoulder without its own maximum, clicks 0.03 off
+    std::mt19937 rng(7);
+    std::normal_distribution<double> noise(0, 0.15);
+    std::vector<double> yn = y;
+    for (size_t i = 0; i < x.size(); ++i) yn[i] += noise(rng) + gauss(x[i], 1.5, 8.42, 0.08);
+    r = ch::analyse(x, yn, {{7.5, 8.95}, {8.01, 8.22, 8.45}}, ch::Method::Gaussian);
+    CHECK(r.peaks.size() == 3 && near(r.peaks[0].area, 3, 0.03) && near(r.peaks[1].area, 2, 0.05) && near(r.peaks[2].area, 1.5, 0.05));
+    CHECK(r.peaks[1].seArea > 0 && r.peaks[1].seArea < 0.1);
+    r = ch::analyse(x, yn, {{4.5, 6.9}, {}}, ch::Method::Emg);
+    CHECK(near(r.peaks[0].area, 6, 0.02));
+    CHECK(near(ch::analyse(x, yn, {{4.5, 6.9}, {}}, ch::Method::Integration).peaks[0].area, 6, 0.06));
+    bool thrown = false;
+    try { ch::analyse(x, y, {{3, 3.0001}, {}}, ch::Method::Integration); } catch (const std::invalid_argument&) { thrown = true; }
+    CHECK(thrown);
+
+    // calibration: area in mV·s, chromatogram in V and min
+    ch::Calibration c;
+    c.timeUnit = "s";
+    auto add = [&](const char* n, double t, double w, double m, double q, const char* su, const char* cu) {
+        ch::Compound k;
+        k.name = n; k.time = t; k.window = w; k.slope = m; k.intercept = q; k.signalUnit = su; k.concUnit = cu;
+        c.compounds.push_back(k);
+    };
+    add("H2", 120, 5, 2, 10, "mV·s", "ppm");
+    add("CO", 122, 5, 1, 0, "mV·s", "%");
+    add("CH4", 300, 5, 4, 0, "V·min", "ppm");
+    const sing::Unit min = sing::parseUnit("min").unit, volt = sing::parseUnit("V").unit;
+    std::vector<ch::Peak> p(3);
+    p[0].time = 2.0; p[0].area = 0.01;             // 600 mV·s
+    p[1].time = 5.01; p[1].area = 0.004; p[1].seArea = 0.0004;
+    p[2].time = 9; p[2].area = 1;
+    auto q = ch::quantify(p, min, volt, c, {});
+    CHECK(q[0].compound == 0 && near(q[0].conc, 295, 1e-9));
+    CHECK(q[1].compound == 2 && near(q[1].conc, 0.001, 1e-9) && near(q[1].seConc, 1e-4, 1e-9));
+    CHECK(q[2].compound == -1 && std::isnan(q[2].conc));
+    q = ch::quantify(p, min, volt, c, {1, ch::kNobody, 0});  // chosen by hand
+    CHECK(q[0].compound == 1 && near(q[0].conc, 600, 1e-9) && q[1].compound == -1 && q[2].compound == 0);
+    c.compounds[0].cMax = 200;
+    CHECK(ch::quantify(p, min, volt, c, {})[0].outside);
+    CHECK(!ch::quantify(p, min, sing::parseUnit("A").unit, c, {})[0].error.empty());  // C is not mV·s
+    c.inverse = true;
+    CHECK(near(ch::quantify(p, min, volt, c, {})[0].conc, 1210, 1e-9));
+    c.inverse = false;
+    CHECK(!ch::check(c, ch::Compound{}).empty() && ch::check(c, c.compounds[0]).empty());
+
+    // fractions: methanol and water, 1 mol/L and 18.015 g/L (1 mol/L)
+    ch::Calibration l;
+    ch::Compound a, b;
+    a.name = "CH3OH"; a.concUnit = "mol/L";
+    b.name = "H2O"; b.concUnit = "g/L"; b.molarMass = 18.015;
+    l.compounds = {a, b};
+    std::vector<ch::Quantity> z(3);
+    z[0].compound = 0; z[0].conc = 1;
+    z[1].compound = 1; z[1].conc = 54.045;
+    auto f = ch::moleFractions(z, l, ch::Technique::Liquid);
+    CHECK(near(f[0], 0.25, 1e-9) && near(f[1], 0.75, 1e-9) && std::isnan(f[2]));
+    std::string err;
+    l.compounds[1].molarMass = ch::kNone;
+    CHECK(std::isnan(ch::moleFractions(z, l, ch::Technique::Liquid, &err)[0]) && err.find("H2O") != std::string::npos);
+    l.compounds[1].concUnit = "ppm";
+    err.clear();
+    CHECK(std::isnan(ch::moleFractions(z, l, ch::Technique::Gas, &err)[0]) && !err.empty());
+    // % and ppm together: moles in GC, mass in LC
+    l.compounds[0].concUnit = "%";
+    z[0].conc = 0.3;
+    z[1].conc = 1000;
+    CHECK(near(ch::moleFractions(z, l, ch::Technique::Gas)[0], 0.75, 1e-9));
+    l.compounds[0].molarMass = 30;
+    l.compounds[1].molarMass = 10;
+    CHECK(near(ch::moleFractions(z, l, ch::Technique::Liquid)[0], 0.5, 1e-9));
+}
+
 int main() {
     std::printf("Unità\n");
     testUnits();
@@ -832,6 +975,8 @@ int main() {
     testNotNumbers();
     testRenames();
     testRows();
+    testBareConstants();
+    testChromatography();
     std::printf("Cinetica (Tafel, Butler-Volmer)\n");
     testKinetics();
     std::printf("Localizzazione di sistema\n");

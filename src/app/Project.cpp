@@ -131,6 +131,57 @@ AnalysisSpec* Project::analysis(quint64 id) const {
     return nullptr;
 }
 
+const CalibrationSpec* Project::calibration(quint64 id) const {
+    for (const auto& c : calibrations)
+        if (c.id == id) return &c;
+    return nullptr;
+}
+
+void Project::setCalibrations(std::vector<CalibrationSpec> c) {
+    calibrations = std::move(c);
+    setModified();
+    emit calibrationsChanged();
+}
+
+QJsonObject toJson(const CalibrationSpec& c) {
+    auto number = [](double v) { return std::isfinite(v) ? QJsonValue(v) : QJsonValue(); };
+    QJsonArray rows;
+    for (const auto& k : c.data.compounds)
+        rows.append(QJsonObject{{"name", qs(k.name)}, {"time", number(k.time)}, {"window", number(k.window)},
+                                {"slope", number(k.slope)}, {"intercept", number(k.intercept)}, {"seSlope", number(k.seSlope)},
+                                {"seIntercept", number(k.seIntercept)}, {"signalUnit", qs(k.signalUnit)}, {"concUnit", qs(k.concUnit)},
+                                {"min", number(k.cMin)}, {"max", number(k.cMax)}, {"molarMass", number(k.molarMass)}});
+    return {{"id", QString::number(c.id)}, {"name", c.name}, {"timeUnit", qs(c.data.timeUnit)},
+            {"height", c.data.height}, {"inverse", c.data.inverse}, {"compounds", rows}};
+}
+
+CalibrationSpec calibrationFromJson(const QJsonObject& o) {
+    CalibrationSpec c;
+    c.id = o["id"].toString().toULongLong();
+    c.name = o["name"].toString();
+    c.data.timeUnit = ss(o["timeUnit"].toString("min"));
+    c.data.height = o["height"].toBool();
+    c.data.inverse = o["inverse"].toBool();
+    for (const auto& v : o["compounds"].toArray()) {
+        const QJsonObject r = v.toObject();
+        sing::chrom::Compound k;
+        k.name = ss(r["name"].toString());
+        k.time = r["time"].toDouble(NAN);
+        k.window = r["window"].toDouble(NAN);
+        k.slope = r["slope"].toDouble(NAN);
+        k.intercept = r["intercept"].toDouble(0);
+        k.seSlope = r["seSlope"].toDouble(0);
+        k.seIntercept = r["seIntercept"].toDouble(0);
+        k.signalUnit = ss(r["signalUnit"].toString());
+        k.concUnit = ss(r["concUnit"].toString());
+        k.cMin = r["min"].toDouble(NAN);
+        k.cMax = r["max"].toDouble(NAN);
+        k.molarMass = r["molarMass"].toDouble(NAN);
+        c.data.compounds.push_back(k);
+    }
+    return c;
+}
+
 QString Project::uniqueName(const QString& base) const {
     auto used = [&](const QString& n) {
         if (qs(constants_->name) == n) return true;
@@ -490,7 +541,9 @@ bool Project::writeTo(const QString& path, QString* err) const {
     for (const auto& g : graphs) gr.append(toJson(*g));
     for (const auto& a : analyses)
         an.append(QJsonObject{{"id", QString::number(a->id)}, {"kind", a->kind}, {"name", a->name}, {"state", a->state}});
-    QJsonObject root{{"constants", sheetJson(*constants_)}, {"format", "singularity"}, {"version", 1}, {"sheets", sh}, {"graphs", gr}, {"analyses", an}};
+    QJsonArray cal;
+    for (const auto& c : calibrations) cal.append(toJson(c));
+    QJsonObject root{{"constants", sheetJson(*constants_)}, {"format", "singularity"}, {"version", 1}, {"sheets", sh}, {"graphs", gr}, {"analyses", an}, {"calibrations", cal}};
     QFile f(path);
     if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
         if (err) *err = tx("Impossibile scrivere ") + path;
@@ -532,6 +585,10 @@ bool Project::load(const QString& path, QString* err) {
         sing::reserveObjectId(g->id);
         graphs.push_back(g);
     }
+    for (const auto& cv : root["calibrations"].toArray()) {
+        calibrations.push_back(calibrationFromJson(cv.toObject()));
+        sing::reserveObjectId(calibrations.back().id);
+    }
     for (const auto& av : root["analyses"].toArray()) {
         QJsonObject o = av.toObject();
         auto a = std::make_shared<AnalysisSpec>();
@@ -545,6 +602,7 @@ bool Project::load(const QString& path, QString* err) {
     filePath = path;
     setModified(false);
     emit structureChanged();
+    emit calibrationsChanged();
     return true;
 }
 
@@ -552,6 +610,7 @@ void Project::clear() {
     sheets.clear();
     graphs.clear();
     analyses.clear();
+    calibrations.clear();
     newConstants();
     undo_.clear();
     redo_.clear();
