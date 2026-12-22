@@ -115,7 +115,104 @@ std::string Column::axisLabel() const {
     std::string n = displayName();
     UnitParse up = parsedUnit();
     std::string u = up.ok ? up.unit.pretty() : unit;
+    if (reference) u += " vs " + reference->shown.name;
     return u.empty() ? n : n + " (" + u + ")";
+}
+
+std::string Column::fileLabel() const {
+    const std::string n = displayName() + (reference ? " vs " + reference->shown.name : std::string());
+    const UnitParse up = parsedUnit();
+    const std::string u = up.ok ? up.unit.pretty() : unit;
+    return u.empty() ? n : n + " (" + u + ")";
+}
+
+// ---------------------------------------------------- reference electrode
+
+namespace {
+
+bool sameCell(const Quad& a, const Quad& b) {
+    if (isnan(a) || isnan(b)) return isnan(a) && isnan(b) && markOf(a) == markOf(b);
+    return a == b;
+}
+
+}  // namespace
+
+bool Column::isPotential() const {
+    static const Dim volt = parseUnit("V").unit.dim;
+    if (kind != ColumnKind::Number || unit.empty()) return false;
+    const UnitParse u = parsedUnit();
+    return u.ok && u.unit.dim == volt;
+}
+
+void Column::takeOriginals() {
+    if (!reference) return;
+    if (!isPotential()) {
+        reference.reset();
+        return;
+    }
+    reference->factor = parsedUnit().unit.factor;
+    reference->original.resize(data.size());
+    for (size_t r = 0; r < data.size(); ++r)
+        reference->original[r] = markOf(data[r]) == Mark::Complex && r < cx.size() ? cx[r].re : quad(r);
+}
+
+void Column::applyReference() {
+    if (!reference) return;
+    const Quad shift = reference->shift() / quadFactor(reference->factor);
+    for (size_t r = 0; r < std::min(data.size(), reference->original.size()); ++r) {
+        Quad q = reference->original[r];
+        if (isfinite(q)) q = q + shift;
+        if (!isnan(q)) fitNumber(q, type, bits);
+        if (markOf(data[r]) == Mark::Complex && r < cx.size()) cx[r].re = q;
+        else setQuad(r, q);
+    }
+}
+
+void Column::syncReference() {
+    if (!reference) return;
+    if (!isPotential()) {
+        dropReference();
+        return;
+    }
+    // another unit written over the same numbers: they are the originals in that unit
+    if (const double f = parsedUnit().unit.factor; f != reference->factor) {
+        reference->factor = f;
+        applyReference();
+    }
+    const Quad shift = reference->shift() / quadFactor(reference->factor);
+    reference->original.resize(data.size(), Quad(kNaN));
+    for (size_t r = 0; r < data.size(); ++r) {
+        Quad& o = reference->original[r];
+        const Quad now = markOf(data[r]) == Mark::Complex && r < cx.size() ? cx[r].re : quad(r);
+        Quad q = o;
+        if (isfinite(q)) q = q + shift;
+        if (!isnan(q)) fitNumber(q, type, bits);
+        if (!sameCell(q, now)) o = isfinite(now) ? now - shift : now;
+    }
+}
+
+void Column::dropReference() {
+    if (!reference) return;
+    if (kind == ColumnKind::Number) {
+        reference->shown = reference->measured;
+        applyReference();
+    }
+    reference.reset();
+}
+
+void Column::chooseReference(const Electrode& e, double pH, double kelvin) {
+    dropReference();
+    if (!isPotential()) return;
+    reference = ReferenceState{e, e, pH, kelvin, {}, 1};
+    takeOriginals();
+}
+
+void Column::changeReference(const Electrode& e, double pH, double kelvin) {
+    if (!reference) return;
+    reference->shown = e;
+    reference->pH = pH;
+    reference->kelvin = kelvin;
+    applyReference();
 }
 
 double Column::value(size_t row) const { return row < data.size() ? data[row] : kNaN; }
@@ -210,6 +307,7 @@ Column::Fit Column::setFormat(NumberType t, int newBits) {
         setQuad(r, q[r]);
     }
     fitComplex();
+    applyReference();  // the originals lose nothing
     return f;
 }
 
@@ -253,6 +351,7 @@ void Column::eraseRow(size_t row) {
     cut(cx);
     cut(text);
     cut(cellFormulas);
+    if (reference) cut(reference->original);
 }
 
 void Column::insertRow(size_t row) {
@@ -263,6 +362,8 @@ void Column::insertRow(size_t row) {
     if (row <= lo.size() && !lo.empty()) lo.insert(lo.begin() + static_cast<long>(row), 0.0);
     if (row <= cx.size() && !cx.empty()) cx.insert(cx.begin() + static_cast<long>(row), CQuad());
     if (row <= cellFormulas.size() && !cellFormulas.empty()) cellFormulas.insert(cellFormulas.begin() + static_cast<long>(row), "");
+    if (reference && row <= reference->original.size())
+        reference->original.insert(reference->original.begin() + static_cast<long>(row), Quad(kNaN));
     if (row <= data.size()) data.insert(data.begin() + static_cast<long>(row), kNaN);
 }
 
@@ -291,6 +392,10 @@ void Column::copyCell(size_t row, const Column& from, size_t fromRow) {
 }
 
 void Column::convert(const Unit& from, const Unit& to) {
+    if (reference) {
+        for (Quad& q : reference->original) q = convertQuad(q, from, to);
+        reference->factor = to.factor;
+    }
     for (CQuad& z : cx) z = {convertQuad(z.re, from, to), z.im * quadFactor(from.factor) / quadFactor(to.factor)};
     if (!wide()) {
         convertValues(data, from, to);
@@ -474,7 +579,10 @@ void store(Column& c, const BasicValue<T>& v, size_t rows) {
 
 void Worksheet::recalc() {
     for (Column& c : columns)
-        if (c.formula.empty()) c.fit();
+        if (c.formula.empty()) {
+            c.fit();
+            c.syncReference();
+        }
     std::vector<int> fcols;
     for (size_t k = 0; k < columns.size(); ++k) {
         columns[k].formulaError.clear();
@@ -552,6 +660,8 @@ void Worksheet::recalc() {
             }
             rows = std::max(rows, c.data.size());
             c.formulaWarnings = ctx.warnings;
+            c.takeOriginals();
+            c.applyReference();
             if (const size_t lost = c.fit().lost)
                 c.formulaWarnings.push_back(std::to_string(lost) + loc(" valori fuori dall'intervallo di ") +
                                             formatName(c.type, c.bits) + loc(": celle vuote"));

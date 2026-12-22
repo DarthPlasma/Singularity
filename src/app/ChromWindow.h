@@ -1,6 +1,6 @@
 // Chromatography window: peaks delimited by points clicked on the graph, as in
 // voltammetry; compounds recognised by retention time; concentrations from the
-// calibration lines, or mole fractions on their sum.
+// calibration lines, mole fractions on their sum, or volumes of gas injected.
 #pragma once
 
 #include <QDialog>
@@ -13,7 +13,7 @@
 class MainWindow;
 class Project;
 class PlotWidget;
-class QCheckBox;
+class QFormLayout;
 class QComboBox;
 class QLabel;
 class QLineEdit;
@@ -22,17 +22,17 @@ class QRadioButton;
 class QTableWidget;
 struct GraphSpec;
 
-// The first question of a new analysis: GC or LC, concentrations or fractions.
+// The first question of a new analysis: GC or LC, concentrations, fractions or volumes.
 class ChromStartDialog : public QDialog {
     Q_OBJECT
 public:
     explicit ChromStartDialog(QWidget* parent = nullptr);
     sing::chrom::Technique technique() const;
-    bool fractions() const;
+    sing::chrom::Output output() const;
     void accept() override;
 
 private:
-    QRadioButton *gas_, *liquid_, *conc_, *frac_;
+    QRadioButton *gas_, *liquid_, *conc_, *frac_, *vol_;
 };
 
 class ChromWindow : public QWidget, public AnalysisView {
@@ -44,7 +44,8 @@ public:
     QJsonObject state() override;
     void restore(const QJsonObject& s) override;
     void setSource(quint64 sheetId, int xCol = -1, int yCol = -1);
-    void setMode(sing::chrom::Technique t, bool fractions);
+    void setMode(sing::chrom::Technique t, sing::chrom::Output o);
+    void setInjected(const QString& value, const QString& unit);  // volume injected; empty: unknown
     void setMethod(sing::chrom::Method m);
     void setCalibration(quint64 id);
     void addPoint(double x);  // a click: a point of the baseline or a top
@@ -70,7 +71,8 @@ private:
     MainWindow* mw_;
     Project* project_;
     QComboBox *technique_, *mode_, *sheet_, *xCol_, *yCol_, *method_, *calibration_;
-    QLineEdit *xUnit_, *yUnit_;
+    QLineEdit *xUnit_, *yUnit_, *injected_, *injectedUnit_;
+    QFormLayout* kindForm_;
     QRadioButton *linear_, *spline_;
     QPushButton *pick_, *pickTops_, *closeZone_;
     QLabel *info_, *points_;
@@ -86,6 +88,7 @@ private:
     bool loading_ = false;
     quint64 logSheet_ = 0;
     int logCount_ = 0;
+    bool logVolumes_ = false;  // the columns of that sheet are for volumes
 
     void fillSheets();
     void fillColumns();
@@ -101,4 +104,6 @@ private:
     void removeSelected();
     QString compoundName(const Row& r) const;
     QString areaUnit() const;
+    sing::chrom::Output output() const;
+    double injected(QString* err = nullptr) const;  // m^3, NaN when not written
 };

@@ -565,7 +565,7 @@ private:
             Unit u;
             if (!a.unit.isPlain()) {
                 if (!b.scalar) throw EvalError(loc("l'esponente di una grandezza con unità deve essere un numero singolo"));
-                u = a.unit.pow(static_cast<double>(b.at(0)));
+                u = a.unit.pow(static_cast<double>(b.at(0))) * Unit{};  // named again: s^-1 is Hz
             }
             BasicValue<T> r = elementwise(a, b, [](T x, T y) -> T {
                 if (x == 0.0 && y < 0.0) return T(marked(Mark::DivZero));

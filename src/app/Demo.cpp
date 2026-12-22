@@ -39,6 +39,7 @@
 #include "app/MainWindow.h"
 #include "app/CalibrationDialog.h"
 #include "app/ChromWindow.h"
+#include "app/ElectrodeDialog.h"
 #include "app/VoltWindow.h"
 #include "app/WorksheetWindow.h"
 #include "core/textio.h"
@@ -322,7 +323,7 @@ void run(MainWindow& mw, const QString& dir, const QString& dataDir) {
         start.close();
         auto* cw = qobject_cast<ChromWindow*>(mw.newAnalysis("chrom", gc->id));
         maximize(cw);
-        cw->setMode(ch::Technique::Gas, false);
+        cw->setMode(ch::Technique::Gas, ch::Output::Concentrations);
         cw->setCalibration(p->calibrations.empty() ? 0 : p->calibrations[0].id);
         auto* plot = cw->findChild<PlotWidget*>();
         auto click = [&](double t) { emit plot->pointPicked(0, t, 0); };
@@ -333,7 +334,7 @@ void run(MainWindow& mw, const QString& dir, const QString& dataDir) {
         click(2.97);
         cw->setMethod(ch::Method::Emg);
         shot(mw, dir, "26-cromatografia-concentrazioni");
-        cw->setMode(ch::Technique::Gas, true);
+        cw->setMode(ch::Technique::Gas, ch::Output::MoleFractions);
         shot(mw, dir, "27-cromatografia-frazioni");
         cw->logResult();
         cw->logResult();
@@ -349,8 +350,82 @@ void run(MainWindow& mw, const QString& dir, const QString& dataDir) {
             shot(mw, dir, "28-risultati-cromatografia");
             rw->parentWidget()->close();
         }
+        {   // volumes: the same lines in uL for 100 uL of mixture, 200 uL injected with the air of the syringe
+            std::vector<CalibrationSpec> all = p->calibrations;
+            CalibrationSpec v = all[0];
+            v.id = sing::newObjectId();
+            v.name = "Volumi";
+            for (auto& k : v.data.compounds) k.concUnit = "uL";
+            all.push_back(v);
+            p->setCalibrations(all);
+            cw->setMode(ch::Technique::Gas, ch::Output::Volumes);
+            cw->setCalibration(v.id);
+            cw->logResult();
+            cw->setInjected("0,2", "mL");
+            maximize(cw);
+            cw->parentWidget()->raise();
+            cw->setFocus();
+            shot(mw, dir, "29-cromatografia-volumi");
+            cw->logResult();
+            sing::Worksheet* vl = p->sheets.back().get();
+            bool ok = vl != log && vl->columns.size() == 16 && vl->rowCount() == 8 && log->rowCount() == 8 && vl->columns[11].unit == "uL";
+            for (size_t k = 0; ok && k < 4; ++k)
+                ok = std::fabs(vl->columns[11].data[k] / mix[k].conc - 1) < 0.02 && std::fabs(vl->columns[14].data[k] / mix[k].conc - 1) < 0.02 &&
+                     std::fabs(vl->columns[14].data[k + 4] / mix[k].conc - 0.5) < 0.01 && std::fabs(vl->columns[15].data[k + 4] - 200) < 1e-6;
+            std::printf("[demo] volumi: %s\n", ok ? "ok" : "ERRORE");
+            if (!ok) std::printf("%s\n", qPrintable(cw->debugState()));
+        }
         cw->parentWidget()->close();
         settle();
+    }
+
+    // --- reference electrode of a potential, with undo and a file
+    {
+        sing::Worksheet* w = p->addSheet("Elettrodi");
+        w->addColumn(ColumnRole::X, "Potenziale", "V");
+        w->addColumn(ColumnRole::Y, "Corrente", "mA");
+        for (int k = 0; k <= 40; ++k) {
+            w->columns[0].data.push_back(-0.5 + 0.025 * k);
+            w->columns[1].data.push_back(std::exp(k / 10.0) - 1);
+        }
+        const std::vector<double> was = w->columns[0].data;
+        WorksheetWindow* ww = mw.openSheet(w->id);
+        maximize(ww);
+        ww->selectColumn(0);
+        auto el = [](const char* id) { for (const auto& e : sing::electrodes()) if (e.id == id) return e; return sing::Electrode{}; };
+        auto picture = [&](bool change, const char* file) {
+            ElectrodeDialog dlg(w->columns[0], 1, change, &mw);
+            for (QComboBox* b : dlg.findChildren<QComboBox*>())
+                if (const int k = b->findData(change ? "RHE" : "HgHgO"); k >= 0) b->setCurrentIndex(k);
+            dlg.show();
+            settle();
+            dlg.grab().save(QDir(dir).filePath(file));
+        };
+        picture(false, "30-scegli-elettrodo.png");
+        ww->setReference({0}, el("HgHgO"), 14, 298.15, false);
+        picture(true, "31-cambia-elettrodo.png");
+        ww->setReference({0}, el("RHE"), 14, 298.15, true);
+        w = p->sheet(w->id);
+        const double up = 0.140 + 14 * sing::nernstSlope(298.15);
+        bool good = std::fabs(w->columns[0].data[0] - (-0.5 + up)) < 1e-12;
+        shot(mw, dir, "32-foglio-vs-rhe");
+        QString file = QDir(dir).filePath("elettrodi.sgp"), err;
+        Project again;
+        good = good && p->writeTo(file, &err) && again.load(file, &err);
+        if (good) {
+            sing::Column& c = again.sheet(w->id)->columns[0];
+            good = c.reference && c.data == w->columns[0].data && c.reference->shown.id == "RHE";
+            if (good) c.chooseReference(el("SHE"), 0, 298.15);
+            good = good && c.data == was;
+        }
+        QFile::remove(file);
+        p->undo(w->id);
+        good = good && p->sheet(w->id)->columns[0].data == was;
+        p->redo(w->id);
+        good = good && std::fabs(p->sheet(w->id)->columns[0].data[0] - (-0.5 + up)) < 1e-12;
+        emit ww->plotRequested(static_cast<int>(SeriesStyle::Line));
+        shot(mw, dir, "33-grafico-vs-rhe");
+        std::printf("[demo] elettrodi: %s\n", good ? "ok" : "ERRORE");
     }
 
     // --- 3. voltammetry
@@ -533,7 +608,7 @@ void run(MainWindow& mw, const QString& dir, const QString& dataDir) {
         QString tmp = QDir(dir).filePath("analisi.sgp"), err;
         Project copy;
         bool same = mw.project()->writeTo(tmp, &err) && copy.load(tmp, &err) && copy.analyses.size() == before.size() &&
-                    copy.calibrations.size() == 1 && toJson(copy.calibrations[0]) == toJson(mw.project()->calibrations[0]);
+                    copy.calibrations.size() == 2 && toJson(copy.calibrations[0]) == toJson(mw.project()->calibrations[0]);
         QFile::remove(tmp);
         for (size_t k = 0; same && k < before.size(); ++k) {
             same = copy.analyses[k]->state == before[k];

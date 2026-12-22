@@ -483,7 +483,11 @@ void VoltWindow::redraw() {
     *graph_ = GraphSpec{};
     LayerSpec& L = graph_->layers[0];
     QString xu = xUnit_->text(), yu = yUnit_->text();
-    L.x.title = xu.isEmpty() ? tx("Potenziale") : QString(tx("Potenziale (%1)")).arg(xu);
+    QString vs;  // the reference electrode of the column
+    if (const Worksheet* w = project_->sheet(sheet_->currentData().toULongLong()))
+        if (const int k = xCol_->currentIndex(); k >= 0 && k < static_cast<int>(w->columns.size()))
+            if (const auto& r = w->columns[static_cast<size_t>(k)].reference) vs = " vs " + qs(r->shown.name);
+    L.x.title = xu.isEmpty() ? tx("Potenziale") : QString(tx("Potenziale (%1)")).arg(xu + vs);
     L.y.title = yu.isEmpty() ? tx("Corrente") : QString(tx("Corrente (%1)")).arg(yu);
     L.legend = true;
     if (showAll_->isChecked() && !x_.empty()) {

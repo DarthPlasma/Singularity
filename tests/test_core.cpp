@@ -82,6 +82,76 @@ static void testUnits() {
     EQ((U("mA") * U("V") * U("h")).symbol(), "mWh");
     EQ((U("Ω") * U("F")).symbol(), "s");
     EQ((U("mA") * U("h") / U("g")).symbol(), "mAh/g");
+    // ratios
+    EQ((U("C") / U("V")).symbol(), "F");
+    EQ((U("µC") / U("mV")).symbol(), "mF");
+    EQ((U("mC") / U("V") / U("cm^2")).symbol(), "mF/cm^2");
+    EQ((U("mC/cm^2") / U("V")).symbol(), "mF/cm^2");
+    EQ((U("µA") / U("mV/s")).symbol(), "mF");
+    EQ((U("mA") * U("s") / U("V") / U("g")).symbol(), "mF/g");
+    EQ((U("mV") / U("µA")).symbol(), "kΩ");
+    EQ((U("V") / U("mA/cm^2")).symbol(), "kΩ·cm^2");
+    EQ((U("mA") / U("V")).symbol(), "mS");
+    EQ((U("mC") / U("s")).symbol(), "mA");
+    EQ((U("J") / U("C")).symbol(), "V");
+    EQ((U("mWh") / U("mAh")).symbol(), "V");
+    EQ((U("mAh") / U("mA")).symbol(), "h");
+    EQ((U("mA").pow(2) * U("Ω")).symbol(), "µW");
+    EQ((U("Ω") * U("mA").pow(2)).symbol(), "µW");
+    EQ((U("V").pow(2) / U("Ω")).symbol(), "W");
+    EQ((U("F") * U("V").pow(2)).symbol(), "J");
+    EQ((U("J/(mol·K)") * U("K") / U("C/mol")).symbol(), "V");
+    EQ((U("mAh") / U("V")).symbol(), "mAh/V");  // 3.6 F: no prefix can say it
+    EQ((U("mV") / U("s")).symbol(), "mV/s");
+    EQ((U("V") / U("cm")).symbol(), "V/cm");
+    EQ((U("C") / U("mol")).symbol(), "C/mol");
+    EQ(U("C/V").symbol(), "C/V");  // typed
+    // newton, henry, weber, stokes
+    EQ((U("kg") * U("m") / U("s^2")).symbol(), "N");
+    EQ((U("kg") * U("m/s^2")).symbol(), "N");
+    EQ((U("kg") * U("m") / U("s") / U("ms")).symbol(), "kg·m/(s·ms)");
+    EQ((U("J") / U("m")).symbol(), "N");
+    EQ((U("mJ") / U("mm")).symbol(), "N");
+    EQ((U("J") / U("cm")).symbol(), "J/cm");
+    EQ((U("N") / U("m^2")).symbol(), "Pa");
+    EQ((U("N") / U("mm^2")).symbol(), "MPa");
+    EQ((U("N") * U("m")).symbol(), "N·m");  // may be a torque
+    EQ((U("V") * U("s") / U("A")).symbol(), "H");
+    EQ((U("mV") / U("A/s")).symbol(), "mH");
+    EQ((U("mWb") / U("A")).symbol(), "mH");
+    EQ((U("Ω") * U("s")).symbol(), "H");
+    EQ((U("H") * U("mA")).symbol(), "mWb");
+    EQ((U("H") * U("A").pow(2)).symbol(), "J");
+    EQ((U("H") / U("Ω")).symbol(), "s");
+    EQ((U("Wb") / U("m^2")).symbol(), "T");
+    EQ((U("mWb") / U("s")).symbol(), "mV");
+    EQ(U("Henry").symbol(), "H");
+    EQ(U("webers").symbol(), "Wb");
+    EQ(U("cst").symbol(), "cSt");
+    EQ(U("cSt").symbol(), "cSt");
+    NEAR(convertValue(1, U("cSt"), U("mm^2/s")), 1, 1e-12);
+    NEAR(convertValue(1, U("St"), U("cm^2/s")), 1, 1e-12);
+    EQ((U("cm").pow(2) / U("s")).symbol(), "cm^2/s");  // a diffusivity stays one
+    // hertz
+    EQ((U("") / U("s")).symbol(), "Hz");
+    EQ((U("") / U("ms")).symbol(), "kHz");
+    EQ((U("") / U("h")).symbol(), "h^-1");
+    EQ((U("") / U("kHz")).symbol(), "ms");
+    EQ((U("V") / U("V") / U("s")).symbol(), "Hz");
+    EQ((U("mV") * U("Hz")).symbol(), "mV/s");
+    EQ((U("C") * U("Hz")).symbol(), "A");
+    EQ((U("Hz") * U("s")).symbol(), "");
+    EQ((U("V").pow(2) / U("Hz")).symbol(), "V^2/Hz");
+    EQ((U("mV") / U("s")).symbol(), "mV/s");
+    EQ(U("s^-1").symbol(), "s^-1");  // typed
+    EQ(U("hz").symbol(), "Hz");
+    // whatever the name, the size is the same
+    for (const char* x : {"mA", "V", "µC", "kΩ", "mF", "s", "h", "mAh", "Wh", "J", "mW", "S", "Wb", "H", "mN", "cSt", "kg", "mm", "kHz"})
+        for (const char* y : {"mA", "mV", "C", "Ω", "µF", "s", "h", "Ah", "mWh", "kJ", "W", "mS", "Wb", "mH", "N", "m", "cm", "Hz"})
+            for (const Unit& u : {U(x) * U(y), U(x) / U(y), U(x).pow(2) * U(y), U(x).pow(2) / U(y), U(x) * U("A") / U(y)}) {
+                const Unit v = U(u.symbol().c_str());
+                CHECK(v.dim == u.dim && std::fabs(v.factor / u.factor - 1) < 1e-9);
+            }
     EQ(U("mV/s").pretty(), "mV/s");
     EQ(U("cm^-2").pretty(), "cm⁻²");
     EQ(quantityName(U("mV").dim), "Potenziale elettrico");
@@ -947,6 +1017,115 @@ static void testChromatography() {
     l.compounds[0].molarMass = 30;
     l.compounds[1].molarMass = 10;
     CHECK(near(ch::moleFractions(z, l, ch::Technique::Liquid)[0], 0.5, 1e-9));
+    // volumes: on their sum or on the volume injected; moles for gases only
+    err.clear();
+    CHECK(std::isnan(ch::volumeFractions(z, l, ch::kNone, &err)[0]) && err.find("CH3OH") != std::string::npos);
+    l.compounds[0].concUnit = "uL";
+    l.compounds[1].concUnit = "mL";
+    z[0].conc = 30;
+    z[1].conc = 0.09;
+    f = ch::volumeFractions(z, l);
+    CHECK(near(f[0], 0.25, 1e-9) && near(f[1], 0.75, 1e-9) && std::isnan(f[2]));
+    f = ch::volumeFractions(z, l, 500e-9);
+    CHECK(near(f[0], 0.06, 1e-9) && near(f[1], 0.18, 1e-9));
+    CHECK(near(ch::moleFractions(z, l, ch::Technique::Gas)[0], 0.25, 1e-9));
+    CHECK(std::isnan(ch::moleFractions(z, l, ch::Technique::Liquid)[0]));
+}
+
+static void testHertzFormula() {
+    sing::Worksheet w;
+    w.addColumn(sing::ColumnRole::X, "t", "s").data = {2, 4};
+    w.addColumn(sing::ColumnRole::Y, "Q", "C").data = {1, 2};
+    for (const char* f : {"1/A", "A^-1", "B/A^2", "A^(-1)*B"}) w.addColumn().formula = f;
+    w.recalc();
+    EQ(w.columns[2].unit, "Hz");
+    EQ(w.columns[3].unit, "Hz");
+    EQ(w.columns[4].unit, "C/s^2");
+    EQ(w.columns[5].unit, "A");
+    CHECK(w.columns[2].data[0] == 0.5 && w.columns[3].data[1] == 0.25 && w.columns[5].data[0] == 0.5);
+}
+
+static void testReference() {
+    using namespace sing;
+    auto near = [](double a, double b) { return std::fabs(a - b) < 1e-9; };
+    auto el = [](const char* id) { for (const auto& e : electrodes()) if (e.id == id) return e; return Electrode{}; };
+    CHECK(std::fabs(nernstSlope(298.15) - 0.0591597) < 1e-6 && std::fabs(nernstSlope(353.15) - 0.070073) < 1e-6);
+    Worksheet w;
+    w.addColumn(ColumnRole::X, "E", "V");
+    w.addColumn(ColumnRole::Y, "I", "mA");
+    w.columns[0].data = {0.1, -0.25, kNaN, 1.0 / 3};
+    w.columns[1].data = {1, 2, 3, 4};
+    w.addColumn(ColumnRole::Y).formula = "A*2";
+    const std::vector<double> was = w.columns[0].data;
+    w.columns[1].chooseReference(el("SHE"), 0, 298.15);
+    CHECK(!w.columns[1].reference && !w.columns[1].isPotential() && w.columns[0].isPotential());
+    Column& c = w.columns[0];
+    c.chooseReference(el("AgAgClSat"), 13, 298.15);
+    w.recalc();
+    CHECK(c.data[0] == 0.1 && c.data[3] == was[3] && c.axisLabel() == "E (V vs Ag/AgCl (sat. KCl))" && c.fileLabel() == "E vs Ag/AgCl (sat. KCl) (V)");
+    c.changeReference(el("RHE"), 13, 298.15);
+    w.recalc();
+    const double up = 0.197 + 13 * nernstSlope(298.15);
+    CHECK(near(c.data[0], 0.1 + up) && near(c.data[1], -0.25 + up) && isEmptyCell(c.data[2]) && near(w.columns[2].data[0], 2 * (0.1 + up)));
+    // the temperature counts, the electrode of the measure too
+    c.changeReference(el("DHE"), 13, 353.15);
+    CHECK(near(c.data[0], 0.1 + 0.197 + 13 * nernstSlope(353.15)));
+    c.changeReference(el("SCE"), 13, 353.15);
+    CHECK(near(c.data[0], 0.1 + 0.197 - 0.241));
+    // round and round: exactly the numbers of before
+    for (int i = 0; i < 100; ++i)
+        for (const Electrode& e : electrodes()) { c.changeReference(e, 7.3, 310); w.recalc(); }
+    c.changeReference(el("AgAgClSat"), 7.3, 310);
+    w.recalc();
+    CHECK(c.data[0] == was[0] && c.data[1] == was[1] && c.data[3] == was[3]);
+    // another unit, a cell written by hand, rows inserted and erased
+    c.changeReference(el("SHE"), 0, 298.15);
+    c.convert(parseUnit("V").unit, parseUnit("mV").unit);
+    c.unit = "mV";
+    c.setValue(1, 500);
+    c.insertRow(0);
+    c.setValue(0, 0);
+    c.eraseRow(3);
+    w.recalc();
+    CHECK(c.data.size() == 4 && near(c.data[1], 297) && near(c.data[2], 500) && near(c.data[0], 0));
+    c.changeReference(el("AgAgClSat"), 0, 298.15);
+    CHECK(near(c.data[0], -197) && near(c.data[1], 100) && near(c.data[2], 303) && near(c.data[3], 1000.0 / 3));
+    // chosen again: the original values, against another electrode
+    c.changeReference(el("RHE"), 5, 298.15);
+    c.chooseReference(el("SCE"), 5, 298.15);
+    CHECK(near(c.data[1], 100) && c.reference->shown.id == "SCE" && c.reference->measured.id == "SCE");
+    // fewer digits: nothing lost in the originals
+    c.changeReference(el("SHE"), 0, 298.15);
+    c.setFormat(NumberType::Integer, 32);
+    w.recalc();
+    CHECK(c.data[3] == 574);
+    c.setFormat(NumberType::Float, 64);
+    c.changeReference(el("SCE"), 0, 298.15);
+    CHECK(near(c.data[3], 1000.0 / 3));
+    // the unit corrected by hand, then no more a potential
+    c.changeReference(el("SHE"), 0, 298.15);
+    c.unit = "V";
+    w.recalc();
+    CHECK(near(c.data[1], 100.241));
+    c.unit = "mA";
+    w.recalc();
+    CHECK(near(c.data[1], 100) && !c.reference);
+    // a formula column
+    Column& d = w.columns[2];
+    d.formula = "B";
+    d.unit = "V";
+    d.unitAuto = false;
+    w.columns[1].unit = "V";
+    d.data.clear();
+    w.recalc();
+    d.chooseReference(el("SCE"), 0, 298.15);
+    d.changeReference(el("SHE"), 0, 298.15);
+    w.recalc();
+    w.recalc();
+    CHECK(near(d.data[0], 1.241));
+    w.columns[1].setValue(0, 2);
+    w.recalc();
+    CHECK(near(d.data[0], 2.241));
 }
 
 int main() {
@@ -977,6 +1156,8 @@ int main() {
     testRows();
     testBareConstants();
     testChromatography();
+    testReference();
+    testHertzFormula();
     std::printf("Cinetica (Tafel, Butler-Volmer)\n");
     testKinetics();
     std::printf("Localizzazione di sistema\n");

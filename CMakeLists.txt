@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(singularity VERSION 0.3.0 LANGUAGES CXX)
+project(singularity VERSION 0.4.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -24,6 +24,7 @@ add_library(singcore STATIC
   src/core/quad.cpp
   src/core/cquad.cpp
   src/core/expr.cpp
+  src/core/reference.cpp
   src/core/worksheet.cpp
   src/core/textio.cpp
   src/core/linalg.cpp

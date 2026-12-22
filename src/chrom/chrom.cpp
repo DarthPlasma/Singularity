@@ -352,7 +352,7 @@ std::vector<double> moleFractions(const std::vector<Quantity>& q, const Calibrat
         return none;
     };
     const Dim molL = parseUnit("mol/L").unit.dim, gL = parseUnit("g/L").unit.dim, molKg = parseUnit("mol/kg").unit.dim,
-              mol = parseUnit("mol").unit.dim, g = parseUnit("g").unit.dim;
+              mol = parseUnit("mol").unit.dim, g = parseUnit("g").unit.dim, litre = parseUnit("L").unit.dim;
     int group = -1;
     double sum = 0;
     for (size_t i = 0; i < q.size(); ++i) {
@@ -365,6 +365,7 @@ std::vector<double> moleFractions(const std::vector<Quantity>& q, const Calibrat
         else if (u.dim == molL || u.dim == gL) own = 1, moles = u.dim == molL;
         else if (u.dim == molKg) own = 2, moles = true;
         else if (u.dim == mol || u.dim == g) own = 3, moles = u.dim == mol;
+        else if (u.dim == litre && technique == Technique::Gas) own = 4, moles = true;  // ideal gases
         else return fail(loc("frazioni non calcolabili da concentrazioni in ") + u.pretty());
         if (group >= 0 && own != group) return fail(loc("frazioni non calcolabili: le concentrazioni sono di grandezze diverse"));
         group = own;
@@ -378,6 +379,27 @@ std::vector<double> moleFractions(const std::vector<Quantity>& q, const Calibrat
     }
     if (!(sum > 0)) return none;
     for (double& a : v) a /= sum;
+    return v;
+}
+
+std::vector<double> volumeFractions(const std::vector<Quantity>& q, const Calibration& c, double injected, std::string* err) {
+    std::vector<double> none(q.size(), kNone), v = none;
+    const Dim litre = parseUnit("L").unit.dim;
+    double sum = 0;
+    for (size_t i = 0; i < q.size(); ++i) {
+        if (q[i].compound < 0 || !std::isfinite(q[i].conc)) continue;
+        const Compound& k = c.compounds[static_cast<size_t>(q[i].compound)];
+        const Unit u = parseUnit(k.concUnit).unit;
+        if (u.dim != litre) {
+            if (err) *err = loc("la taratura non è in volume (per esempio µL): ") + k.name;
+            return none;
+        }
+        v[i] = std::max(0.0, u.toSI(q[i].conc));
+        sum += v[i];
+    }
+    const double whole = std::isfinite(injected) ? injected : sum;
+    if (!(whole > 0)) return none;
+    for (double& a : v) a /= whole;
     return v;
 }
 

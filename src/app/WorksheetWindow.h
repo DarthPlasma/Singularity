@@ -34,6 +34,8 @@ private:
     quint64 id_;
 };
 
+class QMenu;
+
 class WorksheetWindow : public QWidget {
     Q_OBJECT
 public:
@@ -59,6 +61,8 @@ public:
     void columnProperties(int col = -1);
     void setColumnFormula(int col = -1);
     void convertUnits(int col = -1);
+    void referenceElectrode(bool change);
+    void setReference(const QList<int>& cols, const sing::Electrode& e, double pH, double kelvin, bool change);
     void fillRowNumbers();
     void deleteRows();
     void insertRow();
@@ -76,6 +80,8 @@ private:
     QTableView* view_;
 
     void headerMenu(const QPoint& pos);
+    void referenceActions(QMenu& m);
+    QList<int> potentialColumns(bool change) const;
     void hideMeta();  // the constants sheet has no rows of names, units, formulas
     std::vector<std::pair<int, size_t>> fillTargets(const QModelIndex& from) const;
     void cellMenu(const QPoint& pos);

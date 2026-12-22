@@ -4,11 +4,13 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
 
 #include "core/cquad.h"
+#include "core/reference.h"
 #include "core/units.h"
 
 namespace sing {
@@ -49,6 +51,8 @@ struct Column {
     std::vector<std::string> text;
     std::vector<std::string> cellFormulas;  // of single cells; only the constants sheet has them
 
+    std::optional<ReferenceState> reference;  // potentials only
+
     // filled by Worksheet::recalc
     std::string formulaError;
     std::vector<std::string> formulaWarnings;
@@ -58,6 +62,19 @@ struct Column {
     std::string displayName() const { return longName.empty() ? name : longName; }
     // "Potenziale (mV)" for axis titles
     std::string axisLabel() const;
+    // "Potenziale vs RHE (mV)": the unit alone in brackets, for files that are read back
+    std::string fileLabel() const;
+    bool isPotential() const;
+    // The values of now are measured against e. Chosen before: the original
+    // values come back first.
+    void chooseReference(const Electrode& e, double pH, double kelvin);
+    // Writes the values against e, starting from the original ones. pH and
+    // temperature are of the solution: the same for both electrodes.
+    void changeReference(const Electrode& e, double pH, double kelvin);
+    void dropReference();    // the original values, against nothing
+    void syncReference();    // after an edit: cells written by hand give new originals
+    void takeOriginals();    // the values of now are original (results of a formula)
+    void applyReference();   // values = originals + shift
     double value(size_t row) const;
     void setValue(size_t row, double v);
     // Numbers that do not fit in a double: quad and integers of 64 bits or more.

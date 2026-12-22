@@ -294,12 +294,12 @@ void CalibrationDialog::refreshLines() {
     form_->setItemText(1, "C = m · " + s + " + q");
     const QString heads[] = {tx("Composto"), tx("t ritenzione") + "\n(" + t + ")", tx("Tolleranza ±") + "\n(" + t + ")", tx("Pendenza") + "\nm",
                              tx("Errore di m") + "\n±", tx("Intercetta") + "\nq", tx("Errore di q") + "\n±",
-                             (height ? tx("Unità dell'altezza") : tx("Unità dell'area")), tx("Unità della conc."),
+                             (height ? tx("Unità dell'altezza") : tx("Unità dell'area")), tx("Unità di C\n(conc. o volume)"),
                              tx("Da") + "\n" + tx("(tarato)"), tx("A") + "\n" + tx("(tarato)"), tx("Massa molare") + "\n(g/mol)", tx("Retta con le unità")};
     for (int c = 0; c < Columns; ++c) table_->setHorizontalHeaderItem(c, new QTableWidgetItem(heads[c]));
     table_->horizontalHeaderItem(Window)->setToolTip(tx("Quanto il picco può distare dal tempo di ritenzione. Vuota: 2 % del tempo."));
     table_->horizontalHeaderItem(SignalUnit)->setToolTip(tx("Per esempio mV·min o mV·s. Vuota: la stessa del cromatogramma."));
-    table_->horizontalHeaderItem(ConcUnit)->setToolTip(tx("Per esempio ppm, %, mol/L, mg/L"));
+    table_->horizontalHeaderItem(ConcUnit)->setToolTip(tx("Per esempio ppm, %, mol/L, mg/L; µL (o uL) per le tarature in volume"));
     table_->horizontalHeaderItem(MolarMass)->setToolTip(tx("Serve solo per le frazioni molari da concentrazioni in massa"));
     chrom::Calibration c;
     c.timeUnit = ss(t);

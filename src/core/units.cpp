@@ -80,6 +80,18 @@ const Atom kAtoms[] = {
     {"H", 1, dimOf(2, 1, -2, -2), true},
     {"T", 1, dimOf(0, 1, -2, -1), true},
     {"Wb", 1, dimOf(2, 1, -2, -1), true},
+    {"hz", 1, dimOf(0, 0, -1), false, 0, "Hz"},
+    {"hertz", 1, dimOf(0, 0, -1), false, 0, "Hz"},
+    {"Hertz", 1, dimOf(0, 0, -1), false, 0, "Hz"},
+    {"newton", 1, dimOf(1, 1, -2), false, 0, "N"},
+    {"Newton", 1, dimOf(1, 1, -2), false, 0, "N"},
+    {"henry", 1, dimOf(2, 1, -2, -2), false, 0, "H"},
+    {"Henry", 1, dimOf(2, 1, -2, -2), false, 0, "H"},
+    {"weber", 1, dimOf(2, 1, -2, -1), false, 0, "Wb"},
+    {"Weber", 1, dimOf(2, 1, -2, -1), false, 0, "Wb"},
+    {"webers", 1, dimOf(2, 1, -2, -1), false, 0, "Wb"},
+    {"St", 1e-4, dimOf(2, 0, -1), true},  // stokes, kinematic viscosity: 1 cSt = 1 mm^2/s
+    {"cst", 1e-6, dimOf(2, 0, -1), false, 0, "cSt"},
     {"L", 1e-3, dimOf(3), true},
     {"l", 1e-3, dimOf(3), true, 0, "L"},
     {"M", 1e3, dimOf(-3, 0, 0, 0, 0, 1), true},  // molar, mol/L
@@ -247,57 +259,118 @@ std::string prefixFor(double f) {
     return "?";
 }
 
-// Products with their own name: A·h -> Ah, µA·s -> µC, V·s -> Wb, Ω·F -> s ...
+// Products and ratios with their own name: A·h -> Ah, µA·s -> µC, C/V -> F ...
+// squares: also inside a power, for A^2·Ω -> A·V -> W and V^2/Ω -> V·A -> W.
 struct Compound {
     const char* a;
     const char* b;
     const char* result;
+    bool squares = false;
+    int power = 1;  // of b, in a ratio: N/m^2
 };
-const Compound kCompounds[] = {
+const Compound kProducts[] = {
     {"A", "h", "Ah"}, {"A", "s", "C"}, {"W", "h", "Wh"}, {"W", "s", "J"},
-    {"V", "s", "Wb"}, {"V", "C", "J"}, {"Ω", "F", "s"},  {"Ω", "A", "V"},
-    {"V", "A", "W"}, {"Ah", "V", "Wh"},
+    {"V", "s", "Wb"}, {"V", "C", "J"}, {"Ω", "F", "s"},  {"Ω", "A", "V", true},
+    {"V", "A", "W"}, {"Ah", "V", "Wh"}, {"F", "V", "C", true}, {"S", "V", "A", true}, {"S", "s", "F"},
+    {"Ω", "s", "H"}, {"H", "A", "Wb", true}, {"Wb", "A", "J"},
+};
+const Compound kRatios[] = {
+    {"C", "V", "F"},   {"C", "F", "V", true}, {"V", "A", "Ω"},  {"A", "V", "S"},  {"V", "Ω", "A", true}, {"A", "S", "V", true},
+    {"C", "s", "A"},   {"C", "A", "s"},       {"J", "C", "V"},  {"J", "V", "C"},  {"J", "s", "W"},       {"J", "W", "s"},
+    {"W", "A", "V"},   {"W", "V", "A"},       {"F", "s", "S"},  {"F", "S", "s"},  {"s", "Ω", "F"},       {"s", "F", "Ω"},
+    {"Ah", "h", "A"},  {"Ah", "A", "h"},      {"Wh", "h", "W"}, {"Wh", "W", "h"}, {"Wh", "Ah", "V"},     {"Wh", "V", "Ah"},
+    {"Wb", "s", "V"},  {"Wb", "V", "s"},      {"Wb", "A", "H"}, {"Wb", "H", "A"}, {"H", "s", "Ω"},       {"H", "Ω", "s"},
+    {"J", "A", "Wb"},  {"J", "Wb", "A"},      {"J", "m", "N"},  {"J", "N", "m"},  {"N", "m", "Pa", false, 2}, {"Wb", "m", "T", false, 2},
 };
 
-void simplifyCompounds(std::vector<std::pair<std::string, double>>& t) {
-    bool changed = true;
-    while (changed) {
-        changed = false;
-        for (size_t i = 0; i < t.size() && !changed; ++i) {
-            if (std::fabs(t[i].second - 1.0) > 1e-12) continue;
-            double pi;
-            std::string bi;
-            if (!splitTerm(t[i].first, pi, bi)) continue;
-            for (size_t j = 0; j < t.size() && !changed; ++j) {
-                if (j == i || std::fabs(t[j].second - 1.0) > 1e-12) continue;
-                double pj;
-                std::string bj;
-                if (!splitTerm(t[j].first, pj, bj)) continue;
-                for (const Compound& c : kCompounds) {
-                    if (bi != c.a || bj != c.b) continue;
-                    const Atom* r = findAtom(c.result);
-                    std::string pre = prefixFor(pi * pj);
-                    if (pre == "?" || (!pre.empty() && !(r && r->prefixable))) continue;
-                    std::string name = pre + c.result;
-                    size_t keep = std::min(i, j), drop = std::max(i, j);
-                    t[keep] = {name, 1.0};
-                    t.erase(t.begin() + static_cast<long>(drop));
-                    // the new term may merge with an equal one already present
-                    for (size_t k = 0; k < t.size(); ++k)
-                        if (k != keep && t[k].first == name) {
-                            t[keep].second += t[k].second;
-                            t.erase(t.begin() + static_cast<long>(k));
-                            break;
-                        }
-                    t.erase(std::remove_if(t.begin(), t.end(),
-                                           [](const auto& x) { return std::fabs(x.second) < 1e-12; }),
-                            t.end());
-                    changed = true;
-                    break;
+using Terms = std::vector<std::pair<std::string, double>>;
+
+// One replacement, if there is one to make. sign: +1 products, -1 ratios.
+template <size_t N>
+bool simplifyOnce(Terms& t, const Compound (&table)[N], double sign) {
+    for (size_t i = 0; i < t.size(); ++i) {
+        double pi;
+        std::string bi;
+        if (t[i].second < 1 - 1e-12 || !splitTerm(t[i].first, pi, bi)) continue;
+        for (size_t j = 0; j < t.size(); ++j) {
+            double pj;
+            std::string bj;
+            if (j == i || !splitTerm(t[j].first, pj, bj)) continue;
+            const bool one = std::fabs(t[i].second - 1) < 1e-12;
+            for (const Compound& c : table) {
+                // a square is of the unit written second in the products (A^2·Ω)
+                const bool direct = bi == c.a && bj == c.b, swapped = sign > 0 && bi == c.b && bj == c.a;
+                if (std::fabs(t[j].second - sign * c.power) > 1e-12) continue;
+                if (one ? !(direct || swapped) : !(c.squares && (sign > 0 ? swapped : direct))) continue;
+                const Atom* r = findAtom(c.result);
+                const std::string pre = prefixFor(sign > 0 ? pi * pj : pi / std::pow(pj, c.power));
+                if (pre == "?" || pre == "h" || pre == "da" || pre == "d" || pre == "c" || (!pre.empty() && !(r && r->prefixable))) continue;
+                const std::string name = pre + c.result;
+                Terms made;
+                const size_t at = one ? (sign > 0 ? std::min(i, j) : i) : i;
+                for (size_t k = 0; k < t.size(); ++k) {
+                    if (k == at) made.push_back({name, 1.0});
+                    if (k == i && !one) made.push_back({t[k].first, t[k].second - 1});
+                    if (k != i && k != j) made.push_back(t[k]);
                 }
+                t.clear();
+                mergeTerms(t, made, 1.0);  // the new term may be there already
+                return true;
             }
         }
     }
+    return false;
+}
+
+// kg·m/s^2 -> N, g·mm/s^2 -> µN
+bool simplifyForce(Terms& t) {
+    size_t mass = t.size(), length = t.size(), time = t.size();
+    double pm = 1, pl = 1, pt = 1;
+    for (size_t k = 0; k < t.size(); ++k) {
+        double p;
+        std::string b;
+        if (!splitTerm(t[k].first, p, b)) continue;
+        if (b == "g" && std::fabs(t[k].second - 1) < 1e-12) mass = k, pm = p;
+        else if (b == "m" && std::fabs(t[k].second - 1) < 1e-12) length = k, pl = p;
+        else if (b == "s" && std::fabs(t[k].second + 2) < 1e-12) time = k, pt = p;
+    }
+    if (mass == t.size() || length == t.size() || time == t.size()) return false;
+    const std::string pre = prefixFor(1e-3 * pm * pl / (pt * pt));
+    if (pre == "?" || pre == "h" || pre == "da" || pre == "d" || pre == "c") return false;
+    Terms made{{pre + "N", 1.0}};
+    for (size_t k = 0; k < t.size(); ++k)
+        if (k != mass && k != length && k != time) made.push_back(t[k]);
+    t.clear();
+    mergeTerms(t, made, 1.0);
+    return true;
+}
+
+// s^-1 alone is Hz, and Hz^-1 alone is s; beside other units Hz goes back to
+// s^-1, so that a voltage times a frequency is V/s.
+void frequency(Terms& t, bool alone) {
+    for (size_t k = 0; k < t.size(); ++k) {
+        double p;
+        std::string b;
+        if (!splitTerm(t[k].first, p, b)) continue;
+        const double e = t[k].second;
+        const bool toHz = alone && t.size() == 1 && b == "s" && std::fabs(e + 1) < 1e-12;
+        const bool toSeconds = b == "Hz" && (alone ? t.size() == 1 && std::fabs(e + 1) < 1e-12 : std::fabs(e - 1) < 1e-12);
+        if (!toHz && !toSeconds) continue;
+        const std::string pre = prefixFor(1 / p);
+        if (pre == "?") continue;
+        const std::string name = pre + (toHz ? "Hz" : "s");
+        t.erase(t.begin() + static_cast<long>(k));
+        mergeTerms(t, {{name, toHz ? 1.0 : -e}}, 1.0);
+        return;
+    }
+}
+
+void simplifyCompounds(Terms& t) {
+    if (t.size() > 1) frequency(t, false);
+    // products first: µA·s/mV is µC/mV, then mF. The terms never grow, but two
+    // rules might undo each other: a limit keeps it finite.
+    for (int k = 0; k < 20 && (simplifyForce(t) || simplifyOnce(t, kProducts, 1.0) || simplifyOnce(t, kRatios, -1.0)); ++k) {}
+    frequency(t, true);
 }
 
 // ------------------------------------------------------------ parser
@@ -620,7 +693,7 @@ const QName kQuantities[] = {
     {"Entropia / capacità termica", dimOf(2, 1, -2, 0, -1)},
     {"Carica molare", dimOf(0, 0, 1, 1, 0, -1)},
     {"Coefficiente di Warburg", dimOf(2, 1, -3.5, -2)},
-    {"Diffusività", dimOf(2, 0, -1)},
+    {"Diffusività / viscosità cinematica", dimOf(2, 0, -1)},
     {"Capacità di carica (massica)", dimOf(0, -1, 1, 1)},
 };
 // i18n: end

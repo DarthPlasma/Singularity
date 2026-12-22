@@ -585,7 +585,7 @@ void openChrom(MainWindow& mw) {
     WorksheetWindow* sw = mw.lastSheetWindow();
     auto* w = qobject_cast<ChromWindow*>(mw.newAnalysis("chrom", sw ? sw->sheetId() : 0));
     if (!w) return;
-    w->setMode(start.technique(), start.fractions());
+    w->setMode(start.technique(), start.output());
     QList<int> c = sw ? sw->selectedColumns() : QList<int>{};
     if (sw && c.size() == 2) w->setSource(sw->sheetId(), c[0], c[1]);
 }
@@ -615,7 +615,7 @@ void splitScans(MainWindow& mw) {
 
 struct Polar {
     std::vector<double> E, I;  // V, current in the column unit
-    QString iu, title;
+    QString iu, title, vs;  // vs: " vs RHE", the reference electrode
     int xc = -1, yc = -1;
 };
 
@@ -647,6 +647,7 @@ bool polarisation(MainWindow& mw, Sel& s, Polar& p) {
     p.iu = qs(col(s, p.yc).parsedUnit().unit.pretty());
     if (p.iu.isEmpty()) p.iu = "A";
     p.title = qs(col(s, p.yc).displayName());
+    if (const auto& r = s.w->columns[static_cast<size_t>(p.xc)].reference) p.vs = " vs " + qs(r->shown.name);
     return true;
 }
 
@@ -701,7 +702,7 @@ void tafelAnalysis(MainWindow& mw) {
     Worksheet* out = mw.project()->addSheet(tx("Tafel ") + p.title);
     std::vector<double> absI;
     for (double v : p.I) absI.push_back(std::fabs(v));
-    addCol(out, ColumnRole::X, tx("Potenziale"), "V", p.E);
+    addCol(out, ColumnRole::X, tx("Potenziale") + p.vs, "V", p.E);
     addCol(out, ColumnRole::Y, "|" + p.title + "|", ss(p.iu), absI);
     auto lineOf = [&](const sing::kin::TafelBranch& b, bool anodic, QString name) {
         std::vector<double> ex, iy;
@@ -801,7 +802,7 @@ void butlerVolmerFit(MainWindow& mw) {
     }
     std::vector<double> eta;
     for (double e : p.E) eta.push_back(e - r.eEq);
-    addCol(out, ColumnRole::X, tx("Potenziale"), "V", p.E);
+    addCol(out, ColumnRole::X, tx("Potenziale") + p.vs, "V", p.E);
     addCol(out, ColumnRole::Y, p.title, ss(p.iu), p.I);
     addCol(out, ColumnRole::Y, tx("Butler-Volmer"), ss(p.iu), fit);
     addCol(out, ColumnRole::Y, tx("Residuo"), ss(p.iu), res);

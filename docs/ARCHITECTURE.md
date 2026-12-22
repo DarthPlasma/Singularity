@@ -68,6 +68,11 @@ needs it. Results that are not numbers (NaN, division by zero, complex) are
 NaNs marked in their low bits (`Mark`), so graphs and statistics skip them;
 the complex values are kept beside, in `Column::cx`.
 
+A column of potentials may have a reference electrode (`ReferenceState`): it
+keeps the values as measured, and `data` is always those plus a shift, so
+conversions never add up errors. `syncReference` turns cells edited by hand
+back into originals; formula columns take new originals at each recalculation.
+
 ## Numerics
 
 - Linear least squares: Householder QR + one-sided Jacobi SVD with numpy's

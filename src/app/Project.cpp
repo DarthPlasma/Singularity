@@ -459,6 +459,15 @@ QJsonObject sheetJson(const Worksheet& w) {
                 for (const auto& s : c.cellFormulas) f.append(qs(s));
                 o["cellFormulas"] = f;
             }
+            if (c.reference) {
+                const sing::ReferenceState& r = *c.reference;
+                auto electrode = [](const sing::Electrode& e) { return QJsonObject{{"id", qs(e.id)}, {"name", qs(e.name)}, {"e0", e.e0}}; };
+                std::vector<double> hi, lo;
+                for (const sing::Quad& q : r.original) hi.push_back(q.hi), lo.push_back(std::isfinite(q.hi) ? q.lo : 0.0);
+                QJsonObject ref{{"measured", electrode(r.measured)}, {"shown", electrode(r.shown)}, {"pH", r.pH}, {"kelvin", r.kelvin}, {"original", numbers(hi)}};
+                if (std::any_of(lo.begin(), lo.end(), [](double x) { return x != 0; })) ref["originalLo"] = numbers(lo);
+                o["reference"] = ref;
+            }
             o["integer"] = c.type == sing::NumberType::Integer;
             o["bits"] = c.bits;
             if (c.wide()) o["lo"] = numbers(c.lo);
@@ -519,6 +528,21 @@ Worksheet sheetFrom(const QJsonObject& o) {
                 } else if (s == "inf" || s == "-inf") c.data[r] = s == "inf" ? HUGE_VAL : -HUGE_VAL;
                 else c.data[r] = sing::marked(s == "div0" ? sing::Mark::DivZero : sing::Mark::NotANumber);
             }
+        }
+        if (const QJsonObject ref = co["reference"].toObject(); !ref.isEmpty() && c.isPotential()) {
+            auto electrode = [](const QJsonObject& e) {
+                return sing::Electrode{ss(e["id"].toString()), ss(e["name"].toString()), e["e0"].toDouble()};
+            };
+            sing::ReferenceState r;
+            r.measured = electrode(ref["measured"].toObject());
+            r.shown = electrode(ref["shown"].toObject());
+            r.pH = ref["pH"].toDouble();
+            r.kelvin = ref["kelvin"].toDouble(298.15);
+            r.factor = c.parsedUnit().unit.factor;
+            const QJsonArray hi = ref["original"].toArray(), lo = ref["originalLo"].toArray();
+            for (int i = 0; i < hi.size(); ++i)
+                r.original.push_back(hi[i].isNull() ? sing::Quad(std::nan("")) : sing::Quad(hi[i].toDouble(), i < lo.size() ? lo[i].toDouble() : 0.0));
+            c.reference = std::move(r);
         }
         w.columns.push_back(std::move(c));
     }

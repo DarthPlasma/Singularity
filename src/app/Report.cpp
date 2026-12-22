@@ -128,6 +128,10 @@ void writeSheet(QTextStream& out, const sing::Worksheet& w) {
             out << " (" << nan << " empty), first " << num(c.data.front()) << ", last " << num(c.data.back());
         }
         out << "\n";
+        if (c.reference)
+            out << "    REFERENCE: measured vs " << QString::fromStdString(c.reference->measured.name) << " (" << c.reference->measured.e0 << " V), shown vs "
+                << QString::fromStdString(c.reference->shown.name) << " (" << c.reference->shown.e0 << " V), pH " << c.reference->pH << ", "
+                << c.reference->kelvin << " K\n";
         if (!c.formulaError.empty()) out << "    FORMULA ERROR: " << QString::fromStdString(c.formulaError) << "\n";
         for (const std::string& wn : c.formulaWarnings) out << "    warning: " << QString::fromStdString(wn) << "\n";
     }

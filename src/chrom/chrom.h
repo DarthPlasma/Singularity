@@ -87,8 +87,17 @@ std::vector<Quantity> quantify(const std::vector<Peak>& peaks, const Unit& timeU
 
 enum class Technique { Gas, Liquid };  // gas chromatography, LC
 // Mole fractions (0..1) on the sum of the compounds quantified; NaN for the
-// other peaks. Concentrations in % and ppm are molar in GC, of mass in LC.
+// other peaks. Concentrations in % and ppm are molar in GC, of mass in LC;
+// volumes of gas at the same conditions count as moles (GC only).
 std::vector<double> moleFractions(const std::vector<Quantity>& q, const Calibration& c, Technique technique,
                                   std::string* err = nullptr);
+
+// What the calibration lines give: concentrations, mole fractions on their
+// sum, or volumes (lines in uL against area, as for gas injections).
+enum class Output { Concentrations, MoleFractions, Volumes };
+// Volume fractions (0..1) of the volume injected (m^3), or of the sum of the
+// compounds when it is not given.
+std::vector<double> volumeFractions(const std::vector<Quantity>& q, const Calibration& c, double injected = kNone,
+                                    std::string* err = nullptr);
 
 }  // namespace sing::chrom

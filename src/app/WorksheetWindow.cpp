@@ -19,6 +19,7 @@
 #include <set>
 
 #include "app/Dialogs.h"
+#include "app/ElectrodeDialog.h"
 #include "core/expr.h"
 #include "core/textio.h"
 
@@ -100,7 +101,7 @@ QVariant WorksheetModel::data(const QModelIndex& idx, int role) const {
             switch (r) {
             case 0: return qs(c.longName);
             case 1:
-                if (role == Qt::DisplayRole && up.ok) return qs(up.unit.pretty());
+                if (role == Qt::DisplayRole && up.ok) return qs(up.unit.pretty() + (c.reference ? " vs " + c.reference->shown.name : ""));
                 return qs(c.unit);
             case 2: return qs(c.comment);
             case 3: return qs(c.formula);
@@ -120,6 +121,11 @@ QVariant WorksheetModel::data(const QModelIndex& idx, int role) const {
                 QString t = q.isEmpty() ? QString(tx("Unità")) : q;
                 if (!si.isEmpty() && up.unit.factor != 1.0)
                     t += QString("\n1 %1 = %2 %3").arg(qs(up.unit.pretty())).arg(up.unit.factor, 0, 'g', 10).arg(si);
+                if (c.reference) {
+                    t += "\n" + QString(tx("Misurato contro %1")).arg(qs(c.reference->measured.name));
+                    if (c.reference->measured.followsPh() || c.reference->shown.followsPh())
+                        t += QString(tx(", pH %1, %2 °C")).arg(c.reference->pH).arg(c.reference->kelvin - 273.15, 0, 'g', 6);
+                }
                 if (!c.formula.empty()) t += c.unitAuto ? tx("\nUnità calcolata dalla formula") : tx("\nUnità fissata: il risultato viene convertito");
                 return t;
             }
@@ -629,6 +635,56 @@ void WorksheetWindow::convertUnits(int col) {
     });
 }
 
+// The selected columns the electrodes are for. Changing: those measured in the
+// same way as the current one, since pH and temperature are asked once.
+QList<int> WorksheetWindow::potentialColumns(bool change) const {
+    QList<int> out;
+    Worksheet* w = sheet();
+    if (!w || project_->isConstants(id_)) return out;
+    const sing::ReferenceState* like = nullptr;
+    QList<int> cols = selectedColumns();
+    if (const int k = cols.indexOf(currentColumn()); k > 0) cols.move(k, 0);
+    for (int c : cols) {
+        if (c < 0 || c >= static_cast<int>(w->columns.size())) continue;
+        const Column& col = w->columns[static_cast<size_t>(c)];
+        if (!col.isPotential()) continue;
+        if (change) {
+            if (!col.reference) continue;
+            const sing::ReferenceState& r = *col.reference;
+            if (!like) like = &r;
+            else if (r.measured.name != like->measured.name || r.measured.e0 != like->measured.e0 || r.pH != like->pH || r.kelvin != like->kelvin) continue;
+        }
+        out << c;
+    }
+    return out;
+}
+
+void WorksheetWindow::referenceActions(QMenu& m) {
+    const QList<int> choose = potentialColumns(false), change = potentialColumns(true);
+    if (choose.isEmpty()) return;  // not potentials
+    m.addAction(tx("Scegli elettrodo di riferimento…"), this, [this] { referenceElectrode(false); });
+    m.addAction(tx("Cambia elettrodo di riferimento…"), this, [this] { referenceElectrode(true); })->setEnabled(!change.isEmpty());
+}
+
+void WorksheetWindow::referenceElectrode(bool change) {
+    const QList<int> cols = potentialColumns(change);
+    if (cols.isEmpty()) return;
+    ElectrodeDialog dlg(sheet()->columns[static_cast<size_t>(cols[0])], static_cast<int>(cols.size()), change, this);
+    if (dlg.exec() != QDialog::Accepted) return;
+    setReference(cols, dlg.electrode(), dlg.pH(), dlg.kelvin(), change);
+}
+
+void WorksheetWindow::setReference(const QList<int>& cols, const sing::Electrode& e, double pH, double kelvin, bool change) {
+    edit([&](Worksheet& ws) {
+        for (int c : cols) {
+            Column& col = ws.columns[static_cast<size_t>(c)];
+            if (change) col.changeReference(e, pH, kelvin);
+            else col.chooseReference(e, pH, kelvin);
+        }
+    });
+    emit statusMessage(QString(change ? tx("Potenziali convertiti: ora sono contro %1.") : tx("Potenziali misurati contro %1.")).arg(qs(e.name)));
+}
+
 void WorksheetWindow::fillRowNumbers() {
     QList<int> cols = selectedColumns();
     edit([&](Worksheet& w) {
@@ -699,6 +755,12 @@ void WorksheetWindow::sortBy(bool ascending) {
                 c.data = d.data;
                 c.lo = d.lo;
                 c.cx = d.cx;
+                if (c.reference) {
+                    std::vector<sing::Quad> o(n, sing::Quad(sing::kNaN));
+                    for (size_t i = 0; i < n; ++i)
+                        if (idx[i] < c.reference->original.size()) o[i] = c.reference->original[idx[i]];
+                    c.reference->original = o;
+                }
             }
         }
     });
@@ -720,7 +782,7 @@ void WorksheetWindow::exportText() {
     QTextStream out(&f);
     out.setEncoding(QStringConverter::Utf8);
     QStringList head;
-    for (const Column& c : w->columns) head << qs(c.axisLabel());
+    for (const Column& c : w->columns) head << qs(c.fileLabel());
     out << head.join(sep) << "\n";
     for (size_t r = 0; r < w->rowCount(); ++r) {
         QStringList cells;
@@ -749,6 +811,7 @@ void WorksheetWindow::headerMenu(const QPoint& pos) {
     m.addAction(tx("Imposta valori (formula)…"), this, [this] { setColumnFormula(); });
     m.addAction(tx("Converti unità…"), this, [this] { convertUnits(); });
     m.addAction(tx("Proprietà colonna…"), this, [this] { columnProperties(); });
+    referenceActions(m);
     m.addAction(tx("Riempi con numeri di riga"), this, &WorksheetWindow::fillRowNumbers);
     m.addSeparator();
     m.addAction(tx("Ordina il foglio (crescente)"), this, [this] { sortBy(true); });
@@ -773,6 +836,7 @@ void WorksheetWindow::cellMenu(const QPoint& pos) {
     if (!project_->isConstants(id_)) {
         m.addSeparator();
         m.addAction(tx("Proprietà colonna…"), this, [this] { columnProperties(); });
+        referenceActions(m);
     }
     m.exec(view_->viewport()->mapToGlobal(pos));
 }

@@ -1,6 +1,5 @@
 #include "app/ChromWindow.h"
 
-#include <QCheckBox>
 #include <QComboBox>
 #include <QDateTime>
 #include <QDialogButtonBox>
@@ -23,6 +22,7 @@
 #include <QVBoxLayout>
 #include <algorithm>
 #include <cmath>
+#include <numeric>
 #include <set>
 
 #include "app/CalibrationDialog.h"
@@ -71,8 +71,11 @@ ChromStartDialog::ChromStartDialog(QWidget* parent) : QDialog(parent) {
     auto* rl = new QVBoxLayout(res);
     rl->addWidget(conc_);
     rl->addWidget(frac_);
+    vol_ = new QRadioButton(tx("Volumi, da rette in µL contro area (iniezioni di gas)"));
+    rl->addWidget(vol_);
     (st.value("chrom/liquid").toBool() ? liquid_ : gas_)->setChecked(true);
-    (st.value("chrom/fractions").toBool() ? frac_ : conc_)->setChecked(true);
+    const int out = st.value("chrom/output", st.value("chrom/fractions").toBool() ? 1 : 0).toInt();
+    (out == 2 ? vol_ : out == 1 ? frac_ : conc_)->setChecked(true);
     auto* bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     connect(bb, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(bb, &QDialogButtonBox::rejected, this, &QDialog::reject);
@@ -83,12 +86,14 @@ ChromStartDialog::ChromStartDialog(QWidget* parent) : QDialog(parent) {
 }
 
 chrom::Technique ChromStartDialog::technique() const { return liquid_->isChecked() ? chrom::Technique::Liquid : chrom::Technique::Gas; }
-bool ChromStartDialog::fractions() const { return frac_->isChecked(); }
+chrom::Output ChromStartDialog::output() const {
+    return vol_->isChecked() ? chrom::Output::Volumes : frac_->isChecked() ? chrom::Output::MoleFractions : chrom::Output::Concentrations;
+}
 
 void ChromStartDialog::accept() {
     QSettings st;
     st.setValue("chrom/liquid", liquid_->isChecked());
-    st.setValue("chrom/fractions", frac_->isChecked());
+    st.setValue("chrom/output", static_cast<int>(output()));
     QDialog::accept();
 }
 
@@ -99,11 +104,23 @@ ChromWindow::ChromWindow(MainWindow* mw, quint64 sheetId, QWidget* parent) : QWi
     technique_ = new QComboBox;
     technique_->addItems({tx("Gascromatografia (GC)"), tx("Cromatografia liquida (LC)")});
     mode_ = new QComboBox;
-    mode_->addItems({tx("Concentrazioni"), tx("Frazioni molari")});
+    mode_->addItems({tx("Concentrazioni"), tx("Frazioni molari"), tx("Volumi")});  // as chrom::Output
     auto* kf = new QFormLayout(kindBox);
     kf->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
     kf->addRow(tx("Tipologia:"), technique_);
     kf->addRow(tx("Risultato:"), mode_);
+    kindForm_ = kf;
+    injected_ = new QLineEdit;
+    injected_->setPlaceholderText(tx("facoltativo"));
+    injected_->setToolTip(tx("Con il volume iniettato (il loop o la siringa) le percentuali sono sul campione intero; senza, sulla somma dei composti."));
+    injectedUnit_ = new QLineEdit("µL");
+    injectedUnit_->setMaximumWidth(70);
+    auto* inj = new QWidget;
+    auto* il = new QHBoxLayout(inj);
+    il->setContentsMargins(0, 0, 0, 0);
+    il->addWidget(injected_, 1);
+    il->addWidget(injectedUnit_);
+    kf->addRow(tx("Volume iniettato:"), inj);
 
     auto* dataBox = new QGroupBox(tx("Dati"));
     sheet_ = new QComboBox;
@@ -222,7 +239,7 @@ ChromWindow::ChromWindow(MainWindow* mw, quint64 sheetId, QWidget* parent) : QWi
         connect(c, &QComboBox::currentIndexChanged, this, [this] {
             if (!loading_) refresh();
         });
-    for (QLineEdit* e : {xUnit_, yUnit_}) connect(e, &QLineEdit::editingFinished, this, &ChromWindow::refresh);
+    for (QLineEdit* e : {xUnit_, yUnit_, injected_, injectedUnit_}) connect(e, &QLineEdit::editingFinished, this, &ChromWindow::refresh);
     connect(method_, &QComboBox::currentIndexChanged, this, [this] {
         if (!loading_) computeAll();
     });
@@ -351,12 +368,31 @@ void ChromWindow::setSource(quint64 sheetId, int xCol, int yCol) {
     loadData();
 }
 
-void ChromWindow::setMode(chrom::Technique t, bool fractions) {
+void ChromWindow::setMode(chrom::Technique t, chrom::Output o) {
     loading_ = true;
     technique_->setCurrentIndex(t == chrom::Technique::Liquid ? 1 : 0);
-    mode_->setCurrentIndex(fractions ? 1 : 0);
+    mode_->setCurrentIndex(static_cast<int>(o));
     loading_ = false;
     refresh();
+}
+
+void ChromWindow::setInjected(const QString& value, const QString& unit) {
+    injected_->setText(value);
+    injectedUnit_->setText(unit);
+    refresh();
+}
+
+chrom::Output ChromWindow::output() const { return static_cast<chrom::Output>(std::clamp(mode_->currentIndex(), 0, 2)); }
+
+double ChromWindow::injected(QString* err) const {
+    QString t = injected_->text().trimmed();
+    if (t.isEmpty()) return NAN;
+    bool ok = false;
+    const double v = t.replace(',', '.').toDouble(&ok);
+    const auto u = sing::parseUnit(ss(injectedUnit_->text().trimmed()));
+    if (ok && std::isfinite(v) && v > 0 && u.ok && u.unit.dim == sing::parseUnit("L").unit.dim) return u.unit.toSI(v);
+    if (err) *err = tx("Il volume iniettato non è valido: serve un numero maggiore di zero con un'unità di volume.");
+    return NAN;
 }
 
 void ChromWindow::setMethod(chrom::Method m) { method_->setCurrentIndex(static_cast<int>(m)); }
@@ -496,7 +532,15 @@ void ChromWindow::refresh() {
         }
         const auto q = chrom::quantify(peaks, tu.unit, su.unit, c->data, chosen);
         std::string err;
-        const auto f = chrom::moleFractions(q, c->data, technique_->currentIndex() == 1 ? chrom::Technique::Liquid : chrom::Technique::Gas, &err);
+        const bool volumes = output() == chrom::Output::Volumes;
+        QString badVolume;
+        const double whole = volumes ? injected(&badVolume) : NAN;
+        auto f = volumes ? chrom::volumeFractions(q, c->data, whole, &err)
+                         : chrom::moleFractions(q, c->data, technique_->currentIndex() == 1 ? chrom::Technique::Liquid : chrom::Technique::Gas, &err);
+        if (!badVolume.isEmpty()) {  // not silently on the sum
+            notes << badVolume;
+            std::fill(f.begin(), f.end(), NAN);
+        }
         int unknown = 0, outside = 0;
         for (size_t i = 0; i < rows_.size(); ++i) {
             rows_[i].q = q[i];
@@ -506,12 +550,19 @@ void ChromWindow::refresh() {
             if (!q[i].error.empty()) notes << compoundName(rows_[i]) + ": " + qs(q[i].error);
         }
         if (!tu.unit.isPlain() && !tu.unit.compatible(sing::parseUnit("s").unit)) notes << tx("L'asse del tempo non è in un'unità di tempo.");
-        if (mode_->currentIndex() == 1) {
+        if (output() == chrom::Output::Concentrations &&
+            std::any_of(q.begin(), q.end(), [&](const chrom::Quantity& k) {
+                return k.compound >= 0 && sing::parseUnit(c->data.compounds[static_cast<size_t>(k.compound)].concUnit).unit.dim == sing::parseUnit("L").unit.dim;
+            }))
+            notes << tx("La taratura è in volume: scegli «Volumi» come risultato.");
+        if (volumes && std::accumulate(f.begin(), f.end(), 0.0, [](double a, double b) { return std::isfinite(b) ? a + b : a; }) > 1.0001)
+            notes << tx("La somma dei volumi supera il volume iniettato.");
+        if (output() != chrom::Output::Concentrations) {
             fractionError_ = qs(err);
             if (!err.empty()) notes << qs(err);
-            if (unknown) notes << QString(tx("Picchi senza composto, esclusi dalla somma delle frazioni: %1.")).arg(unknown);
+            if (unknown && !std::isfinite(whole)) notes << QString(tx("Picchi senza composto, esclusi dalla somma delle frazioni: %1.")).arg(unknown);
         }
-        if (outside) notes << QString(tx("Concentrazioni fuori dall'intervallo tarato: %1.")).arg(outside);
+        if (outside) notes << QString(tx("Valori fuori dall'intervallo tarato: %1.")).arg(outside);
     } else if (!c && !rows_.empty()) {
         notes << tx("Scegli una taratura per avere i composti e le concentrazioni.");
     }
@@ -525,7 +576,11 @@ void ChromWindow::fillTable() {
     const CalibrationSpec* c = project_->calibration(calibration_->currentData().toULongLong());
     const QString t = xUnit_->text().trimmed(), s = yUnit_->text().trimmed(), a = areaUnit();
     auto head = [](const QString& n, const QString& u) { return u.isEmpty() ? n : n + "\n(" + u + ")"; };
-    table_->setHorizontalHeaderLabels({tx("Composto"), tx("Concentrazione"), "±", tx("Frazione") + "\n" + tx("molare (%)"), head(tx("t ritenzione"), t), head(tx("Area"), a), head(tx("Altezza"), s), head("FWHM", t),
+    const bool volumes = output() == chrom::Output::Volumes;
+    kindForm_->setRowVisible(2, volumes);
+    table_->setHorizontalHeaderLabels({tx("Composto"), volumes ? tx("Volume") : tx("Concentrazione"), "±",
+                                       volumes ? tx("% in volume") + "\n" + (injected_->text().trimmed().isEmpty() ? tx("(sulla somma)") : tx("(sull'iniettato)"))
+                                               : tx("Frazione") + "\n" + tx("molare (%)"), head(tx("t ritenzione"), t), head(tx("Area"), a), head(tx("Altezza"), s), head("FWHM", t),
                                        tx("Asimmetria") + "\n(10 %)", tx("Risoluzione"), tx("Piatti") + "\n" + tx("teorici")});
     table_->setRowCount(static_cast<int>(rows_.size()));
     for (int i = 0; i < static_cast<int>(rows_.size()); ++i) {
@@ -569,7 +624,7 @@ void ChromWindow::fillTable() {
             table_->setItem(i, k, it);
         }
     }
-    table_->setColumnHidden(cFrac, mode_->currentIndex() != 1);
+    table_->setColumnHidden(cFrac, output() == chrom::Output::Concentrations);
     table_->resizeColumnsToContents();
     table_->setColumnWidth(cCompound, 150);
     table_->setColumnWidth(cConc, std::max(120, table_->columnWidth(cConc)));
@@ -660,35 +715,38 @@ void ChromWindow::redraw() {
 void ChromWindow::logResult() {
     if (rows_.empty()) return mw_->status(tx("Delimita prima almeno un picco."));
     const CalibrationSpec* cal = project_->calibration(calibration_->currentData().toULongLong());
-    const bool frac = mode_->currentIndex() == 1;
+    const bool frac = output() != chrom::Output::Concentrations, volumes = output() == chrom::Output::Volumes;
     const QString tu = xUnit_->text().trimmed(), su = yUnit_->text().trimmed();
     const QString au = qs((sing::parseUnit(ss(su)).unit * sing::parseUnit(ss(tu)).unit).symbol());
     QString cu;  // the unit of the column: the first concentration's
     for (const Row& r : rows_)
         if (cu.isEmpty() && std::isfinite(r.q.conc)) cu = qs(cal->data.compounds[static_cast<size_t>(r.q.compound)].concUnit);
-    enum { N, Hour, Sheet, Name, Time, Area, Height, Fwhm, Asym, Res, Plates, Conc, Err, Unit, Frac, Count };
+    enum { N, Hour, Sheet, Name, Time, Area, Height, Fwhm, Asym, Res, Plates, Conc, Err, Unit, Frac, Count, Injected = Count };
     // a value in the unit of its column; false when it cannot be converted
     auto fits = [](const Column& c, const QString& unit) {
         return sing::parseUnit(ss(unit)).unit.compatible(c.parsedUnit().unit) && ss(unit).empty() == c.unit.empty();
     };
     Worksheet* w = project_->sheet(logSheet_);
-    if (w && (w->columns.size() < Count || !fits(w->columns[Time], tu) || !fits(w->columns[Area], au) || !fits(w->columns[Height], su))) w = nullptr;
+    if (w && (logVolumes_ != volumes || w->columns.size() < Count + (volumes ? 1 : 0) || !fits(w->columns[Time], tu) || !fits(w->columns[Area], au) || !fits(w->columns[Height], su))) w = nullptr;
     if (!w) {
-        w = project_->addSheet(tx("Risultati cromatografia"));
+        w = project_->addSheet(volumes ? tx("Volumi cromatografia") : tx("Risultati cromatografia"));
         logSheet_ = w->id;
         logCount_ = 0;
+        logVolumes_ = volumes;
         using R = sing::ColumnRole;
         struct C {
             R role;
             QString name, unit;
             bool text;
         };
-        const std::vector<C> cols = {{R::X, tx("Analisi"), "", false}, {R::Label, tx("Ora"), "", true}, {R::Label, tx("Foglio"), "", true},
+        std::vector<C> cols = {{R::X, tx("Analisi"), "", false}, {R::Label, tx("Ora"), "", true}, {R::Label, tx("Foglio"), "", true},
                                      {R::Label, tx("Composto"), "", true}, {R::Y, tx("t ritenzione"), tu, false}, {R::Y, tx("Area"), au, false},
                                      {R::Y, tx("Altezza"), su, false}, {R::Y, "FWHM", tu, false}, {R::Y, tx("Asimmetria"), "", false},
                                      {R::Y, tx("Risoluzione"), "", false}, {R::Y, tx("Piatti teorici"), "", false},
-                                     {R::Y, tx("Concentrazione"), "", false}, {R::YErr, tx("Errore"), "", false}, {R::Label, tx("Unità conc."), "", true},
-                                     {R::Y, tx("Frazione molare"), "%", false}};
+                                     {R::Y, volumes ? tx("Volume") : tx("Concentrazione"), "", false}, {R::YErr, tx("Errore"), "", false},
+                                     {R::Label, volumes ? tx("Unità del volume") : tx("Unità conc."), "", true},
+                                     {R::Y, volumes ? tx("Frazione in volume") : tx("Frazione molare"), "%", false}};
+        if (volumes) cols.push_back({R::Y, tx("Volume iniettato"), "µL", false});
         for (const C& c : cols) {
             Column& col = w->addColumn(c.role, ss(c.name), ss(c.unit));
             col.unitAuto = false;
@@ -733,10 +791,12 @@ void ChromWindow::logResult() {
             }
         }
         if (frac && std::isfinite(row.fraction)) c[Frac].setValue(r, 100 * row.fraction);
+        if (volumes && c.size() > Injected)
+            if (const double v = injected(); std::isfinite(v)) c[Injected].setValue(r, c[Injected].parsedUnit().unit.fromSI(v));
     }
     project_->endEdit(w->id);
     mw_->analysisTouched(this);
-    mw_->status(mixed ? QString(tx("Concentrazioni in un'altra grandezza, scritte nella colonna «Unità conc.»: %1.")).arg(mixed)
+    mw_->status(mixed ? QString(tx("Valori in un'altra grandezza, scritti nella colonna dell'unità: %1.")).arg(mixed)
                       : QString(tx("Picchi registrati nel foglio «%2»: %1.")).arg(rows_.size()).arg(qs(w->name)));
 }
 
@@ -756,7 +816,10 @@ QJsonObject ChromWindow::state() {
     o["xUnit"] = xUnit_->text();
     o["yUnit"] = yUnit_->text();
     o["liquid"] = technique_->currentIndex() == 1;
-    o["fractions"] = mode_->currentIndex() == 1;
+    o["output"] = mode_->currentIndex();
+    o["injected"] = injected_->text();
+    o["injectedUnit"] = injectedUnit_->text();
+    o["logVolumes"] = logVolumes_;
     o["spline"] = spline_->isChecked();
     o["method"] = method_->currentIndex();
     o["calibration"] = QString::number(calibration_->currentData().toULongLong());
@@ -799,7 +862,10 @@ void ChromWindow::restore(const QJsonObject& o) {
         column(yCol_, "y");
     }
     technique_->setCurrentIndex(o["liquid"].toBool() ? 1 : 0);
-    mode_->setCurrentIndex(o["fractions"].toBool() ? 1 : 0);
+    mode_->setCurrentIndex(std::clamp(o["output"].toInt(o["fractions"].toBool() ? 1 : 0), 0, 2));  // "fractions": 0.3.0
+    injected_->setText(o["injected"].toString());
+    injectedUnit_->setText(o["injectedUnit"].toString("µL"));
+    logVolumes_ = o["logVolumes"].toBool();
     (o["spline"].toBool() ? spline_ : linear_)->setChecked(true);
     method_->setCurrentIndex(std::clamp(o["method"].toInt(), 0, 2));
     calibration_->setCurrentIndex(std::max(0, calibration_->findData(QVariant::fromValue<quint64>(o["calibration"].toString().toULongLong()))));
@@ -829,7 +895,7 @@ QString ChromWindow::debugState() const {
     QTextStream o(&s);
     o << technique_->currentText() << ", " << mode_->currentText() << ", " << method_->currentText() << "; sheet \"" << sheet_->currentText()
       << "\", t " << xCol_->currentText() << " [" << xUnit_->text() << "], signal " << yCol_->currentText() << " [" << yUnit_->text() << "], "
-      << x_.size() << " points; calibration \"" << calibration_->currentText() << "\"\n";
+      << x_.size() << " points; injected \"" << injected_->text() << "\" [" << injectedUnit_->text() << "]; calibration \"" << calibration_->currentText() << "\"\n";
     for (const ZoneState& z : zones_) {
         o << "zone";
         for (double b : z.zone.base) o << " " << b;
