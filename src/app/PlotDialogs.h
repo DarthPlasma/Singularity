@@ -7,6 +7,7 @@
 #include "app/GraphSpec.h"
 
 class PlotWidget;
+class Picture;
 class QCheckBox;
 class QComboBox;
 class QDoubleSpinBox;
@@ -16,7 +17,7 @@ class QLineEdit;
 class ExportDialog : public QDialog {
     Q_OBJECT
 public:
-    explicit ExportDialog(PlotWidget* plot, QWidget* parent = nullptr);
+    explicit ExportDialog(Picture* plot, QWidget* parent = nullptr);
 
     QString suffix() const;  // png, jpg, svg, pdf
     QSizeF size() const;     // in 1/96 inch, the unit the graph is drawn in
@@ -24,10 +25,10 @@ public:
     QSize pixels() const;
 
     // Asks the options, then the file, and writes it.
-    static void run(PlotWidget* plot, const QString& name, QWidget* parent);
+    static void run(Picture* plot, const QString& name, QWidget* parent);
 
 private:
-    PlotWidget* plot_;
+    Picture* plot_;
     double width_, height_;  // in 1/96 inch, whatever the unit shown
     double ratio_;
     bool loading_ = false;
@@ -55,4 +56,42 @@ private:
         QCheckBox* automatic = nullptr;
         QLineEdit *from = nullptr, *to = nullptr;
     } rows_[3];
+};
+
+// The fonts of an axis: its numbers and, apart, its title. Shown on the graph
+// while they are chosen; Annulla puts back what was there.
+class AxisStyleDialog : public QDialog {
+    Q_OBJECT
+public:
+    AxisStyleDialog(PlotWidget* plot, int layer, int axis, QWidget* parent = nullptr);  // axis: 0 X, 1 Y, 2 right Y
+    void reject() override;
+
+private:
+    PlotWidget* plot_;
+    int layer_, axis_;
+    AxisSpec before_[3];
+    QLineEdit* title_;
+    QCheckBox* all_;
+    struct Row {
+        QComboBox* family = nullptr;
+        QDoubleSpinBox* size = nullptr;
+        QCheckBox *bold = nullptr, *italic = nullptr;
+    } rows_[2];  // numbers, title
+
+    void apply();
+};
+
+// Width and height of a graph in cm, tied together or not.
+class GraphSizeDialog : public QDialog {
+    Q_OBJECT
+public:
+    GraphSizeDialog(QSizeF size, bool keepRatio, QWidget* parent = nullptr);  // in 1/96 inch
+    QSizeF size() const;
+    bool keepRatio() const;
+
+private:
+    QDoubleSpinBox *w_, *h_;
+    QCheckBox* keep_;
+    double ratio_;
+    bool loading_ = false;
 };

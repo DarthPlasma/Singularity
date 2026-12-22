@@ -138,7 +138,7 @@ void writeSheet(QTextStream& out, const sing::Worksheet& w) {
 }
 
 void writeGraph(QTextStream& out, const Project& p, const GraphSpec& g) {
-    out << "graph \"" << g.name << "\" id " << g.id << ", " << g.layers.size() << " layers\n";
+    out << "graph \"" << g.name << "\" id " << g.id << ", " << g.layers.size() << " layers, size " << static_cast<int>(g.sizeMode) << " " << num(g.size.width() / kMm) << " x " << num(g.size.height() / kMm) << " mm\n";
     for (int li = 0; li < g.layers.size(); ++li) {
         const LayerSpec& L = g.layers[li];
         auto axis = [](const AxisSpec& a) {
@@ -147,6 +147,13 @@ void writeGraph(QTextStream& out, const Project& p, const GraphSpec& g) {
         };
         out << "  layer " << li << " \"" << L.title << "\": x " << axis(L.x) << ", y " << axis(L.y) << ", y2 "
             << axis(L.y2) << (L.equalAspect ? ", equal aspect" : "") << "\n";
+        auto font = [](const TextStyle& t) {
+            return (t.family.isEmpty() ? QString("default") : t.family) + " " + num(t.size) + (t.bold ? " bold" : "") + (t.italic ? " italic" : "");
+        };
+        for (const AxisSpec* a : {&L.x, &L.y, &L.y2})
+            if (a->numbers != TextStyle{} || a->titleStyle != TextStyle{}) out << "    fonts: numbers " << font(a->numbers) << ", title " << font(a->titleStyle) << "\n";
+        for (const CursorSpec& c : L.cursors)
+            out << "    cursor " << (c.kind == CursorSpec::Maximum ? "max" : c.kind == CursorSpec::Minimum ? "min" : "free") << " series " << c.series << " at " << num(c.x) << ", " << num(c.y) << "\n";
         for (const SeriesSpec& s : L.series) {
             const sing::Worksheet* w = s.sheet ? p.sheet(s.sheet) : nullptr;
             auto colName = [w](quint64 id) -> QString {
@@ -271,6 +278,14 @@ QString write(MainWindow& mw, QString* where) {
             << (k.formula.empty() ? "" : "  <- ") << QString::fromStdString(k.formula) << (k.error.empty() ? "" : "  ERROR: ") << QString::fromStdString(k.error) << "\n";
     out << "\n== Graphs ==\n";
     for (const auto& g : p.graphs) writeGraph(out, p, *g);
+    for (const auto& l : p.layouts) {
+        out << "layout \"" << l->name << "\" id " << l->id << ", arrangement " << static_cast<int>(l->arrangement) << ", index " << l->index << "\n";
+        const auto r = p.layoutPlaces(*l);
+        for (int k = 0; k < r.size(); ++k)
+            out << "    graph " << l->items[k].graph << " span " << l->items[k].span << " at " << num(r[k].x() / kMm) << ", " << num(r[k].y() / kMm) << " mm, " << num(r[k].width() / kMm) << " x " << num(r[k].height() / kMm) << "\n";
+    }
+    for (const auto& s : p.presets) out << "preset " << s->kind << " \"" << s->name << "\" id " << s->id << "\n";
+    for (const auto& n : p.notes) out << "note \"" << n->name << "\" id " << n->id << ", " << n->text.size() << " characters\n";
 
     out << "\n== Analyses ==\n";
     for (const auto& a : p.analyses)

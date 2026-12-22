@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "app/GraphSpec.h"
+#include "app/LayoutSpec.h"
 #include "app/PlotWidget.h"
 #include "chrom/chrom.h"
 #include "core/worksheet.h"
@@ -20,6 +21,19 @@ struct AnalysisSpec {
     QString kind;  // "eis", "volt", "chrom"
     QString name;
     QJsonObject state;
+};
+
+// The look of a graph or the arrangement of a layout, to be used again; also a .gsd file.
+struct PresetSpec {
+    quint64 id = 0;
+    QString kind;  // "graph", "layout"
+    QString name;
+    QJsonObject data;
+};
+
+struct NoteSpec {
+    quint64 id = 0;
+    QString name, text;
 };
 
 // Calibration lines of a method, used by the chromatographies of the project.
@@ -40,6 +54,9 @@ public:
     std::vector<std::shared_ptr<GraphSpec>> graphs;
     std::vector<std::shared_ptr<AnalysisSpec>> analyses;
     std::vector<CalibrationSpec> calibrations;
+    std::vector<std::shared_ptr<LayoutSpec>> layouts;
+    std::vector<std::shared_ptr<PresetSpec>> presets;
+    std::vector<std::shared_ptr<NoteSpec>> notes;
     QString filePath;
 
     sing::Worksheet* sheet(quint64 id) const;  // the constants sheet too
@@ -55,10 +72,21 @@ public:
     GraphSpec* addGraph(const QString& baseName = "Grafico");
     AnalysisSpec* addAnalysis(const QString& kind, const QString& baseName);
     void removeAnalysis(quint64 id);
+    LayoutSpec* layout(quint64 id) const;
+    PresetSpec* preset(quint64 id) const;
+    NoteSpec* note(quint64 id) const;
+    LayoutSpec* addLayout();
+    PresetSpec* addPreset(const QString& kind, const QString& name, const QJsonObject& data);
+    NoteSpec* addNote();
+    void removeLayout(quint64 id);
+    void removePreset(quint64 id);
+    void removeNote(quint64 id);
+    QVector<QRectF> layoutPlaces(const LayoutSpec& l) const;  // of its graphs, on the page
+    void placeAll(LayoutSpec& l) const;                       // free ones still without a place get theirs
     void removeSheet(quint64 id);
     void removeGraph(quint64 id);
     QString uniqueName(const QString& base) const;
-    bool rename(quint64 id, const QString& name);  // sheet, graph or analysis
+    bool rename(quint64 id, const QString& name);  // anything of the tree
 
     // Editing a worksheet: snapshot before, recalc + notify after.
     void beginEdit(quint64 sheetId);
@@ -69,6 +97,7 @@ public:
     bool canRedo(quint64 sheetId) const;
 
     void notifyGraph(quint64 id);
+    void notifyLayout(quint64 id);
     void setModified(bool m = true);
     bool isModified() const { return modified_; }
 
@@ -83,6 +112,8 @@ public:
 signals:
     void sheetChanged(quint64 id);
     void graphChanged(quint64 id);
+    void graphDrawn(quint64 id);  // changed by hand in its own window: zoom, cursors, size
+    void layoutChanged(quint64 id);
     void structureChanged();
     void calibrationsChanged();
     void notice(const QString& text);

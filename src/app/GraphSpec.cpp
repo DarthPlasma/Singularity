@@ -1,7 +1,9 @@
 #include "app/GraphSpec.h"
 
+#include <QFontDatabase>
 #include <QJsonArray>
 
+#include <algorithm>
 #include <cmath>
 
 QColor seriesColor(int i) {
@@ -12,11 +14,55 @@ QColor seriesColor(int i) {
     return k[((i % 10) + 10) % 10];
 }
 
+static const QList<QStringList>& fontTable() {
+    static const QList<QStringList> k = {{"Arial", "Liberation Sans", "Arimo", "Helvetica"},
+                                         {"Helvetica", "Nimbus Sans", "Arial", "Liberation Sans"},
+                                         {"Times New Roman", "Times", "Liberation Serif", "Tinos", "Nimbus Roman"},
+                                         {"Palatino", "Palatino Linotype", "Book Antiqua", "TeX Gyre Pagella", "P052"},
+                                         {"Cambria", "Caladea"},
+                                         {"Calibri", "Carlito"},
+                                         {"Georgia", "Gelasio"},
+                                         {"Verdana", "DejaVu Sans"},
+                                         {"Courier New", "Courier", "Liberation Mono", "Cousine"}};
+    return k;
+}
+
+QStringList fontWithSubstitutes(const QString& family) {
+    for (const QStringList& f : fontTable())
+        if (f.first() == family) return f;
+    return {family};
+}
+
+QStringList paperFonts() {
+    const QStringList have = QFontDatabase::families();
+    QStringList out;
+    for (const QStringList& f : fontTable())
+        if (std::any_of(f.begin(), f.end(), [&](const QString& n) { return have.contains(n); })) out << f.first();
+    return out;
+}
+
 namespace {
 
+QJsonObject styleJson(const TextStyle& t) {
+    return {{"family", t.family}, {"size", t.size}, {"bold", t.bold}, {"italic", t.italic}};
+}
+
+TextStyle styleFrom(const QJsonObject& o) {
+    TextStyle t;
+    t.family = o["family"].toString();
+    t.size = o["size"].toDouble(0);
+    if (t.size != 0) t.size = std::clamp(t.size, 3.0, 96.0);
+    t.bold = o["bold"].toBool();
+    t.italic = o["italic"].toBool();
+    return t;
+}
+
 QJsonObject axisJson(const AxisSpec& a) {
-    return {{"title", a.title}, {"auto", a.autoRange}, {"min", a.min}, {"max", a.max},
-            {"log", a.log},     {"reversed", a.reversed}};
+    QJsonObject o{{"title", a.title}, {"auto", a.autoRange}, {"min", a.min}, {"max", a.max},
+                  {"log", a.log},     {"reversed", a.reversed}};
+    if (a.numbers != TextStyle{}) o["numbers"] = styleJson(a.numbers);
+    if (a.titleStyle != TextStyle{}) o["titleStyle"] = styleJson(a.titleStyle);
+    return o;
 }
 
 AxisSpec axisFrom(const QJsonObject& o) {
@@ -27,6 +73,8 @@ AxisSpec axisFrom(const QJsonObject& o) {
     a.max = o["max"].toDouble(1);
     a.log = o["log"].toBool();
     a.reversed = o["reversed"].toBool();
+    a.numbers = styleFrom(o["numbers"].toObject());
+    a.titleStyle = styleFrom(o["titleStyle"].toObject());
     return a;
 }
 
@@ -74,7 +122,12 @@ QJsonObject toJson(const GraphSpec& g) {
             }
             series.append(o);
         }
-        layers.append(QJsonObject{{"rect", QJsonArray{l.rect.x(), l.rect.y(), l.rect.width(), l.rect.height()}},
+        QJsonArray cursors;
+        for (const CursorSpec& c : l.cursors)
+            cursors.append(QJsonObject{{"kind", static_cast<int>(c.kind)}, {"series", c.series}, {"x", c.x}, {"y", c.y}});
+        layers.append(QJsonObject{{"cursors", cursors},
+                                  {"cursorDelta", l.cursorDelta},
+                                  {"rect", QJsonArray{l.rect.x(), l.rect.y(), l.rect.width(), l.rect.height()}},
                                   {"title", l.title},
                                   {"x", axisJson(l.x)},
                                   {"y", axisJson(l.y)},
@@ -84,13 +137,18 @@ QJsonObject toJson(const GraphSpec& g) {
                                   {"grid", l.grid},
                                   {"series", series}});
     }
-    return {{"id", QString::number(g.id)}, {"name", g.name}, {"layers", layers}};
+    return {{"id", QString::number(g.id)}, {"name", g.name}, {"layers", layers},
+            {"sizeMode", static_cast<int>(g.sizeMode)}, {"width", g.size.width()}, {"height", g.size.height()}, {"keepRatio", g.keepRatio}};
 }
 
 GraphSpec graphFromJson(const QJsonObject& o) {
     GraphSpec g;
     g.id = o["id"].toString().toULongLong();
     g.name = o["name"].toString();
+    g.sizeMode = static_cast<GraphSize>(std::clamp(o["sizeMode"].toInt(), 0, 2));
+    g.size = QSizeF(o["width"].toDouble(), o["height"].toDouble());
+    if (!(g.size.width() >= 1 && g.size.height() >= 1)) g.size = QSizeF();
+    g.keepRatio = o["keepRatio"].toBool();
     g.layers.clear();
     for (const auto& lv : o["layers"].toArray()) {
         QJsonObject lo = lv.toObject();
@@ -132,8 +190,98 @@ GraphSpec graphFromJson(const QJsonObject& o) {
             }
             l.series.append(s);
         }
+        l.cursorDelta = lo["cursorDelta"].toBool(true);
+        for (const auto& cv : lo["cursors"].toArray()) {
+            const QJsonObject co = cv.toObject();
+            CursorSpec c;
+            c.kind = static_cast<CursorSpec::Kind>(std::clamp(co["kind"].toInt(2), 0, 2));
+            c.series = co["series"].toInt(-1);
+            c.x = co["x"].toDouble();
+            c.y = co["y"].toDouble();
+            l.cursors.append(c);
+        }
         g.layers.append(l);
     }
     if (g.layers.isEmpty()) g.layers.append(LayerSpec{});
     return g;
+}
+
+QSizeF presetSize(GraphSize s) {
+    if (s == GraphSize::SingleColumn) return QSizeF(85, 65) * kMm;
+    if (s == GraphSize::DoubleColumn) return QSizeF(175, 110) * kMm;
+    return {};
+}
+
+void LayerSpec::removeSeries(int i) {
+    if (i < 0 || i >= series.size()) return;
+    series.removeAt(i);
+    cursors.removeIf([i](const CursorSpec& c) { return c.series == i; });
+    for (CursorSpec& c : cursors)
+        if (c.series > i) --c.series;
+}
+
+QJsonObject graphPreset(const GraphSpec& g) {
+    static const char* const look[] = {"style", "color", "width", "pen", "symbol", "symbolSize", "legend", "fillColor"};
+    QJsonObject all = toJson(g);
+    QJsonArray layers;
+    for (const auto& lv : all["layers"].toArray()) {
+        const QJsonObject from = lv.toObject();
+        QJsonObject to;
+        for (const char* k : {"equal", "legend", "grid"}) to[k] = from[k];
+        for (const char* k : {"x", "y", "y2"}) {
+            QJsonObject a = from[k].toObject();
+            for (const char* data : {"title", "auto", "min", "max"}) a.remove(data);
+            to[k] = a;
+        }
+        QJsonArray series;
+        for (const auto& sv : from["series"].toArray()) {
+            const QJsonObject s = sv.toObject();
+            QJsonObject t;
+            for (const char* k : look) t[k] = s[k];
+            series.append(t);
+        }
+        to["series"] = series;
+        layers.append(to);
+    }
+    return {{"layers", layers}, {"sizeMode", all["sizeMode"]}, {"width", all["width"]}, {"height", all["height"]}, {"keepRatio", all["keepRatio"]}};
+}
+
+void applyGraphPreset(GraphSpec& g, const QJsonObject& preset) {
+    // read as a graph, so that what is wrong or missing becomes the usual value
+    const GraphSpec p = graphFromJson(preset);
+    if (preset["layers"].toArray().isEmpty()) return;
+    g.sizeMode = p.sizeMode;
+    if (p.sizeMode != GraphSize::Custom) g.size = presetSize(p.sizeMode);
+    else if (!p.size.isEmpty()) g.size = p.size;
+    g.keepRatio = p.keepRatio;
+    for (int i = 0; i < g.layers.size(); ++i) {
+        LayerSpec& L = g.layers[i];
+        const LayerSpec& P = p.layers[std::min<int>(i, p.layers.size() - 1)];
+        auto axis = [](AxisSpec& a, const AxisSpec& b) {
+            a.numbers = b.numbers;
+            a.titleStyle = b.titleStyle;
+            a.reversed = b.reversed;
+            if (a.log != b.log) a.autoRange = true;  // an interval of the other kind may not fit
+            a.log = b.log;
+        };
+        axis(L.x, P.x);
+        axis(L.y, P.y);
+        axis(L.y2, P.y2);
+        L.equalAspect = P.equalAspect;
+        L.legend = P.legend;
+        L.grid = P.grid;
+        for (int k = 0; k < L.series.size() && !P.series.isEmpty(); ++k) {
+            SeriesSpec& s = L.series[k];
+            const SeriesSpec& q = P.series[std::min<int>(k, P.series.size() - 1)];
+            const bool own = k < P.series.size();  // more curves than the preset: like its last one, in other colours
+            s.style = q.style;
+            s.width = q.width;
+            s.pen = q.pen;
+            s.symbol = own ? q.symbol : static_cast<SymbolShape>(k % 6);
+            s.symbolSize = q.symbolSize;
+            s.color = own && q.color.isValid() ? q.color : seriesColor(k);
+            s.inLegend = q.inLegend;
+            if (own && q.fillColor.isValid()) s.fillColor = q.fillColor;
+        }
+    }
 }

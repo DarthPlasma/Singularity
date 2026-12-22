@@ -800,7 +800,7 @@ GraphPropertiesDialog::GraphPropertiesDialog(const GraphSpec& g, int layer, cons
     sl->addLayout(sf, 1);
     connect(remove, &QPushButton::clicked, this, [this] {
         if (series_ < 0) return;
-        g_.layers[layer_].series.removeAt(series_);
+        g_.layers[layer_].removeSeries(series_);
         series_ = -1;
         loadLayer();
     });

@@ -56,6 +56,10 @@ int main(int argc, char** argv) {
     app.main = &w;
     w.show();
     QStringList args = app.arguments();
+    if (int at = args.indexOf("--demo-figures"); at > 0 && at + 1 < args.size()) {
+        demo::figures(w, args[at + 1]);
+        return 0;
+    }
     int demoAt = args.indexOf("--demo-shots");
     if (demoAt > 0 && demoAt + 1 < args.size()) {
         demo::run(w, args[demoAt + 1], demoAt + 2 < args.size() ? args[demoAt + 2] : QString());

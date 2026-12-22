@@ -1,13 +1,16 @@
 // Core checks. Reference numbers come from the Python tools (IMPeDANCE,
 // voltammetria_integrazione.py, scipy) on the same data.
 #include <random>
+#include <set>
 #include <cmath>
 #include <cstdio>
 #include <string>
 #include <vector>
 
 #include "chrom/chrom.h"
+#include "core/elements.h"
 #include "core/expr.h"
+#include "core/extrema.h"
 #include "core/spline.h"
 #include "core/textio.h"
 #include "core/units.h"
@@ -1128,6 +1131,79 @@ static void testReference() {
     CHECK(near(d.data[0], 2.241));
 }
 
+void testExtrema() {
+    std::printf("Massimi e minimi\n");
+    using V = std::vector<size_t>;
+    auto is = [](const sing::Extrema& e, V hi, V lo) { return e.maxima == hi && e.minima == lo; };
+    CHECK(is(sing::findExtrema({0, 1, 5, 1, 0, 3, 0}), {2, 5}, {0, 4}));
+    CHECK(is(sing::findExtrema({0, 1, 2, 3}), {3}, {0}));  // the ends of a slope
+    CHECK(is(sing::findExtrema({3, 2, 1}), {0}, {2}));
+    CHECK(is(sing::findExtrema({}), {}, {}));
+    CHECK(is(sing::findExtrema({sing::kNaN, 2, sing::kNaN}), {1}, {1}));
+    CHECK(is(sing::findExtrema({4, 4, 4}), {0}, {0}));
+    CHECK(is(sing::findExtrema({0, 5, sing::kNaN, 1, 6, 0}), {1, 4}, {0, 3}) || is(sing::findExtrema({0, 5, sing::kNaN, 1, 6, 0}), {1, 4}, {0, 3, 5}));
+    // two peaks with noise far below 3 %: still two
+    std::vector<double> y;
+    for (int k = 0; k <= 1000; ++k) {
+        const double x = k / 100.0;
+        y.push_back(std::exp(-std::pow(x - 3, 2)) + 0.5 * std::exp(-std::pow(x - 7, 2)) + 0.004 * std::sin(k * 2.7));
+    }
+    const sing::Extrema e = sing::findExtrema(y);
+    CHECK(e.maxima.size() == 2 && std::abs(double(e.maxima[0]) - 300) < 12 && std::abs(double(e.maxima[1]) - 700) < 15);
+}
+
+void testElements() {
+    std::printf("Elementi e masse molari\n");
+    const auto& t = sing::elements();
+    CHECK(t.size() == 118);
+    std::set<std::string> symbols;
+    std::set<std::pair<int, int>> places;
+    int liquids = 0, gases = 0, fblock = 0;
+    for (size_t k = 0; k < t.size(); ++k) {
+        CHECK(t[k].z == int(k) + 1);
+        symbols.insert(t[k].symbol);
+        liquids += t[k].state == sing::ElementState::Liquid;
+        gases += t[k].state == sing::ElementState::Gas;
+        if (t[k].group()) places.insert({t[k].period(), t[k].group()});
+        else ++fblock;
+        if (k && !t[k].massNumber && !t[k - 1].massNumber) CHECK(t[k].mass > t[k - 1].mass * 0.97);  // few swaps: Ar-K, Co-Ni, Te-I
+    }
+    CHECK(symbols.size() == 118 && liquids == 2 && gases == 11 && fblock == 30 && places.size() == 88);
+    auto at = [&](int z) { return std::pair<int, int>(t[size_t(z - 1)].period(), t[size_t(z - 1)].group()); };
+    CHECK(at(1) == std::pair(1, 1) && at(2) == std::pair(1, 18) && at(5) == std::pair(2, 13) && at(12) == std::pair(3, 2));
+    CHECK(at(21) == std::pair(4, 3) && at(26) == std::pair(4, 8) && at(56) == std::pair(6, 2) && at(72) == std::pair(6, 4) && at(80) == std::pair(6, 12) && at(118) == std::pair(7, 18));
+
+    auto mass = [](const char* f, double want) {
+        const sing::MolarMass m = sing::molarMass(f);
+        if (!m.ok || std::fabs(m.mass - want) > 0.011) std::printf("  %s: %g, atteso %g %s\n", f, m.mass, want, m.error.c_str());
+        return m.ok && std::fabs(m.mass - want) <= 0.011;
+    };
+    CHECK(mass("H2O", 18.015));
+    CHECK(mass("H2SO4", 98.072));
+    CHECK(mass("H₂SO₄", 98.072));
+    CHECK(mass("Ca(OH)2", 74.092));
+    CHECK(mass("CO", 28.010) && mass("Co", 58.933));
+    CHECK(mass("CuSO4·5H2O", 249.677) && mass("CuSO4.5H2O", 249.677) && mass("CuSO4*5H2O", 249.677) && mass("CuSO4 · 5 H2O", 249.677));
+    CHECK(mass("K4[Fe(CN)6]", 368.345) && mass("[Fe(CN)6]4-", 211.953) && mass("[Fe(CN)6]⁴⁻", 211.953));
+    CHECK(mass("SO4^2-", 96.056) && mass("SO₄²⁻", 96.056) && mass("Na+", 22.990) && mass("NO3-", 62.004));
+    CHECK(mass("Li0.5CoO2", 94.401) && mass("CH3(CH2)4COOH", 116.160) && mass("2H2O", 36.030));
+    CHECK(sing::molarMass("CH3COOH").parts.size() == 3 && sing::molarMass("Tc2O7").uncertain && !sing::molarMass("H2O").uncertain);
+    // the subscripts by themselves, while it is typed
+    auto typed = [](const std::string& t) {
+        std::string shown;
+        for (char c : t) shown = sing::prettyFormula(shown + c);
+        return shown;
+    };
+    for (const auto& [t, want] : std::vector<std::pair<std::string, std::string>>{{"H2SO4", "H₂SO₄"}, {"Ca(OH)2", "Ca(OH)₂"}, {"C12H22O11", "C₁₂H₂₂O₁₁"},
+             {"CuSO4.5H2O", "CuSO₄·5H₂O"}, {"CuSO4*5H2O", "CuSO₄·5H₂O"}, {"Li0.5CoO2", "Li₀.₅CoO₂"}, {"SO4^2-", "SO₄²⁻"}, {"[Fe(CN)6]4-", "[Fe(CN)₆]⁴⁻"},
+             {"Na+", "Na⁺"}, {"2H2O", "2H₂O"}, {"H3O^+", "H₃O⁺"}, {"X^10-", "X¹⁰⁻"}}) {
+        if (typed(t) != want) std::printf("  %s -> %s, atteso %s\n", t.c_str(), typed(t).c_str(), want.c_str());
+        CHECK(typed(t) == want && sing::prettyFormula(want) == want);
+        CHECK(t[0] == 'X' || std::fabs(sing::molarMass(want).mass - sing::molarMass(t).mass) < 1e-9);
+    }
+    for (const char* bad : {"", "Xx2", "h2o", "Ca(OH", "CaOH)2", "H2O·", "(NH4]2", "5", "H-O"}) CHECK(!sing::molarMass(bad).ok && !sing::molarMass(bad).error.empty());
+}
+
 int main() {
     std::printf("Unità\n");
     testUnits();
@@ -1158,6 +1234,8 @@ int main() {
     testChromatography();
     testReference();
     testHertzFormula();
+    testExtrema();
+    testElements();
     std::printf("Cinetica (Tafel, Butler-Volmer)\n");
     testKinetics();
     std::printf("Localizzazione di sistema\n");

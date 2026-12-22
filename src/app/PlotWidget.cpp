@@ -8,6 +8,7 @@
 #include <QContextMenuEvent>
 #include <QFileInfo>
 #include <QMenu>
+#include <QKeyEvent>
 #include <QMetaMethod>
 #include <QMouseEvent>
 #include <QPainter>
@@ -19,10 +20,11 @@
 #include <cmath>
 #include <limits>
 
+#include "core/extrema.h"
+
 namespace {
 
-constexpr double kTickFont = 12.5;
-constexpr double kTitleFont = 14.0;
+constexpr double kPt = 96 / 72.0;  // a point, in the unit the graph is drawn in
 
 QFont pxFont(double px, bool bold = false) {
     QFont f = QApplication::font();
@@ -30,6 +32,43 @@ QFont pxFont(double px, bool bold = false) {
     f.setBold(bold);
     return f;
 }
+
+// A text with its look. Fonts have whole pixel sizes: k is what is missing to
+// the size asked, given by the painter.
+struct Face {
+    QFont f;
+    double k = 1;
+
+    Face(const TextStyle& s, double usualPt, bool bold = false) {
+        const double px = (s.size > 0 ? s.size : usualPt) * kPt;
+        f = pxFont(px, s.bold || bold);
+        if (!s.family.isEmpty()) f.setFamilies(fontWithSubstitutes(s.family));
+        f.setItalic(s.italic);
+        k = px / f.pixelSize();
+    }
+    Face raised() const {
+        Face r = *this;
+        const double px = f.pixelSize() * k * 0.72;
+        r.f.setPixelSize(std::max(1, static_cast<int>(px)));
+        r.k = k == 1 ? 1 : px / r.f.pixelSize();
+        return r;
+    }
+    double px() const { return f.pixelSize() * k; }
+    double width(const QString& t) const { return QFontMetricsF(f).horizontalAdvance(t) * k; }
+    double height() const { return QFontMetricsF(f).height() * k; }
+    double ascent() const { return QFontMetricsF(f).ascent() * k; }
+    void draw(QPainter& p, QPointF at, const QString& t) const {  // at: start of the baseline
+        p.setFont(f);
+        if (k == 1) return p.drawText(at, t);
+        p.save();
+        p.translate(at);
+        p.scale(k, k);
+        p.drawText(QPointF(0, 0), t);
+        p.restore();
+    }
+    // centred on x, its top at y
+    void drawCentered(QPainter& p, double x, double y, const QString& t) const { draw(p, {x - width(t) / 2, y + ascent()}, t); }
+};
 
 bool isFiniteValue(double v) { return std::isfinite(v); }
 
@@ -113,35 +152,20 @@ QVector<Tick> makeTicks(const PlotWidget::Axis& ax, double pixLen) {
     return t;
 }
 
-double labelWidth(const QFont& f, const Label& l) {
-    QFontMetricsF fm(f);
-    double w = fm.horizontalAdvance(l.base);
-    if (!l.sup.isEmpty()) {
-        QFont s = f;
-        s.setPixelSize(std::max(1, static_cast<int>(f.pixelSize() * 0.72)));
-        w += QFontMetricsF(s).horizontalAdvance(l.sup) + 1;
-    }
-    return w;
+double labelWidth(const Face& f, const Label& l) {
+    return f.width(l.base) + (l.sup.isEmpty() ? 0 : f.raised().width(l.sup) + 1);
 }
 
 // align: Qt::AlignHCenter|AlignTop below a point, AlignRight|AlignVCenter left of it ...
-void drawLabel(QPainter& p, const QFont& f, const Label& l, QPointF at, int align) {
-    QFontMetricsF fm(f);
-    double w = labelWidth(f, l), h = fm.height();
+void drawLabel(QPainter& p, const Face& f, const Label& l, QPointF at, int align) {
+    double w = labelWidth(f, l), h = f.height();
     double x = at.x(), y = at.y();
     if (align & Qt::AlignHCenter) x -= w / 2;
     else if (align & Qt::AlignRight) x -= w;
     if (align & Qt::AlignVCenter) y -= h / 2;
     else if (align & Qt::AlignBottom) y -= h;
-    p.setFont(f);
-    p.drawText(QPointF(x, y + fm.ascent()), l.base);
-    if (!l.sup.isEmpty()) {
-        QFont s = f;
-        s.setPixelSize(std::max(1, static_cast<int>(f.pixelSize() * 0.72)));
-        p.setFont(s);
-        p.drawText(QPointF(x + fm.horizontalAdvance(l.base) + 1, y + fm.ascent() * 0.55), l.sup);
-        p.setFont(f);
-    }
+    f.draw(p, QPointF(x, y + f.ascent()), l.base);
+    if (!l.sup.isEmpty()) f.raised().draw(p, QPointF(x + f.width(l.base) + 1, y + f.ascent() * 0.55), l.sup);
 }
 
 void drawSymbol(QPainter& p, SymbolShape s, QPointF c, double size) {
@@ -231,7 +255,7 @@ double PlotWidget::Axis::fromPix(double p) const {
 
 PlotWidget::PlotWidget(QWidget* parent) : QWidget(parent) {
     setMouseTracking(true);
-    setMinimumSize(240, 180);
+    setMinimumSize(150, 110);
     setFocusPolicy(Qt::ClickFocus);
 }
 
@@ -239,6 +263,13 @@ void PlotWidget::setGraph(GraphSpec* g) {
     graph_ = g;
     update();
 }
+
+QSizeF PlotWidget::pictureSize() const {
+    // a maximized window does not change a size on paper
+    return graph_ && graph_->sizeMode != GraphSize::Custom && !graph_->size.isEmpty() ? graph_->size : QSizeF(size());
+}
+
+bool PlotWidget::ownGraph() const { return isSignalConnected(QMetaMethod::fromSignal(&PlotWidget::axisRequested)); }
 
 void PlotWidget::setPickMode(bool on) {
     pick_ = on;
@@ -254,6 +285,11 @@ void PlotWidget::paintEvent(QPaintEvent*) {
         p.setPen(QPen(QColor(31, 119, 180), 1, Qt::DashLine));
         p.setBrush(QColor(31, 119, 180, 30));
         p.drawRect(QRectF(dragStart_, dragNow_).normalized());
+    }
+    if (const CursorGeo c = cursorGeo(cursorLayer_, cursor_); c.shown) {
+        p.setPen(QPen(QColor(40, 40, 40), 1, Qt::DashLine));
+        p.setBrush(Qt::NoBrush);
+        p.drawRect(c.label.adjusted(-3, -3, 3, 3));
     }
     if (!hint_.isEmpty()) {
         p.setFont(pxFont(12));
@@ -282,15 +318,11 @@ void PlotWidget::render(QPainter& p, const QRectF& target) {
     p.restore();
 }
 
-void PlotWidget::renderLayer(QPainter& p, const QRectF& page, LayerSpec& L, Geo& g, bool) {
-    // ---- data
-    struct S {
-        const SeriesSpec* spec;
-        Data d;
-    };
-    QVector<S> ser;
-    for (const SeriesSpec& s : L.series) {
-        S item{&s, {}};
+QVector<PlotWidget::Drawn> PlotWidget::collect(const LayerSpec& L) const {
+    QVector<Drawn> ser;
+    for (int k = 0; k < L.series.size(); ++k) {
+        const SeriesSpec& s = L.series[k];
+        Drawn item{&s, k, {}};
         if (s.sheet == 0) {
             item.d.x = s.x;
             item.d.y = s.y;
@@ -311,6 +343,12 @@ void PlotWidget::renderLayer(QPainter& p, const QRectF& page, LayerSpec& L, Geo&
         if (!s.name.isEmpty()) item.d.name = s.name;
         ser.append(item);
     }
+    return ser;
+}
+
+void PlotWidget::renderLayer(QPainter& p, const QRectF& page, LayerSpec& L, Geo& g, bool) {
+    using S = Drawn;
+    const QVector<S> ser = collect(L);
 
     // ---- data ranges
     auto range = [&](bool forX, bool y2, bool log, double& lo, double& hi) {
@@ -350,14 +388,21 @@ void PlotWidget::renderLayer(QPainter& p, const QRectF& page, LayerSpec& L, Geo&
         }
     };
 
-    QFont tf = pxFont(kTickFont), titleF = pxFont(kTitleFont), headF = pxFont(kTitleFont + 1, true);
-    QFontMetricsF tfm(tf), ttm(titleF);
+    // numbers and title of each axis; the title of the graph and the legend go with the numbers of X
+    const Face xF(L.x.numbers, kNumberPt), yF(L.y.numbers, kNumberPt), y2F(L.y2.numbers, kNumberPt);
+    const Face xTF(L.x.titleStyle, kTitlePt), yTF(L.y.titleStyle, kTitlePt), y2TF(L.y2.titleStyle, kTitlePt);
+    TextStyle follow;
+    follow.family = L.x.numbers.family;
+    const Face headF(follow, 11.25, true), legendF(follow, 9);
+    // big numbers need more room: fewer of them
+    const double usual = kNumberPt * kPt;
+    const double kx = std::max(1.0, xF.px() / usual), ky = std::max(1.0, yF.px() / usual), ky2 = std::max(1.0, y2F.px() / usual);
 
     // first pass with an estimated plot box, to size the margins
     QRectF est = page.adjusted(70, 20, -20, -50);
-    setup(g.x, L.x, true, false, est.width());
-    setup(g.y, L.y, false, false, est.height());
-    if (g.hasY2) setup(g.y2, L.y2, false, true, est.height());
+    setup(g.x, L.x, true, false, est.width() / kx);
+    setup(g.y, L.y, false, false, est.height() / ky);
+    if (g.hasY2) setup(g.y2, L.y2, false, true, est.height() / ky2);
 
     // axis titles
     QString xTitle = L.x.title, yTitle = L.y.title, y2Title = L.y2.title;
@@ -384,23 +429,26 @@ void PlotWidget::renderLayer(QPainter& p, const QRectF& page, LayerSpec& L, Geo&
     if (yTitle.isEmpty()) yTitle = autoY(false);
     if (y2Title.isEmpty() && g.hasY2) y2Title = autoY(true);
 
-    auto maxLabelW = [&](const Axis& ax, double len) {
+    auto maxLabelW = [&](const Axis& ax, const Face& face, double len) {
         double w = 0;
         for (const Tick& t : makeTicks(ax, len))
-            if (t.major) w = std::max(w, labelWidth(tf, t.label));
+            if (t.major) w = std::max(w, labelWidth(face, t.label));
         return w;
     };
-    double left = 10 + maxLabelW(g.y, est.height()) + 8 + (yTitle.isEmpty() ? 0 : ttm.height() + 6);
-    double right = g.hasY2 ? 10 + maxLabelW(g.y2, est.height()) + 8 + (y2Title.isEmpty() ? 0 : ttm.height() + 6) : 18;
-    double top = L.title.isEmpty() ? 14 : QFontMetricsF(headF).height() + 14;
-    double bottom = 8 + tfm.height() + 6 + (xTitle.isEmpty() ? 0 : ttm.height() + 6);
+    double left = 10 + maxLabelW(g.y, yF, est.height() / ky) + 8 + (yTitle.isEmpty() ? 0 : yTF.height() + 6);
+    double right = g.hasY2 ? 10 + maxLabelW(g.y2, y2F, est.height() / ky2) + 8 + (y2Title.isEmpty() ? 0 : y2TF.height() + 6) : 18;
+    double top = L.title.isEmpty() ? 14 : headF.height() + 14;
+    double bottom = 8 + xF.height() + 6 + (xTitle.isEmpty() ? 0 : xTF.height() + 6);
+    // half of the last number of X, and of the first of Y, stick out of the frame
+    if (!g.hasY2 && kx > 1) right = std::max(right, xF.height() * 1.4);
+    if (ky > 1) top = std::max(top, yF.height() / 2 + 2);
     QRectF plot = page.adjusted(left, top, -right, -bottom);
     if (plot.width() < 20 || plot.height() < 20) plot = page.adjusted(4, 4, -4, -4);
 
     // final ranges with the real size
-    setup(g.x, L.x, true, false, plot.width());
-    setup(g.y, L.y, false, false, plot.height());
-    if (g.hasY2) setup(g.y2, L.y2, false, true, plot.height());
+    setup(g.x, L.x, true, false, plot.width() / kx);
+    setup(g.y, L.y, false, false, plot.height() / ky);
+    if (g.hasY2) setup(g.y2, L.y2, false, true, plot.height() / ky2);
     if (L.equalAspect && !g.x.log && !g.y.log) {
         double ux = (g.x.hi - g.x.lo) / plot.width(), uy = (g.y.hi - g.y.lo) / plot.height();
         if (ux > uy) {
@@ -422,8 +470,8 @@ void PlotWidget::renderLayer(QPainter& p, const QRectF& page, LayerSpec& L, Geo&
     g.y2.a = plot.bottom();
     g.y2.b = plot.top();
 
-    QVector<Tick> xt = makeTicks(g.x, plot.width()), yt = makeTicks(g.y, plot.height());
-    QVector<Tick> y2t = g.hasY2 ? makeTicks(g.y2, plot.height()) : QVector<Tick>{};
+    QVector<Tick> xt = makeTicks(g.x, plot.width() / kx), yt = makeTicks(g.y, plot.height() / ky);
+    QVector<Tick> y2t = g.hasY2 ? makeTicks(g.y2, plot.height() / ky2) : QVector<Tick>{};
 
     // ---- grid
     if (L.grid) {
@@ -539,42 +587,38 @@ void PlotWidget::renderLayer(QPainter& p, const QRectF& page, LayerSpec& L, Geo&
         double len = t.major ? 6 : 3;
         p.drawLine(QPointF(x, plot.bottom()), QPointF(x, plot.bottom() - len));
         p.drawLine(QPointF(x, plot.top()), QPointF(x, plot.top() + len));
-        if (t.major) drawLabel(p, tf, t.label, QPointF(x, plot.bottom() + 5), Qt::AlignHCenter | Qt::AlignTop);
+        if (t.major) drawLabel(p, xF, t.label, QPointF(x, plot.bottom() + 5), Qt::AlignHCenter | Qt::AlignTop);
     }
     for (const Tick& t : yt) {
         double y = g.y.toPix(t.v);
         double len = t.major ? 6 : 3;
         p.drawLine(QPointF(plot.left(), y), QPointF(plot.left() + len, y));
         if (!g.hasY2) p.drawLine(QPointF(plot.right(), y), QPointF(plot.right() - len, y));
-        if (t.major) drawLabel(p, tf, t.label, QPointF(plot.left() - 6, y), Qt::AlignRight | Qt::AlignVCenter);
+        if (t.major) drawLabel(p, yF, t.label, QPointF(plot.left() - 6, y), Qt::AlignRight | Qt::AlignVCenter);
     }
     for (const Tick& t : y2t) {
         double y = g.y2.toPix(t.v);
         double len = t.major ? 6 : 3;
         p.drawLine(QPointF(plot.right(), y), QPointF(plot.right() - len, y));
-        if (t.major) drawLabel(p, tf, t.label, QPointF(plot.right() + 6, y), Qt::AlignLeft | Qt::AlignVCenter);
+        if (t.major) drawLabel(p, y2F, t.label, QPointF(plot.right() + 6, y), Qt::AlignLeft | Qt::AlignVCenter);
     }
-    p.setFont(titleF);
-    if (!xTitle.isEmpty())
-        p.drawText(QRectF(plot.left(), plot.bottom() + 8 + tfm.height(), plot.width(), ttm.height() + 4),
-                   Qt::AlignHCenter | Qt::AlignTop, xTitle);
+    if (!xTitle.isEmpty()) xTF.drawCentered(p, plot.center().x(), plot.bottom() + 8 + xF.height(), xTitle);
     if (!yTitle.isEmpty()) {
         p.save();
         p.translate(page.left() + 6, plot.center().y());
         p.rotate(-90);
-        p.drawText(QRectF(-plot.height() / 2, 0, plot.height(), ttm.height() + 2), Qt::AlignCenter, yTitle);
+        yTF.drawCentered(p, 0, 1, yTitle);
         p.restore();
     }
     if (!y2Title.isEmpty()) {
         p.save();
         p.translate(page.right() - 6, plot.center().y());
         p.rotate(90);
-        p.drawText(QRectF(-plot.height() / 2, 0, plot.height(), ttm.height() + 2), Qt::AlignCenter, y2Title);
+        y2TF.drawCentered(p, 0, 1, y2Title);
         p.restore();
     }
     if (!L.title.isEmpty()) {
-        p.setFont(headF);
-        p.drawText(QRectF(plot.left(), page.top() + 4, plot.width(), top - 6), Qt::AlignHCenter | Qt::AlignVCenter, L.title);
+        headF.drawCentered(p, plot.center().x(), page.top() + 4 + (top - 6 - headF.height()) / 2, L.title);
     }
 
     // ---- texts, inside the frame
@@ -597,16 +641,14 @@ void PlotWidget::renderLayer(QPainter& p, const QRectF& page, LayerSpec& L, Geo&
         for (const S& s : ser)
             if (s.spec->inLegend && !s.d.name.isEmpty()) items.append(&s);
         if (!items.isEmpty()) {
-            QFont lf = pxFont(12);
-            QFontMetricsF lm(lf);
             double w = 0;
-            for (const S* s : items) w = std::max(w, lm.horizontalAdvance(s->d.name));
-            double rowH = lm.height() + 2, sample = 26;
+            for (const S* s : items) w = std::max(w, legendF.width(s->d.name));
+            double rowH = legendF.height() + 2, sample = 26;
             QRectF box(plot.right() - w - sample - 22, plot.top() + 8, w + sample + 14, rowH * items.size() + 8);
             p.setPen(QPen(QColor(160, 160, 160), 0.8));
             p.setBrush(QColor(255, 255, 255, 225));
             p.drawRect(box);
-            p.setFont(lf);
+            g.legend = box;
             for (int k = 0; k < items.size(); ++k) {
                 const SeriesSpec& sp = *items[k]->spec;
                 double cy = box.top() + 4 + rowH * k + rowH / 2;
@@ -634,15 +676,439 @@ void PlotWidget::renderLayer(QPainter& p, const QRectF& page, LayerSpec& L, Geo&
                     }
                 }
                 p.setPen(Qt::black);
-                p.drawText(QPointF(box.left() + 6 + sample, cy + lm.ascent() / 2 - 1), items[k]->d.name);
+                legendF.draw(p, QPointF(box.left() + 6 + sample, cy + legendF.ascent() / 2 - 1), items[k]->d.name);
             }
         }
     }
+    if (!L.cursors.isEmpty()) renderCursors(p, L, ser, g);
+}
+
+// ============================================================== cursors
+
+namespace {
+
+// 5 digits, a power of ten when needed: 1.2345×10⁻⁵
+QString cursorNumber(double v) {
+    QString s = QString::number(v, 'g', 5);
+    const int e = s.indexOf('e');
+    QString power;
+    if (e >= 0) {
+        static const QString up = QString::fromUtf8("⁰¹²³⁴⁵⁶⁷⁸⁹");
+        const int n = s.mid(e + 1).toInt();
+        for (QChar c : QString::number(std::abs(n))) power += up[c.digitValue()];
+        power = QString::fromUtf8(n < 0 ? "×10⁻" : "×10") + power;
+        s = s.left(e);
+    }
+    return prefs::inGraph(s).replace('-', QChar(0x2212)) + power;
+}
+
+// The point of a segment nearest to p.
+QPointF segmentPoint(QPointF p, QPointF a, QPointF b) {
+    const QPointF d = b - a;
+    const double n = QPointF::dotProduct(d, d);
+    const double t = n > 0 ? std::clamp(QPointF::dotProduct(p - a, d) / n, 0.0, 1.0) : 0;
+    return a + t * d;
+}
+
+double segmentDistance(QPointF p, QPointF a, QPointF b) {
+    const QPointF q = segmentPoint(p, a, b) - p;
+    return std::hypot(q.x(), q.y());
+}
+
+// What is drawn in the frame, in cells of 4: how much of it is under a
+// rectangle, at once.
+class Occupied {
+public:
+    explicit Occupied(const QRectF& r)
+        : r_(r), w_(std::max(1, static_cast<int>(r.width() / kCell) + 1)), h_(std::max(1, static_cast<int>(r.height() / kCell) + 1)),
+          cell_(static_cast<size_t>(w_ * h_), 0) {}
+    void point(QPointF p) {
+        const int x = static_cast<int>((p.x() - r_.left()) / kCell), y = static_cast<int>((p.y() - r_.top()) / kCell);
+        if (p.x() >= r_.left() && p.y() >= r_.top() && x < w_ && y < h_) cell_[static_cast<size_t>(y * w_ + x)] = 1;
+    }
+    void line(QPointF a, QPointF b) {
+        const QRectF box = QRectF(a, b).normalized();
+        if (box.right() < r_.left() || box.left() > r_.right() || box.bottom() < r_.top() || box.top() > r_.bottom()) return;
+        // only the piece inside: a point far away must not cost
+        double t0 = 0, t1 = 1;
+        const double from[] = {a.x(), a.y()}, d[] = {b.x() - a.x(), b.y() - a.y()};
+        const double lo[] = {r_.left(), r_.top()}, hi[] = {r_.right(), r_.bottom()};
+        for (int k = 0; k < 2; ++k) {
+            if (d[k] == 0) continue;
+            double u = (lo[k] - from[k]) / d[k], v = (hi[k] - from[k]) / d[k];
+            if (u > v) std::swap(u, v);
+            t0 = std::max(t0, u);
+            t1 = std::min(t1, v);
+        }
+        if (t0 > t1) return;
+        const QPointF p = a + t0 * (b - a), q = a + t1 * (b - a);
+        const int n = static_cast<int>(std::max(std::fabs(q.x() - p.x()), std::fabs(q.y() - p.y())) / (kCell / 2)) + 1;
+        for (int i = 0; i <= n; ++i) point(p + (q - p) * (double(i) / n));
+    }
+    void rect(QRectF q) {
+        q = q.normalized() & r_;
+        for (double y = q.top(); y < q.bottom() + kCell; y += kCell)
+            for (double x = q.left(); x < q.right() + kCell; x += kCell) point({std::min(x, q.right()), std::min(y, q.bottom())});
+    }
+    void close() {  // to be called before under()
+        sum_.assign(static_cast<size_t>((w_ + 1) * (h_ + 1)), 0);
+        for (int y = 0; y < h_; ++y)
+            for (int x = 0; x < w_; ++x)
+                sum_[at(x + 1, y + 1)] = cell_[static_cast<size_t>(y * w_ + x)] + sum_[at(x, y + 1)] + sum_[at(x + 1, y)] - sum_[at(x, y)];
+    }
+    int under(const QRectF& q) const {
+        const int x0 = std::clamp(static_cast<int>((q.left() - r_.left()) / kCell), 0, w_), x1 = std::clamp(static_cast<int>((q.right() - r_.left()) / kCell) + 1, 0, w_);
+        const int y0 = std::clamp(static_cast<int>((q.top() - r_.top()) / kCell), 0, h_), y1 = std::clamp(static_cast<int>((q.bottom() - r_.top()) / kCell) + 1, 0, h_);
+        return sum_[at(x1, y1)] - sum_[at(x0, y1)] - sum_[at(x1, y0)] + sum_[at(x0, y0)];
+    }
+
+private:
+    static constexpr double kCell = 4;
+    QRectF r_;
+    int w_, h_;
+    std::vector<char> cell_;
+    std::vector<int> sum_;
+    size_t at(int x, int y) const { return static_cast<size_t>(y * (w_ + 1) + x); }
+};
+
+}  // namespace
+
+// Puts a maximum or minimum on the nearest one to px, of the nearest curve or
+// of the given one. False if there is none.
+bool PlotWidget::snapCursor(const QVector<Drawn>& ser, const Geo& g, CursorSpec& c, QPointF px, int only) {
+    const Drawn* on = nullptr;
+    double best = std::numeric_limits<double>::infinity();
+    auto pixel = [&](const Drawn& s, int i) {
+        return QPointF(isFiniteValue(s.d.x[i]) ? g.x.toPix(s.d.x[i]) : NAN, isFiniteValue(s.d.y[i]) ? (s.spec->y2 ? g.y2 : g.y).toPix(s.d.y[i]) : NAN);
+    };
+    auto good = [](QPointF p) { return isFiniteValue(p.x()) && isFiniteValue(p.y()); };
+    for (const Drawn& s : ser) {
+        if (only >= 0) {
+            if (s.index == only) on = &s;
+            continue;
+        }
+        QPointF before(NAN, NAN);
+        for (int i = 0; i < std::min(s.d.x.size(), s.d.y.size()); ++i) {
+            const QPointF q = pixel(s, i);
+            if (good(q)) {
+                const bool joined = good(before) && s.spec->style != SeriesStyle::Scatter && s.spec->style != SeriesStyle::Columns;
+                const double d = joined ? segmentDistance(px, before, q) : std::hypot(q.x() - px.x(), q.y() - px.y());
+                if (d < best) best = d, on = &s;
+            }
+            before = q;
+        }
+    }
+    if (!on) return false;
+    const int n = std::min(on->d.x.size(), on->d.y.size());
+    std::vector<double> y(static_cast<size_t>(n));
+    for (int i = 0; i < n; ++i) y[static_cast<size_t>(i)] = good(pixel(*on, i)) ? on->d.y[i] : NAN;
+    const sing::Extrema e = sing::findExtrema(y);
+    const bool top = c.kind == CursorSpec::Maximum;
+    const QRectF in = g.plot.adjusted(-1, -1, 1, 1);
+    int pick = -1, seen = -1;
+    best = std::numeric_limits<double>::infinity();
+    double bestSeen = best;
+    for (size_t k : top ? e.maxima : e.minima) {
+        const QPointF q = pixel(*on, static_cast<int>(k));
+        const double d = std::hypot(q.x() - px.x(), q.y() - px.y());
+        if (d < best) best = d, pick = static_cast<int>(k);
+        if (in.contains(q) && d < bestSeen) bestSeen = d, seen = static_cast<int>(k);
+    }
+    // zoomed where there is none: the highest (lowest) point in sight
+    if (seen < 0 && only < 0)
+        for (int i = 0; i < n; ++i)
+            if (in.contains(pixel(*on, i)) && (seen < 0 || (top ? on->d.y[i] > on->d.y[seen] : on->d.y[i] < on->d.y[seen]))) seen = i;
+    if (seen >= 0) pick = seen;
+    if (pick < 0) return false;
+    c.series = on->index;
+    c.x = on->d.x[pick];
+    c.y = on->d.y[pick];
+    return true;
+}
+
+bool PlotWidget::slideCursor(const QVector<Drawn>& ser, const Geo& g, CursorSpec& c, QPointF px) {
+    struct Found {
+        const Drawn* on = nullptr;
+        QPointF at;
+        int point = -1;  // a point of the data, not between two
+        double d = std::numeric_limits<double>::infinity();
+        bool seen = false;
+    };
+    const QRectF in = g.plot.adjusted(-0.5, -0.5, 0.5, 0.5);
+    Found best, own;
+    for (const Drawn& s : ser) {
+        const Axis& ya = s.spec->y2 ? g.y2 : g.y;
+        Found f;
+        QPointF before(NAN, NAN);
+        for (int i = 0; i < std::min(s.d.x.size(), s.d.y.size()); ++i) {
+            const QPointF q(isFiniteValue(s.d.x[i]) ? g.x.toPix(s.d.x[i]) : NAN, isFiniteValue(s.d.y[i]) ? ya.toPix(s.d.y[i]) : NAN);
+            const bool ok = isFiniteValue(q.x()) && isFiniteValue(q.y());
+            if (ok) {
+                const bool joined = hasLine(s.spec->style) && isFiniteValue(before.x()) && isFiniteValue(before.y());
+                const QPointF at = joined ? segmentPoint(px, before, q) : q;
+                const double d = std::hypot(at.x() - px.x(), at.y() - px.y());
+                const bool seen = in.contains(at);  // what is in sight first
+                if ((seen && !f.seen) || (seen == f.seen && d < f.d)) f = {&s, at, at == q ? i : -1, d, seen};
+            }
+            before = ok ? q : QPointF(NAN, NAN);
+        }
+        if (!f.on) continue;
+        if (s.index == c.series) own = f;
+        if (!best.on || (f.seen && !best.seen) || (f.seen == best.seen && f.d < best.d)) best = f;
+    }
+    if (!best.on) return false;
+    // where two curves cross it goes on along its own
+    if (own.on && !(best.d < 8 && own.d > 25)) best = own;
+    c.series = best.on->index;
+    c.x = best.point >= 0 ? best.on->d.x[best.point] : g.x.fromPix(best.at.x());
+    c.y = best.point >= 0 ? best.on->d.y[best.point] : (best.on->spec->y2 ? g.y2 : g.y).fromPix(best.at.y());
+    return true;
+}
+
+bool PlotWidget::followCurve(const QVector<Drawn>& ser, const Geo& g, CursorSpec& c) {
+    const Drawn* on = nullptr;
+    for (const Drawn& s : ser)
+        if (s.index == c.series) on = &s;
+    if (!on) return false;
+    const Axis& ya = on->spec->y2 ? g.y2 : g.y;
+    const double x = g.x.toPix(c.x), was = ya.toPix(c.y);
+    double best = std::numeric_limits<double>::infinity(), y = NAN;
+    QPointF before(NAN, NAN);
+    for (int i = 0; i < std::min(on->d.x.size(), on->d.y.size()); ++i) {
+        if (on->d.x[i] == c.x && on->d.y[i] == c.y) return true;
+        const QPointF q(isFiniteValue(on->d.x[i]) ? g.x.toPix(on->d.x[i]) : NAN, isFiniteValue(on->d.y[i]) ? ya.toPix(on->d.y[i]) : NAN);
+        const bool ok = isFiniteValue(q.x()) && isFiniteValue(q.y());
+        // a curve may pass over the same x more than once: the pass it was on
+        if (ok && hasLine(on->spec->style) && isFiniteValue(before.x()) && x >= std::min(before.x(), q.x()) && x <= std::max(before.x(), q.x())) {
+            const double t = q.x() == before.x() ? 0 : (x - before.x()) / (q.x() - before.x());
+            const double at = before.y() + t * (q.y() - before.y());
+            const double d = isFiniteValue(was) ? std::fabs(at - was) : 0;
+            if (d < best) best = d, y = at;
+        }
+        before = ok ? q : QPointF(NAN, NAN);
+    }
+    if (isFiniteValue(y)) {
+        if (best > 1e-6) c.y = ya.fromPix(y);
+        return true;
+    }
+    CursorSpec t = c;  // no curve at that x any more: the nearest point of it
+    QVector<Drawn> only{*on};
+    if (!isFiniteValue(x) || !slideCursor(only, g, t, {x, isFiniteValue(was) ? was : g.plot.center().y()})) return false;
+    c = t;
+    return true;
+}
+
+void PlotWidget::renderCursors(QPainter& p, const LayerSpec& L, const QVector<Drawn>& ser, Geo& g) {
+    const QRectF plot = g.plot;
+    g.cursors.resize(L.cursors.size());
+    QString xUnit, yUnit, y2Unit;
+    for (const Drawn& s : ser) {
+        if (xUnit.isEmpty()) xUnit = s.d.xUnit;
+        QString& u = s.spec->y2 ? y2Unit : yUnit;
+        if (u.isEmpty()) u = s.d.yUnit;
+    }
+    // where they are now: the data may have changed since they were put
+    QVector<int> frees;
+    for (int k = 0; k < L.cursors.size(); ++k) {
+        CursorSpec c = L.cursors[k];
+        CursorGeo& out = g.cursors[k];
+        bool right = false;
+        if (c.kind == CursorSpec::Free) {
+            if (c.series >= 0 && !followCurve(ser, g, c)) continue;
+            for (const Drawn& s : ser)
+                if (s.index == c.series) right = s.spec->y2;
+            frees.append(k);
+        } else {
+            const Drawn* on = nullptr;
+            for (const Drawn& s : ser)
+                if (s.index == c.series) on = &s;
+            if (!on) continue;
+            right = on->spec->y2;
+            bool still = false;
+            for (int i = 0; !still && i < std::min(on->d.x.size(), on->d.y.size()); ++i) still = on->d.x[i] == c.x && on->d.y[i] == c.y;
+            if (!still && !snapCursor(ser, g, c, {g.x.toPix(c.x), (right ? g.y2 : g.y).toPix(c.y)}, c.series)) continue;
+        }
+        out.x = c.x;
+        out.y = c.y;
+        out.right = right;
+        out.at = {g.x.toPix(c.x), (right ? g.y2 : g.y).toPix(c.y)};
+        out.shown = isFiniteValue(out.at.x()) && isFiniteValue(out.at.y()) && plot.adjusted(-1, -1, 1, 1).contains(out.at);
+    }
+
+    Occupied busy(plot);
+    for (const Drawn& s : ser) {
+        const Axis& ya = s.spec->y2 ? g.y2 : g.y;
+        QPointF before(NAN, NAN);
+        double base = ya.log ? plot.bottom() : ya.toPix(0.0);
+        for (int i = 0; i < std::min(s.d.x.size(), s.d.y.size()); ++i) {
+            const QPointF q(isFiniteValue(s.d.x[i]) ? g.x.toPix(s.d.x[i]) : NAN, isFiniteValue(s.d.y[i]) ? ya.toPix(s.d.y[i]) : NAN);
+            const bool ok = isFiniteValue(q.x()) && isFiniteValue(q.y());
+            if (ok) {
+                if (s.spec->style == SeriesStyle::Columns) busy.line(q, {q.x(), base});
+                else if (hasLine(s.spec->style) && isFiniteValue(before.x()) && isFiniteValue(before.y())) busy.line(before, q);
+                if (hasSymbol(s.spec->style)) {
+                    const double r = s.spec->symbolSize / 2;
+                    busy.rect({q.x() - r, q.y() - r, 2 * r, 2 * r});
+                }
+                if (i < s.d.err.size() && isFiniteValue(s.d.err[i])) {
+                    const double a = ya.toPix(s.d.y[i] - s.d.err[i]), b = ya.toPix(s.d.y[i] + s.d.err[i]);
+                    if (isFiniteValue(b)) busy.line({q.x(), isFiniteValue(a) ? a : plot.bottom()}, {q.x(), b});
+                }
+            }
+            before = q;
+        }
+    }
+    if (!g.legend.isEmpty()) busy.rect(g.legend.adjusted(-3, -3, 3, 3));
+    for (const CursorGeo& c : g.cursors)
+        if (c.shown) busy.rect({c.at.x() - 7, c.at.y() - 7, 14, 14});
+
+    TextStyle look;
+    look.family = L.x.numbers.family;
+    const Face face(look, 8.5);
+    const double row = face.height();
+    auto withUnit = [](double v, const QString& u) { return cursorNumber(v) + (u.isEmpty() ? QString() : " " + u); };
+    // the marks first, no label below them
+    for (int k = 0; k < L.cursors.size(); ++k) {
+        const CursorGeo& c = g.cursors[k];
+        if (!c.shown) continue;
+        if (L.cursors[k].kind == CursorSpec::Free) {
+            p.setPen(QPen(QColor(130, 130, 130), 0.8, Qt::DashLine));
+            p.drawLine(QPointF(plot.left(), c.at.y()), QPointF(plot.right(), c.at.y()));
+            p.drawLine(QPointF(c.at.x(), plot.top()), QPointF(c.at.x(), plot.bottom()));
+            p.setPen(QPen(Qt::black, 1.2));
+            drawSymbol(p, SymbolShape::Plus, c.at, 11);
+        } else {
+            p.setPen(QPen(Qt::black, 1.2));
+            p.setBrush(Qt::NoBrush);
+            p.drawEllipse(c.at, 4, 4);
+        }
+    }
+    for (int k = 0; k < L.cursors.size(); ++k) {
+        CursorGeo& c = g.cursors[k];
+        if (!c.shown) continue;
+        const CursorSpec& spec = L.cursors[k];
+        const bool freeOne = spec.kind == CursorSpec::Free;
+        const bool right = c.right;
+        QStringList lines;
+        const int number = frees.indexOf(k) + 1;
+        const QString tag = freeOne && frees.size() > 1 ? QString::number(number) + ":  " : QString();
+        lines << tag + "x = " + withUnit(c.x, xUnit) << QString(tag.size(), ' ') + "y = " + withUnit(c.y, right ? y2Unit : yUnit);
+        if (freeOne && L.cursorDelta && number > 1) {
+            const CursorGeo& o = g.cursors[frees[number - 2]];
+            const QString pair = frees.size() > 2 ? QString("(%1−%2)").arg(number).arg(number - 1) : QString();
+            lines << "Δx" + pair + " = " + withUnit(c.x - o.x, xUnit) ;
+            // between the two axes a difference has no meaning
+            if (o.right == right) lines << "Δy" + pair + " = " + withUnit(c.y - o.y, right ? y2Unit : yUnit);
+        }
+        double w = 0;
+        for (const QString& t : lines) w = std::max(w, face.width(t));
+        const QSizeF size(w + 8, row * lines.size() + 4);
+        // every place in the frame: free ones first, then the nearest
+        busy.close();
+        const QRectF in = plot.adjusted(9, 9, -9, -9);
+        QRectF best(QPointF(std::clamp(c.at.x() + 10, plot.left(), std::max(plot.left(), plot.right() - size.width())),
+                            std::clamp(c.at.y() - 10 - size.height(), plot.top(), std::max(plot.top(), plot.bottom() - size.height()))),
+                    size);
+        double cost = std::numeric_limits<double>::infinity();
+        for (double y = in.top(); y + size.height() <= in.bottom(); y += 4)
+            for (double x = in.left(); x + size.width() <= in.right(); x += 4) {
+                const QRectF r(QPointF(x, y), size);
+                const double dx = std::max({r.left() - c.at.x(), c.at.x() - r.right(), 0.0}), dy = std::max({r.top() - c.at.y(), c.at.y() - r.bottom(), 0.0});
+                const double far_ = std::hypot(dx, dy) + (r.center().y() > c.at.y() && spec.kind != CursorSpec::Minimum ? 3 : 0) + 0.02 * std::fabs(r.center().x() - c.at.x());
+                const double now = 1000.0 * busy.under(r.adjusted(-3, -3, 3, 3)) + far_;
+                if (now < cost) cost = now, best = r;
+            }
+        c.label = best;
+        busy.rect(best.adjusted(-3, -3, 3, 3));
+        const QPointF to(std::clamp(c.at.x(), best.left(), best.right()), std::clamp(c.at.y(), best.top(), best.bottom()));
+        const double away = std::hypot(to.x() - c.at.x(), to.y() - c.at.y());
+        p.setPen(QPen(QColor(110, 110, 110), 0.8));
+        if (away > 6) p.drawLine(c.at + (to - c.at) * (5 / away), to);
+        p.setBrush(QColor(255, 255, 255, 235));
+        p.drawRect(best);
+        p.setPen(Qt::black);
+        for (int i = 0; i < lines.size(); ++i) face.draw(p, {best.left() + 4, best.top() + 2 + row * i + face.ascent()}, lines[i]);
+    }
+}
+
+PlotWidget::CursorGeo PlotWidget::cursorGeo(int layer, int k) const {
+    return layer >= 0 && layer < geo_.size() && k >= 0 && k < geo_[layer].cursors.size() ? geo_[layer].cursors[k] : CursorGeo{};
+}
+
+int PlotWidget::cursorAt(QPointF px, int& layer) const {
+    if (!graph_) return -1;
+    for (int li = 0; li < geo_.size() && li < graph_->layers.size(); ++li) {
+        const int n = std::min(geo_[li].cursors.size(), graph_->layers[li].cursors.size());
+        for (int pass = 0; pass < 2; ++pass)  // labels are above the marks
+            for (int k = n - 1; k >= 0; --k) {
+                const CursorGeo& c = geo_[li].cursors[k];
+                if (!c.shown) continue;
+                if (pass == 0 ? c.label.contains(px) : std::hypot(c.at.x() - px.x(), c.at.y() - px.y()) < 8) {
+                    layer = li;
+                    return k;
+                }
+            }
+    }
+    return -1;
+}
+
+bool PlotWidget::addCursor(int li, CursorSpec::Kind kind, QPointF px) {
+    if (!graph_ || li < 0 || li >= graph_->layers.size() || li >= geo_.size()) return false;
+    LayerSpec& L = graph_->layers[li];
+    const Geo& g = geo_[li];
+    CursorSpec c;
+    c.kind = kind;
+    if (kind == CursorSpec::Free) {
+        if (!slideCursor(collect(L), g, c, px)) {
+            c.x = g.x.fromPix(px.x());
+            c.y = g.y.fromPix(px.y());
+        }
+    } else if (!snapCursor(collect(L), g, c, px, -1)) {
+        return false;
+    }
+    L.cursors.append(c);
+    selectCursor(li, L.cursors.size() - 1);
+    setFocus();
+    emit edited();
+    return true;
+}
+
+void PlotWidget::selectCursor(int layer, int k) {
+    if (k < 0) layer = -1;
+    if (layer < 0) k = -1;
+    cursorLayer_ = layer;
+    cursor_ = k;
+    update();
+}
+
+bool PlotWidget::removeSelectedCursor() {
+    if (!graph_ || cursorLayer_ < 0 || cursorLayer_ >= graph_->layers.size()) return false;
+    auto& all = graph_->layers[cursorLayer_].cursors;
+    if (cursor_ < 0 || cursor_ >= all.size()) return false;
+    all.removeAt(cursor_);
+    if (cursorLayer_ < geo_.size()) geo_[cursorLayer_].cursors.clear();  // till the next drawing
+    selectCursor(-1, -1);
+    drag_ = Drag::None;
+    overCursor_ = false;
+    showCursor();
+    emit edited();
+    return true;
+}
+
+void PlotWidget::keyPressEvent(QKeyEvent* e) {
+    if ((e->key() == Qt::Key_Delete || e->key() == Qt::Key_Backspace) && removeSelectedCursor()) return;
+    if (e->key() == Qt::Key_Escape && cursor_ >= 0) return selectCursor(-1, -1);
+    QWidget::keyPressEvent(e);
+}
+
+void PlotWidget::resizeEvent(QResizeEvent* e) {
+    QWidget::resizeEvent(e);
+    emit resized();
 }
 
 // ============================================================== export
 
-QImage PlotWidget::toImage(QSizeF size, double scale) {
+QImage Picture::toImage(QSizeF size, double scale) {
     const QSize px(std::max(1, static_cast<int>(std::lround(size.width() * scale))),
                    std::max(1, static_cast<int>(std::lround(size.height() * scale))));
     QImage img(px, QImage::Format_RGB32);  // the page is white: no transparency
@@ -654,7 +1120,7 @@ QImage PlotWidget::toImage(QSizeF size, double scale) {
     return img;
 }
 
-bool PlotWidget::exportTo(const QString& path, QSizeF size, double dpi, QString* err) {
+bool Picture::exportTo(const QString& path, QSizeF size, double dpi, QString* err) {
     const double w = size.width(), h = size.height();
     auto failed = [&] {
         if (err) *err = tx("Impossibile scrivere ") + path;
@@ -667,7 +1133,7 @@ bool PlotWidget::exportTo(const QString& path, QSizeF size, double dpi, QString*
         gen.setResolution(96);
         gen.setSize(size.toSize());
         gen.setViewBox(QRectF(0, 0, w, h));
-        gen.setTitle(graph_ ? graph_->name : QString());
+        gen.setTitle(pictureName());
         QPainter p;
         if (!p.begin(&gen)) return failed();
         render(p, QRectF(0, 0, w, h));
@@ -742,7 +1208,8 @@ void PlotWidget::setHover(int layer, int part) {
 }
 
 void PlotWidget::showCursor() {
-    if (drag_ == Drag::Pan && dragPart_ == All) setCursor(Qt::ClosedHandCursor);
+    if ((drag_ == Drag::Pan && dragPart_ == All) || drag_ == Drag::Cursor) setCursor(Qt::ClosedHandCursor);
+    else if (overCursor_) setCursor(Qt::OpenHandCursor);
     else if (pick_) setCursor(Qt::CrossCursor);
     else if (hoverPart_ == X) setCursor(Qt::SizeHorCursor);
     else if (hoverPart_ == Y || hoverPart_ == Y2) setCursor(Qt::SizeVerCursor);
@@ -803,6 +1270,17 @@ void PlotWidget::mousePressEvent(QMouseEvent* e) {
         if (toData(li, pos, x, y)) emit pointPicked(li, x, y);
         return;
     }
+    setFocus();
+    int at = -1;
+    if (const int c = cursorAt(pos, at); c >= 0) {
+        selectCursor(at, c);
+        drag_ = Drag::Cursor;
+        dragStart_ = dragNow_ = pos;
+        cursorStart_ = geo_[at].cursors[c].at;
+        showCursor();
+        return;
+    }
+    selectCursor(-1, -1);
     dragLayer_ = li;
     dragPart_ = partAt(pos, li);
     dragStart_ = dragNow_ = pos;
@@ -823,12 +1301,36 @@ void PlotWidget::mouseMoveEvent(QMouseEvent* e) {
     }
     if (drag_ == Drag::None) {
         int at = -1;
-        const int part = partAt(pos, at);
+        if (const bool over = !pick_ && cursorAt(pos, at) >= 0; over != overCursor_) {
+            overCursor_ = over;
+            showCursor();
+        }
+        const int part = overCursor_ ? static_cast<int>(None) : partAt(pos, at);
         if (!pick_) setHover(at, part);
         return;
     }
     if (pos == dragNow_) return;
     dragNow_ = pos;
+    if (drag_ == Drag::Cursor) {
+        if (!graph_ || cursorLayer_ < 0 || cursorLayer_ >= graph_->layers.size() || cursorLayer_ >= geo_.size()) return;
+        LayerSpec& L = graph_->layers[cursorLayer_];
+        if (cursor_ < 0 || cursor_ >= L.cursors.size()) return;
+        CursorSpec& c = L.cursors[cursor_];
+        const Geo& g = geo_[cursorLayer_];
+        QPointF to = cursorStart_ + pos - dragStart_;
+        to = {std::clamp(to.x(), g.plot.left(), g.plot.right()), std::clamp(to.y(), g.plot.top(), g.plot.bottom())};
+        if (c.kind == CursorSpec::Free) {
+            if (!slideCursor(collect(L), g, c, to)) {
+                c.x = g.x.fromPix(to.x());
+                c.y = g.y.fromPix(to.y());
+            }
+        } else {
+            snapCursor(collect(L), g, c, to, -1);
+        }
+        update();
+        emit edited();
+        return;
+    }
     if (drag_ == Drag::Pan) {
         Geo g = dragGeo_;
         auto shift = [](Axis& ax, double d0, double d1) {
@@ -875,7 +1377,23 @@ void PlotWidget::mouseReleaseEvent(QMouseEvent*) {
 void PlotWidget::mouseDoubleClickEvent(QMouseEvent* e) {
     if (pick_) return;
     int li = -1;
-    const int part = partAt(e->position(), li);
+    if (cursorAt(e->position(), li) >= 0) return;
+    int part = partAt(e->position(), li);
+    if (ownGraph() && graph_ && li >= 0 && li < graph_->layers.size()) {
+        // on the line of the axis itself too
+        const QRectF in = geo_[li].plot;
+        const QPointF q = e->position();
+        if (part == All && in.contains(q)) {
+            if (in.bottom() - q.y() < 5) part = X;
+            else if (q.x() - in.left() < 5) part = Y;
+            else if (geo_[li].hasY2 && in.right() - q.x() < 5) part = Y2;
+        }
+        if (part != All) {
+            setHover(-1, None);
+            emit axisRequested(li, part == X ? 0 : part == Y ? 1 : 2);
+            return;
+        }
+    }
     if (part == All || !graph_ || li < 0) return autoscale(li);
     LayerSpec& L = graph_->layers[li];
     (part == X ? L.x : part == Y ? L.y : L.y2).autoRange = true;
@@ -916,8 +1434,61 @@ void PlotWidget::wheelEvent(QWheelEvent* e) {
 }
 
 void PlotWidget::contextMenuEvent(QContextMenuEvent* e) {
-    int li = layerAt(e->pos());
+    int li = -1;
+    if (const int c = cursorAt(e->pos(), li); c >= 0) selectCursor(li, c);
     QMenu m(this);
+    fillMenu(m, e->pos());
+    m.exec(e->globalPos());
+}
+
+void PlotWidget::fillMenu(QMenu& m, QPoint at) {
+    int li = layerAt(at);
+    const bool own = ownGraph();
+    if (own && graph_ && li >= 0 && li < graph_->layers.size() && li < geo_.size()) {
+        LayerSpec& L = graph_->layers[li];
+        int axisLayer = -1;
+        const int part = partAt(at, axisLayer);
+        if (part != All) {
+            const int k = part == X ? 0 : part == Y ? 1 : 2;
+            m.addAction(tx("Caratteri dell'asse…"), this, [this, li, k] { emit axisRequested(li, k); });
+            m.addAction(tx("Scala automatica di quest'asse"), this, [this, li, k] {
+                LayerSpec& l = graph_->layers[li];
+                (k == 0 ? l.x : k == 1 ? l.y : l.y2).autoRange = true;
+                update();
+                emit edited();
+            });
+            m.addSeparator();
+        }
+        QMenu* cur = m.addMenu(tx("Cursori"));
+        const QRectF in = geo_[li].plot;
+        const QPointF px(std::clamp<double>(at.x(), in.left(), in.right()), std::clamp<double>(at.y(), in.top(), in.bottom()));
+        const std::pair<CursorSpec::Kind, QString> kinds[] = {{CursorSpec::Maximum, tx("Massimo più vicino")},
+                                                              {CursorSpec::Minimum, tx("Minimo più vicino")},
+                                                              {CursorSpec::Free, tx("Cursore libero")}};
+        for (const auto& k : kinds) {
+            const CursorSpec::Kind kind = k.first;
+            QAction* a = cur->addAction(k.second, this, [this, li, kind, px] { addCursor(li, kind, px); });
+            a->setEnabled(kind == CursorSpec::Free || !L.series.isEmpty());
+        }
+        cur->addSeparator();
+        QAction* delta = cur->addAction(tx("Mostra Δx e Δy fra i cursori liberi"));
+        delta->setCheckable(true);
+        delta->setChecked(L.cursorDelta);
+        connect(delta, &QAction::triggered, this, [this, li](bool on) {
+            graph_->layers[li].cursorDelta = on;
+            update();
+            emit edited();
+        });
+        cur->addSeparator();
+        cur->addAction(tx("Elimina il cursore selezionato"), this, [this] { removeSelectedCursor(); })->setEnabled(cursor_ >= 0);
+        cur->addAction(tx("Elimina tutti i cursori"), this, [this, li] {
+            selectCursor(-1, -1);
+            graph_->layers[li].cursors.clear();
+            update();
+            emit edited();
+        })->setEnabled(!L.cursors.isEmpty());
+        m.addSeparator();
+    }
     m.addAction(tx("Ridimensiona automaticamente"), this, [this, li] { autoscale(li); });
     m.addAction(tx("Ridimensiona tutti gli strati"), this, [this] { autoscale(-1); });
     if (graph_ && li >= 0 && li < graph_->layers.size()) {
@@ -933,6 +1504,10 @@ void PlotWidget::contextMenuEvent(QContextMenuEvent* e) {
             emit edited();
         });
     }
+    if (menuExtra_) {
+        m.addSeparator();
+        menuExtra_(m, li);
+    }
     m.addSeparator();
     // only the graphs of the project have these: an analysis draws its own
     if (isSignalConnected(QMetaMethod::fromSignal(&PlotWidget::addSeriesRequested)))
@@ -941,7 +1516,6 @@ void PlotWidget::contextMenuEvent(QContextMenuEvent* e) {
         m.addAction(tx("Proprietà del grafico…"), this, [this, li] { emit propertiesRequested(std::max(li, 0)); });
     m.addAction(tx("Esporta immagine…"), this, [this] { emit exportRequested(); });
     m.addAction(tx("Copia immagine"), this, [this] {
-        QApplication::clipboard()->setImage(toImage(size(), 2.0));
+        QApplication::clipboard()->setImage(toImage(pictureSize(), 2.0));
     });
-    m.exec(e->globalPos());
 }

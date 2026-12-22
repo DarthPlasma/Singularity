@@ -8,6 +8,7 @@
 #include <QFileInfo>
 #include <QFormLayout>
 #include <QGridLayout>
+#include <QGroupBox>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -27,10 +28,10 @@ constexpr int kMaxSide = 30000;             // the painter stops at 32767
 constexpr double kMaxPixels = 200e6;        // 800 MB while it is drawn
 }  // namespace
 
-ExportDialog::ExportDialog(PlotWidget* plot, QWidget* parent) : QDialog(parent), plot_(plot) {
+ExportDialog::ExportDialog(Picture* plot, QWidget* parent) : QDialog(parent), plot_(plot) {
     setWindowTitle(tx("Esporta immagine"));
-    width_ = std::max(plot->width(), 320);
-    height_ = std::max(plot->height(), 240);
+    width_ = std::max(plot->pictureSize().width(), 100.0);
+    height_ = std::max(plot->pictureSize().height(), 75.0);
     ratio_ = width_ / height_;
     QSettings st;
 
@@ -55,6 +56,7 @@ ExportDialog::ExportDialog(PlotWidget* plot, QWidget* parent) : QDialog(parent),
     h_ = new QDoubleSpinBox;
     keep_ = new QCheckBox(tx("Mantieni le proporzioni"));
     keep_->setChecked(true);
+    keep_->setEnabled(!plot->fixedShape());
     info_ = new QLabel;
     preview_ = new QLabel;
     preview_->setFixedSize(420, 300);
@@ -164,7 +166,7 @@ void ExportDialog::refresh() {
     preview_->setPixmap(pm);
 }
 
-void ExportDialog::run(PlotWidget* plot, const QString& name, QWidget* parent) {
+void ExportDialog::run(Picture* plot, const QString& name, QWidget* parent) {
     ExportDialog dlg(plot, parent);
     if (dlg.exec() != QDialog::Accepted) return;
     QSettings st;
@@ -251,3 +253,153 @@ void AxisRangeDialog::accept() {
     emit plot_->edited();
     QDialog::accept();
 }
+
+// ========================================================= AxisStyleDialog
+
+AxisStyleDialog::AxisStyleDialog(PlotWidget* plot, int layer, int axis, QWidget* parent) : QDialog(parent), plot_(plot), layer_(layer), axis_(axis) {
+    const LayerSpec& L = plot->graph()->layers[layer];
+    before_[0] = L.x;
+    before_[1] = L.y;
+    before_[2] = L.y2;
+    const QString names[] = {"X", "Y", tx("Y destra")};
+    setWindowTitle(QString(tx("Asse %1")).arg(names[axis]));
+    title_ = new QLineEdit(before_[axis].title);
+    title_->setPlaceholderText(tx("dal nome della colonna"));
+    const TextStyle now[] = {before_[axis].numbers, before_[axis].titleStyle};
+    const double usual[] = {kNumberPt, kTitlePt};
+    const QString groups[] = {tx("Numeri dell'asse"), tx("Titolo dell'asse")};
+    auto* lay = new QVBoxLayout(this);
+    for (int k = 0; k < 2; ++k) {
+        Row& r = rows_[k];
+        r.family = new QComboBox;
+        r.family->addItem(tx("Quello del programma"), QString());
+        QStringList fonts = paperFonts();
+        if (!now[k].family.isEmpty() && !fonts.contains(now[k].family)) fonts << now[k].family;
+        for (const QString& f : fonts) {
+            r.family->addItem(f, f);
+            QFont shown = font();
+            shown.setFamilies(fontWithSubstitutes(f));
+            r.family->setItemData(r.family->count() - 1, shown, Qt::FontRole);
+        }
+        r.family->setCurrentIndex(std::max(0, r.family->findData(now[k].family)));
+        r.size = new QDoubleSpinBox;
+        r.size->setRange(4, 72);
+        r.size->setDecimals(2);
+        r.size->setSingleStep(0.5);
+        r.size->setSuffix(" pt");
+        r.size->setValue(now[k].size > 0 ? now[k].size : usual[k]);
+        r.bold = new QCheckBox(tx("Grassetto"));
+        r.italic = new QCheckBox(tx("Corsivo"));
+        r.bold->setChecked(now[k].bold);
+        r.italic->setChecked(now[k].italic);
+        auto* box = new QGroupBox(groups[k]);
+        auto* form = new QFormLayout(box);
+        form->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
+        if (k == 1) form->addRow(tx("Testo:"), title_);
+        form->addRow(tx("Carattere:"), r.family);
+        form->addRow(tx("Dimensione:"), r.size);
+        auto* style = new QHBoxLayout;
+        style->addWidget(r.bold);
+        style->addWidget(r.italic);
+        style->addStretch(1);
+        form->addRow("", style);
+        lay->addWidget(box);
+        connect(r.family, &QComboBox::currentIndexChanged, this, &AxisStyleDialog::apply);
+        connect(r.size, &QDoubleSpinBox::valueChanged, this, &AxisStyleDialog::apply);
+        connect(r.bold, &QCheckBox::toggled, this, &AxisStyleDialog::apply);
+        connect(r.italic, &QCheckBox::toggled, this, &AxisStyleDialog::apply);
+    }
+    // the axes are usually alike: together as long as they are
+    all_ = new QCheckBox(tx("Stessi caratteri su tutti gli assi"));
+    auto like = [](const AxisSpec& a, const AxisSpec& b) { return a.numbers == b.numbers && a.titleStyle == b.titleStyle; };
+    all_->setChecked(like(L.x, L.y) && (!L.hasY2() || like(L.x, L.y2)));
+    lay->addWidget(all_);
+    connect(all_, &QCheckBox::toggled, this, &AxisStyleDialog::apply);
+    connect(title_, &QLineEdit::textEdited, this, &AxisStyleDialog::apply);
+    auto* bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    connect(bb, &QDialogButtonBox::accepted, this, &QDialog::accept);
+    connect(bb, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    lay->addWidget(bb);
+    setMinimumWidth(360);
+}
+
+void AxisStyleDialog::apply() {
+    if (!plot_->graph() || layer_ >= plot_->graph()->layers.size()) return;
+    LayerSpec& L = plot_->graph()->layers[layer_];
+    AxisSpec* axes[] = {&L.x, &L.y, &L.y2};
+    TextStyle now[2];
+    const double usual[] = {kNumberPt, kTitlePt};
+    for (int k = 0; k < 2; ++k) {
+        now[k].family = rows_[k].family->currentData().toString();
+        now[k].size = rows_[k].size->value() == usual[k] ? 0 : rows_[k].size->value();
+        now[k].bold = rows_[k].bold->isChecked();
+        now[k].italic = rows_[k].italic->isChecked();
+    }
+    for (int k = 0; k < 3; ++k) {
+        const bool mine = k == axis_ || all_->isChecked();
+        axes[k]->numbers = mine ? now[0] : before_[k].numbers;
+        axes[k]->titleStyle = mine ? now[1] : before_[k].titleStyle;
+    }
+    axes[axis_]->title = title_->text();
+    plot_->update();
+    emit plot_->edited();
+}
+
+void AxisStyleDialog::reject() {
+    if (plot_->graph() && layer_ < plot_->graph()->layers.size()) {
+        LayerSpec& L = plot_->graph()->layers[layer_];
+        L.x = before_[0];
+        L.y = before_[1];
+        L.y2 = before_[2];
+        plot_->update();
+        emit plot_->edited();
+    }
+    QDialog::reject();
+}
+
+// ========================================================= GraphSizeDialog
+
+GraphSizeDialog::GraphSizeDialog(QSizeF size, bool keepRatio, QWidget* parent) : QDialog(parent) {
+    setWindowTitle(tx("Dimensioni del grafico"));
+    w_ = new QDoubleSpinBox;
+    h_ = new QDoubleSpinBox;
+    for (QDoubleSpinBox* b : {w_, h_}) {
+        b->setDecimals(2);
+        b->setSingleStep(0.5);
+        b->setSuffix(" cm");
+    }
+    w_->setRange(4.5, 100);
+    h_->setRange(3.5, 100);
+    w_->setValue(size.width() / kMm / 10);
+    h_->setValue(size.height() / kMm / 10);
+    ratio_ = size.width() / size.height();
+    keep_ = new QCheckBox(tx("Mantieni le proporzioni"));
+    keep_->setChecked(keepRatio);
+    connect(keep_, &QCheckBox::toggled, this, [this] { ratio_ = w_->value() / h_->value(); });
+    connect(w_, &QDoubleSpinBox::valueChanged, this, [this](double v) {
+        if (loading_ || !keep_->isChecked()) return;
+        loading_ = true;
+        h_->setValue(v / ratio_);
+        loading_ = false;
+    });
+    connect(h_, &QDoubleSpinBox::valueChanged, this, [this](double v) {
+        if (loading_ || !keep_->isChecked()) return;
+        loading_ = true;
+        w_->setValue(v * ratio_);
+        loading_ = false;
+    });
+    auto* form = new QFormLayout;
+    form->addRow(tx("Larghezza:"), w_);
+    form->addRow(tx("Altezza:"), h_);
+    form->addRow("", keep_);
+    form->addRow(new QLabel(tx("Un foglio A4 è largo 21 cm.")));
+    auto* bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    connect(bb, &QDialogButtonBox::accepted, this, &QDialog::accept);
+    connect(bb, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    auto* lay = new QVBoxLayout(this);
+    lay->addLayout(form);
+    lay->addWidget(bb);
+}
+
+QSizeF GraphSizeDialog::size() const { return QSizeF(w_->value(), h_->value()) * 10 * kMm; }
+bool GraphSizeDialog::keepRatio() const { return keep_->isChecked(); }

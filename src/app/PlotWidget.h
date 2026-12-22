@@ -6,14 +6,31 @@
 #include <QWidget>
 #include <functional>
 
+class QMenu;
+
 #include "app/GraphSpec.h"
 
-class PlotWidget : public QWidget {
+// Something drawn on a white page: shown, exported and copied the same way.
+class Picture {
+public:
+    virtual ~Picture() = default;
+    virtual void render(QPainter& p, const QRectF& target) = 0;
+    virtual QSizeF pictureSize() const = 0;  // in 1/96 inch
+    virtual QString pictureName() const = 0;
+    virtual bool fixedShape() const { return false; }  // only its scale changes
+
+    // size in 1/96 inch; dpi counts for PNG and JPG only
+    bool exportTo(const QString& path, QSizeF size, double dpi, QString* err = nullptr);
+    QImage toImage(QSizeF size, double scale = 2.0);
+};
+
+class PlotWidget : public QWidget, public Picture {
     Q_OBJECT
 public:
     struct Data {
         QVector<double> x, y, err;
         QString xLabel, yLabel, name;
+        QString xUnit, yUnit;
     };
     using Provider = std::function<bool(const SeriesSpec&, Data&)>;
 
@@ -26,10 +43,9 @@ public:
     bool pickMode() const { return pick_; }
     void setShowFrameHint(const QString& hint) { hint_ = hint; update(); }
 
-    void render(QPainter& p, const QRectF& target);
-    // size in 1/96 inch; dpi counts for PNG and JPG only
-    bool exportTo(const QString& path, QSizeF size, double dpi, QString* err = nullptr);
-    QImage toImage(QSizeF size, double scale = 2.0);
+    void render(QPainter& p, const QRectF& target) override;
+    QSizeF pictureSize() const override;
+    QString pictureName() const override { return graph_ ? graph_->name : QString(); }
     void autoscale(int layer = -1);
 
     // data <-> widget coordinates of the last on-screen render
@@ -40,6 +56,25 @@ public:
     // What the mouse acts on there: one axis over its numbers, else all of them.
     int partAt(QPointF px, int& layer) const;
     QRectF axisRect(int layer, Part axis) const;
+    // Cursors. A maximum or minimum goes to the nearest one of the nearest curve.
+    bool addCursor(int layer, CursorSpec::Kind kind, QPointF px);
+    void selectCursor(int layer, int index);  // -1: none
+    bool removeSelectedCursor();
+    int cursorAt(QPointF px, int& layer) const;  // -1: none
+    struct CursorGeo {
+        bool shown = false;
+        QPointF at;
+        QRectF label;
+        double x = 0, y = 0;  // of the point of the curve it is on
+        bool right = false;   // on the right axis
+    };
+    CursorGeo cursorGeo(int layer, int index) const;
+    QRectF legendRect(int layer) const { return layer >= 0 && layer < geo_.size() ? geo_[layer].legend : QRectF(); }
+
+    // What a right click there offers; more is added by the window of the graph.
+    void fillMenu(QMenu& m, QPoint at);
+    void setMenuExtra(std::function<void(QMenu&, int layer)> f) { menuExtra_ = std::move(f); }
+
     bool shownRange(int layer, int axis, double& lo, double& hi) const;  // axis: 0 X, 1 Y, 2 right Y
 
 signals:
@@ -49,6 +84,8 @@ signals:
     void propertiesRequested(int layer);
     void exportRequested();
     void addSeriesRequested(int layer);
+    void axisRequested(int layer, int axis);  // 0 X, 1 Y, 2 right Y: a double click on it
+    void resized();
 
 protected:
     void paintEvent(QPaintEvent*) override;
@@ -59,6 +96,8 @@ protected:
     void wheelEvent(QWheelEvent*) override;
     void contextMenuEvent(QContextMenuEvent*) override;
     void leaveEvent(QEvent*) override;
+    void keyPressEvent(QKeyEvent*) override;
+    void resizeEvent(QResizeEvent*) override;
 
 public:
     struct Axis {
@@ -72,6 +111,8 @@ public:
         QRectF page, plot;
         Axis x, y, y2;
         bool hasY2 = false;
+        QRectF legend;
+        QVector<CursorGeo> cursors;
     };
 
 private:
@@ -82,11 +123,30 @@ private:
     QString hint_;
 
     // interaction
-    enum class Drag { None, Pan, Zoom } drag_ = Drag::None;
+    enum class Drag { None, Pan, Zoom, Cursor } drag_ = Drag::None;
     int dragLayer_ = -1, dragPart_ = All;
     int hoverLayer_ = -1, hoverPart_ = None;  // the axis under the mouse, highlighted
     QPointF dragStart_, dragNow_;
     Geo dragGeo_;
+    int cursorLayer_ = -1, cursor_ = -1;  // the selected one
+    bool overCursor_ = false;
+    QPointF cursorStart_;
+    std::function<void(QMenu&, int)> menuExtra_;
+
+    // The series that can be drawn, with their data as it is drawn.
+    struct Drawn {
+        const SeriesSpec* spec;
+        int index;
+        Data d;
+    };
+    QVector<Drawn> collect(const LayerSpec& L) const;
+    static bool snapCursor(const QVector<Drawn>& ser, const Geo& g, CursorSpec& c, QPointF px, int only);
+    // Puts a free one on the point of a curve nearest to px. It stays on the
+    // curve it has, unless px is upon another one.
+    static bool slideCursor(const QVector<Drawn>& ser, const Geo& g, CursorSpec& c, QPointF px);
+    static bool followCurve(const QVector<Drawn>& ser, const Geo& g, CursorSpec& c);  // same x, the data may have changed
+    void renderCursors(QPainter& p, const LayerSpec& L, const QVector<Drawn>& ser, Geo& g);
+    bool ownGraph() const;  // of the project, not of an analysis
 
     void renderLayer(QPainter& p, const QRectF& page, LayerSpec& L, Geo& g, bool screen);
     void applyRange(int layer, const Geo& g, int parts = All);

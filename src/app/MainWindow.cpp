@@ -35,7 +35,12 @@
 #include "app/Report.h"
 #include "app/Settings.h"
 #include "app/Dialogs.h"
+#include "app/Calculator.h"
 #include "app/GraphWindow.h"
+#include "app/LayoutWindow.h"
+#include "app/NoteWindow.h"
+#include "app/PeriodicTable.h"
+#include "app/Presets.h"
 #include "app/PlotDialogs.h"
 #include "app/WorksheetWindow.h"
 
@@ -45,7 +50,7 @@ using sing::Worksheet;
 
 namespace {
 constexpr int kIdRole = Qt::UserRole + 1;
-constexpr int kKindRole = Qt::UserRole + 2;  // 1 sheet, 2 graph, 3 analysis
+constexpr int kKindRole = Qt::UserRole + 2;  // 1 sheet, 2 graph, 3 analysis, 4 layout, 5 note, 6 preset; negative: their group
 }
 
 MainWindow::MainWindow() {
@@ -69,6 +74,9 @@ MainWindow::MainWindow() {
         if (kind == 1) openSheet(id);
         else if (kind == 2) openGraph(id);
         else if (kind == 3) openAnalysis(id);
+        else if (kind == 4) openLayout(id);
+        else if (kind == 5) openNote(id);
+        else if (kind == 6) status(tx("Un preset si applica con il tasto destro su un grafico o su un layout › Applica preset."));
     });
     connect(tree_, &QWidget::customContextMenuRequested, this, &MainWindow::treeMenu);
 
@@ -224,26 +232,34 @@ void MainWindow::buildMenus() {
     });
     file->addAction(tx("Esporta grafico…"), QKeySequence(Qt::CTRL | Qt::Key_E), this, [this] {
         if (auto* g = activeGraphWindow()) g->exportImage();
+        else if (auto* l = activeLayoutWindow()) l->exportImage();
     });
+    file->addAction(tx("Importa preset (.gsd)…"), this, [this] { presets::importFiles(project_, this); });
     file->addSeparator();
     file->addAction(tx("Esci"), QKeySequence::Quit, this, &QWidget::close);
 
     QMenu* ed = menuBar()->addMenu(tx("&Modifica"));
     ed->addAction(tx("Annulla"), QKeySequence::Undo, this, [this] {
         if (auto* s = activeSheetWindow()) project_->undo(s->sheetId());
+        else if (auto* n = activeNoteWindow()) n->undo();
     });
     ed->addAction(tx("Ripeti"), QKeySequence::Redo, this, [this] {
         if (auto* s = activeSheetWindow()) project_->redo(s->sheetId());
+        else if (auto* n = activeNoteWindow()) n->redo();
     });
     ed->addSeparator();
     ed->addAction(tx("Copia"), this, [this] {
         if (auto* s = activeSheetWindow()) s->copy();
+        else if (auto* n = activeNoteWindow()) n->copy();
     });
     ed->addAction(tx("Incolla"), this, [this] {
         if (auto* s = activeSheetWindow()) s->paste();
+        else if (auto* n = activeNoteWindow()) n->paste();
     });
     ed->addAction(tx("Cancella"), this, [this] {
         if (auto* s = activeSheetWindow()) s->clearSelection();
+        else if (auto* n = activeNoteWindow()) n->textCursor().removeSelectedText();
+        else if (auto* g = activeGraphWindow()) g->plot()->removeSelectedCursor();
     });
 
     QMenu* sh = menuBar()->addMenu(tx("&Foglio"));
@@ -253,6 +269,8 @@ void MainWindow::buildMenus() {
         w->addColumn(ColumnRole::Y);
         openSheet(w->id);
     });
+    sh->addAction(tx("Nuova nota di testo"), this, &MainWindow::newNote);
+    sh->addSeparator();
     auto onSheet = [this](auto fn) {
         return [this, fn] {
             if (auto* s = activeSheetWindow()) fn(s);
@@ -284,6 +302,11 @@ void MainWindow::buildMenus() {
     gr->addAction(tx("Aggiungi le colonne selezionate all'ultimo grafico"), this,
                   [this] { plotSelection(static_cast<int>(SeriesStyle::Line), true); });
     gr->addSeparator();
+    gr->addAction(tx("Nuovo layout…"), this, [this] {
+        auto* g = activeGraphWindow();
+        newLayout(g ? g->graphId() : 0);
+    });
+    gr->addSeparator();
     gr->addAction(tx("Aggiungi serie…"), this, [this] {
         if (auto* g = activeGraphWindow()) g->properties(0, true);
     });
@@ -298,6 +321,7 @@ void MainWindow::buildMenus() {
     });
     gr->addAction(tx("Esporta immagine…"), this, [this] {
         if (auto* g = activeGraphWindow()) g->exportImage();
+        else if (auto* l = activeLayoutWindow()) l->exportImage();
     });
 
     analysis::buildMenus(*this, menuBar());
@@ -396,7 +420,95 @@ GraphWindow* MainWindow::openGraph(quint64 id) {
         if (windows_.value(id) == sub) windows_.remove(id);  // not a window opened again meanwhile
     });
     sub->show();
+    gw->applySize();
+    connect(gw, &GraphWindow::layoutRequested, this, [this](quint64 graph) { newLayout(graph); });
     return gw;
+}
+
+LayoutWindow* MainWindow::activeLayoutWindow() const {
+    QMdiSubWindow* w = mdi_->activeSubWindow();
+    return w ? qobject_cast<LayoutWindow*>(w->widget()) : nullptr;
+}
+
+NoteWindow* MainWindow::activeNoteWindow() const {
+    QMdiSubWindow* w = mdi_->activeSubWindow();
+    return w ? qobject_cast<NoteWindow*>(w->widget()) : nullptr;
+}
+
+void MainWindow::addWindow(quint64 id, QWidget* w, const QString& title, int icon, QSize size) {
+    QMdiSubWindow* sub = mdi_->addSubWindow(w);
+    sub->setAttribute(Qt::WA_DeleteOnClose);
+    sub->setWindowTitle(title);
+    sub->setWindowIcon(style()->standardIcon(static_cast<QStyle::StandardPixmap>(icon)));
+    sub->resize(size);
+    windows_[id] = sub;
+    connect(sub, &QObject::destroyed, this, [this, id, sub] {
+        if (windows_.value(id) == sub) windows_.remove(id);  // not a window opened again meanwhile
+    });
+    sub->show();
+}
+
+LayoutWindow* MainWindow::openLayout(quint64 id) {
+    if (QMdiSubWindow* w = windows_.value(id)) {
+        mdi_->setActiveSubWindow(w);
+        w->showNormal();
+        return qobject_cast<LayoutWindow*>(w->widget());
+    }
+    LayoutSpec* l = project_->layout(id);
+    if (!l) return nullptr;
+    auto* lw = new LayoutWindow(project_, id);
+    connect(lw, &LayoutWindow::graphRequested, this, &MainWindow::openGraph);
+    addWindow(id, lw, l->name, QStyle::SP_FileDialogListView, {720, 640});
+    return lw;
+}
+
+NoteWindow* MainWindow::openNote(quint64 id) {
+    if (QMdiSubWindow* w = windows_.value(id)) {
+        mdi_->setActiveSubWindow(w);
+        w->showNormal();
+        return qobject_cast<NoteWindow*>(w->widget());
+    }
+    NoteSpec* n = project_->note(id);
+    if (!n) return nullptr;
+    auto* nw = new NoteWindow(project_, id);
+    addWindow(id, nw, n->name, QStyle::SP_FileIcon, {460, 360});
+    return nw;
+}
+
+void MainWindow::newLayout(quint64 graph, bool ask) {
+    LayoutSpec* l = project_->addLayout();
+    if (project_->graph(graph)) {
+        LayoutItem item;
+        item.graph = graph;
+        l->items.append(item);
+    }
+    const quint64 id = l->id;
+    LayoutWindow* w = openLayout(id);
+    if (!ask || w->properties()) return;
+    // closed with Annulla: it was never made
+    if (QMdiSubWindow* sub = windows_.value(id)) sub->close();
+    project_->removeLayout(id);
+}
+
+void MainWindow::newNote() {
+    NoteWindow* w = openNote(project_->addNote()->id);
+    w->setFocus();
+}
+
+Calculator* MainWindow::openCalculator() {
+    if (!calculator_) calculator_ = new Calculator(project_, this);
+    calculator_->show();
+    calculator_->raise();
+    calculator_->activateWindow();
+    return calculator_;
+}
+
+PeriodicTable* MainWindow::openPeriodicTable() {
+    if (!elements_) elements_ = new PeriodicTable(this);
+    elements_->show();
+    elements_->raise();
+    elements_->activateWindow();
+    return elements_;
 }
 
 static QString analysisTitle(const AnalysisSpec& a) {
@@ -597,6 +709,25 @@ void MainWindow::refreshTree() {
         it->setIcon(0, style()->standardIcon(QStyle::SP_FileDialogContentsView));
         if (QMdiSubWindow* w = windows_.value(a->id)) w->setWindowTitle(analysisTitle(*a));
     }
+    auto* layouts = new QTreeWidgetItem(tree_, {tx("Layout")});
+    auto* notes = new QTreeWidgetItem(tree_, {tx("Note")});
+    auto* presetItems = new QTreeWidgetItem(tree_, {tx("Preset")});
+    auto add = [this](QTreeWidgetItem* group, quint64 id, const QString& name, int kind, QStyle::StandardPixmap icon) {
+        auto* it = new QTreeWidgetItem(group, {name});
+        it->setData(0, kIdRole, QVariant::fromValue<quint64>(id));
+        it->setData(0, kKindRole, kind);
+        it->setIcon(0, style()->standardIcon(icon));
+        if (QMdiSubWindow* w = windows_.value(id)) w->setWindowTitle(name);
+        return it;
+    };
+    for (const auto& l : project_->layouts) add(layouts, l->id, l->name, 4, QStyle::SP_FileDialogListView);
+    for (const auto& n : project_->notes) add(notes, n->id, n->name, 5, QStyle::SP_FileIcon);
+    for (const auto& s : project_->presets)
+        add(presetItems, s->id, s->name, 6, s->kind == "graph" ? QStyle::SP_DesktopIcon : QStyle::SP_FileDialogListView)
+            ->setToolTip(0, s->kind == "graph" ? tx("Preset per i grafici") : tx("Preset per i layout"));
+    layouts->setData(0, kKindRole, -4);
+    notes->setData(0, kKindRole, -5);
+    presetItems->setData(0, kKindRole, -6);
     tree_->expandAll();
 }
 
@@ -606,11 +737,25 @@ void MainWindow::treeMenu(const QPoint& pos) {
     quint64 id = it->data(0, kIdRole).toULongLong();
     int kind = it->data(0, kKindRole).toInt();
     QMenu m(this);
-    m.addAction(tx("Apri"), this, [=, this] {
-        if (kind == 1) openSheet(id);
-        else if (kind == 2) openGraph(id);
-        else openAnalysis(id);
-    });
+    if (kind < 0) {
+        if (kind == -4) m.addAction(tx("Nuovo layout…"), this, [this] { newLayout(); });
+        else if (kind == -5) m.addAction(tx("Nuova nota di testo"), this, &MainWindow::newNote);
+        else m.addAction(tx("Importa preset (.gsd)…"), this, [this] { presets::importFiles(project_, this); });
+        m.exec(tree_->viewport()->mapToGlobal(pos));
+        return;
+    }
+    if (kind == 6)
+        m.addAction(tx("Esporta preset (.gsd)…"), this, [=, this] {
+            if (const PresetSpec* s = project_->preset(id)) presets::exportFile(*s, this);
+        });
+    else
+        m.addAction(tx("Apri"), this, [=, this] {
+            if (kind == 1) openSheet(id);
+            else if (kind == 2) openGraph(id);
+            else if (kind == 3) openAnalysis(id);
+            else if (kind == 4) openLayout(id);
+            else openNote(id);
+        });
     if (project_->isConstants(id)) {
         m.exec(tree_->viewport()->mapToGlobal(pos));
         return;
@@ -625,7 +770,10 @@ void MainWindow::treeMenu(const QPoint& pos) {
         if (QMdiSubWindow* w = windows_.value(id)) w->close();
         if (kind == 1) project_->removeSheet(id);
         else if (kind == 2) project_->removeGraph(id);
-        else project_->removeAnalysis(id);
+        else if (kind == 3) project_->removeAnalysis(id);
+        else if (kind == 4) project_->removeLayout(id);
+        else if (kind == 5) project_->removeNote(id);
+        else project_->removePreset(id);
     });
     m.exec(tree_->viewport()->mapToGlobal(pos));
 }
@@ -670,6 +818,7 @@ bool MainWindow::save(bool as) {
 void MainWindow::newProject() {
     if (!maybeSave()) return;
     mdi_->closeAllSubWindows();
+    windows_.clear();  // they are deleted later: a window of the next project may have the same number
     project_->clear();
     Worksheet* w = project_->addSheet();
     w->addColumn(ColumnRole::X);
@@ -690,8 +839,10 @@ void MainWindow::openProject() {
 }
 
 bool MainWindow::openFile(const QString& path) {
+    if (path.endsWith(".gsd", Qt::CaseInsensitive)) return presets::importFile(project_, path, this);
     if (!path.endsWith(".sgp", Qt::CaseInsensitive)) return importFile(path);
     mdi_->closeAllSubWindows();
+    windows_.clear();  // they are deleted later: a window of the next project may have the same number
     QString err;
     if (!project_->load(path, &err)) {
         QMessageBox::warning(this, tx("Apri"), err);
@@ -699,7 +850,10 @@ bool MainWindow::openFile(const QString& path) {
     }
     for (const auto& a : project_->analyses) openAnalysis(a->id);  // first: sheets and graphs stay in front
     for (const auto& s : project_->sheets) openSheet(s->id);
+    for (const auto& n : project_->notes) openNote(n->id);
     for (const auto& g : project_->graphs) openGraph(g->id);
+    for (const auto& l : project_->layouts) openLayout(l->id);
+    project_->setModified(false);  // opening a window is no change
     updateTitle();
     return true;
 }

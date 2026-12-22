@@ -5,10 +5,22 @@
 #include <QColor>
 #include <QJsonObject>
 #include <QRectF>
+#include <QSizeF>
+#include <QStringList>
 #include <QString>
 #include <QVector>
 
+// The look of a text. Sizes in points; empty family and size 0: the usual ones.
+struct TextStyle {
+    QString family;
+    double size = 0;
+    bool bold = false, italic = false;
+    bool operator==(const TextStyle&) const = default;
+};
+constexpr double kNumberPt = 9.75, kTitlePt = 10.5;  // the usual sizes
+
 struct AxisSpec {
+    TextStyle numbers, titleStyle;
     QString title;          // empty = automatic from the columns
     bool autoRange = true;
     double min = 0, max = 1;
@@ -42,6 +54,14 @@ struct SeriesSpec {
     QColor fillColor = QColor(44, 160, 44, 64);
 };
 
+// A mark on the graph with its x and y: on the nearest maximum or minimum of
+// a curve, or on any point along it.
+struct CursorSpec {
+    enum Kind { Maximum, Minimum, Free } kind = Free;
+    int series = -1;  // its curve; -1: a free one put where there was none, on the left axis
+    double x = 0, y = 0;
+};
+
 struct LayerSpec {
     QRectF rect{0, 0, 1, 1};  // fraction of the page
     QString title;
@@ -50,6 +70,9 @@ struct LayerSpec {
     bool legend = true;
     bool grid = false;
     QVector<SeriesSpec> series;
+    QVector<CursorSpec> cursors;
+    bool cursorDelta = true;  // Δx and Δy between the free cursors
+    void removeSeries(int index);  // with its cursors
     bool hasY2() const {
         for (const auto& s : series)
             if (s.y2) return true;
@@ -57,13 +80,35 @@ struct LayerSpec {
     }
 };
 
+// Lengths on paper are in 1/96 inch, the unit the graphs are drawn in.
+constexpr double kMm = 96 / 25.4;
+constexpr double kColumnGap = 5 * kMm;
+
+// The size of a graph: its window's, or a column of an A4 paper.
+enum class GraphSize { Custom, SingleColumn, DoubleColumn };
+QSizeF presetSize(GraphSize s);  // 85 × 65 mm, 175 × 110 mm; empty for Custom
+
 struct GraphSpec {
     quint64 id = 0;
     QString name;
     QVector<LayerSpec> layers{LayerSpec{}};
+    GraphSize sizeMode = GraphSize::Custom;
+    QSizeF size;             // empty: never shown yet
+    bool keepRatio = false;  // in the window that asks the size
+    QSizeF pageSize() const { return size.isEmpty() ? QSizeF(680, 470) : size; }
 };
 
 QColor seriesColor(int index);
 
+// The fonts usual in scientific papers that this computer has, by themselves
+// or as the free ones of the same measures; and one with those in its place.
+QStringList paperFonts();
+QStringList fontWithSubstitutes(const QString& family);
+
 QJsonObject toJson(const GraphSpec& g);
 GraphSpec graphFromJson(const QJsonObject& o);
+
+// A preset is the look of a graph without its data, titles and intervals:
+// size, texts, kind of axes, legend, grid, and the style of each series.
+QJsonObject graphPreset(const GraphSpec& g);
+void applyGraphPreset(GraphSpec& g, const QJsonObject& preset);

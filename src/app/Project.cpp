@@ -191,10 +191,16 @@ QString Project::uniqueName(const QString& base) const {
             if (g->name == n) return true;
         for (const auto& a : analyses)
             if (a->name == n) return true;
+        for (const auto& l : layouts)
+            if (l->name == n) return true;
+        for (const auto& s : presets)
+            if (s->name == n) return true;
+        for (const auto& s : notes)
+            if (s->name == n) return true;
         return false;
     };
     // the generic names numbered from 1 (Foglio1 / Sheet1), in the chosen language
-    bool generic = base == "Foglio" || base == "Grafico";
+    bool generic = base == "Foglio" || base == "Grafico" || base == "Layout" || base == "Nota";
     QString b = generic ? tx(base.toUtf8().constData()) : base;
     if (!generic && !used(b)) return b;
     for (int k = generic ? 1 : 2;; ++k) {
@@ -240,6 +246,87 @@ void Project::removeAnalysis(quint64 id) {
     emit structureChanged();
 }
 
+namespace {
+template <class T>
+T* findById(const std::vector<std::shared_ptr<T>>& v, quint64 id) {
+    for (const auto& s : v)
+        if (s->id == id) return s.get();
+    return nullptr;
+}
+template <class T>
+void eraseById(std::vector<std::shared_ptr<T>>& v, quint64 id) {
+    v.erase(std::remove_if(v.begin(), v.end(), [id](const auto& s) { return s->id == id; }), v.end());
+}
+}  // namespace
+
+LayoutSpec* Project::layout(quint64 id) const { return findById(layouts, id); }
+PresetSpec* Project::preset(quint64 id) const { return findById(presets, id); }
+NoteSpec* Project::note(quint64 id) const { return findById(notes, id); }
+
+LayoutSpec* Project::addLayout() {
+    auto l = std::make_shared<LayoutSpec>();
+    l->id = sing::newObjectId();
+    l->name = uniqueName("Layout");
+    layouts.push_back(l);
+    setModified();
+    emit structureChanged();
+    return l.get();
+}
+
+PresetSpec* Project::addPreset(const QString& kind, const QString& name, const QJsonObject& data) {
+    auto s = std::make_shared<PresetSpec>();
+    s->id = sing::newObjectId();
+    s->kind = kind;
+    s->name = uniqueName(name);
+    s->data = data;
+    presets.push_back(s);
+    setModified();
+    emit structureChanged();
+    return s.get();
+}
+
+NoteSpec* Project::addNote() {
+    auto n = std::make_shared<NoteSpec>();
+    n->id = sing::newObjectId();
+    n->name = uniqueName("Nota");
+    notes.push_back(n);
+    setModified();
+    emit structureChanged();
+    return n.get();
+}
+
+void Project::removeLayout(quint64 id) {
+    eraseById(layouts, id);
+    setModified();
+    emit structureChanged();
+}
+
+void Project::removePreset(quint64 id) {
+    eraseById(presets, id);
+    setModified();
+    emit structureChanged();
+}
+
+void Project::removeNote(quint64 id) {
+    eraseById(notes, id);
+    setModified();
+    emit structureChanged();
+}
+
+QVector<QRectF> Project::layoutPlaces(const LayoutSpec& l) const {
+    return arrange(l, [this](quint64 id, int& columns) {
+        const GraphSpec* g = graph(id);
+        columns = !g || g->sizeMode == GraphSize::Custom ? 0 : g->sizeMode == GraphSize::DoubleColumn ? 2 : 1;
+        return g ? g->pageSize() : QSizeF();
+    });
+}
+
+void Project::placeAll(LayoutSpec& l) const {
+    if (l.arrangement != LayoutSpec::Free) return;
+    const QVector<QRectF> r = layoutPlaces(l);
+    for (int k = 0; k < l.items.size(); ++k) l.items[k].rect = r[k];
+}
+
 void Project::removeSheet(quint64 id) {
     sheets.erase(std::remove_if(sheets.begin(), sheets.end(), [id](auto& s) { return s->id == id; }), sheets.end());
     undo_.erase(id);
@@ -251,6 +338,8 @@ void Project::removeSheet(quint64 id) {
 
 void Project::removeGraph(quint64 id) {
     graphs.erase(std::remove_if(graphs.begin(), graphs.end(), [id](auto& g) { return g->id == id; }), graphs.end());
+    for (const auto& l : layouts)
+        if (l->items.removeIf([id](const LayoutItem& i) { return i.graph == id; })) emit layoutChanged(l->id);
     setModified();
     emit structureChanged();
 }
@@ -264,9 +353,18 @@ bool Project::rename(quint64 id, const QString& name) {
         if (g->name == n && g->id != id) return false;
     for (const auto& a : analyses)
         if (a->name == n && a->id != id) return false;
+    for (const auto& l : layouts)
+        if (l->name == n && l->id != id) return false;
+    for (const auto& s : presets)
+        if (s->name == n && s->id != id) return false;
+    for (const auto& s : notes)
+        if (s->name == n && s->id != id) return false;
     if (Worksheet* w = sheet(id)) w->name = ss(n);
     else if (GraphSpec* g = graph(id)) g->name = n;
     else if (AnalysisSpec* a = analysis(id)) a->name = n;
+    else if (LayoutSpec* l = layout(id)) l->name = n;
+    else if (PresetSpec* s = preset(id)) s->name = n;
+    else if (NoteSpec* t = note(id)) t->name = n;
     else return false;
     setModified();
     emit structureChanged();
@@ -395,6 +493,11 @@ void Project::notifyGraph(quint64 id) {
     emit graphChanged(id);
 }
 
+void Project::notifyLayout(quint64 id) {
+    setModified();
+    emit layoutChanged(id);
+}
+
 void Project::setModified(bool m) {
     if (modified_ == m) return;
     modified_ = m;
@@ -407,12 +510,19 @@ bool Project::seriesData(const SeriesSpec& s, PlotWidget::Data& d) const {
     const Column* yc = w->byId(s.yCol);
     if (!yc || yc->kind != ColumnKind::Number) return false;
     d.y = QVector<double>(yc->data.begin(), yc->data.end());
+    // the unit as the label of the axis has it, in the brackets at its end
+    auto unitOf = [](const Column& c, const QString& label) {
+        const QString name = qs(c.displayName());
+        return label.size() > name.size() + 3 ? label.mid(name.size() + 2).chopped(1) : QString();
+    };
     d.yLabel = qs(yc->axisLabel());
+    d.yUnit = unitOf(*yc, d.yLabel);
     d.name = qs(yc->displayName());
     const Column* xc = s.xCol ? w->byId(s.xCol) : nullptr;
     if (xc && xc->kind == ColumnKind::Number) {
         d.x = QVector<double>(xc->data.begin(), xc->data.end());
         d.xLabel = qs(xc->axisLabel());
+        d.xUnit = unitOf(*xc, d.xLabel);
     } else {
         d.x.resize(d.y.size());
         for (int i = 0; i < d.y.size(); ++i) d.x[i] = i + 1;
@@ -567,7 +677,11 @@ bool Project::writeTo(const QString& path, QString* err) const {
         an.append(QJsonObject{{"id", QString::number(a->id)}, {"kind", a->kind}, {"name", a->name}, {"state", a->state}});
     QJsonArray cal;
     for (const auto& c : calibrations) cal.append(toJson(c));
-    QJsonObject root{{"constants", sheetJson(*constants_)}, {"format", "singularity"}, {"version", 1}, {"sheets", sh}, {"graphs", gr}, {"analyses", an}, {"calibrations", cal}};
+    QJsonArray la, pr, no;
+    for (const auto& l : layouts) la.append(toJson(*l));
+    for (const auto& s : presets) pr.append(QJsonObject{{"id", QString::number(s->id)}, {"kind", s->kind}, {"name", s->name}, {"data", s->data}});
+    for (const auto& n : notes) no.append(QJsonObject{{"id", QString::number(n->id)}, {"name", n->name}, {"text", n->text}});
+    QJsonObject root{{"layouts", la}, {"presets", pr}, {"notes", no}, {"constants", sheetJson(*constants_)}, {"format", "singularity"}, {"version", 1}, {"sheets", sh}, {"graphs", gr}, {"analyses", an}, {"calibrations", cal}};
     QFile f(path);
     if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
         if (err) *err = tx("Impossibile scrivere ") + path;
@@ -623,6 +737,31 @@ bool Project::load(const QString& path, QString* err) {
         sing::reserveObjectId(a->id);
         analyses.push_back(a);
     }
+    for (const auto& v : root["layouts"].toArray()) {
+        auto l = std::make_shared<LayoutSpec>(layoutFromJson(v.toObject()));
+        l->items.removeIf([this](const LayoutItem& i) { return !graph(i.graph); });
+        sing::reserveObjectId(l->id);
+        layouts.push_back(l);
+    }
+    for (const auto& v : root["presets"].toArray()) {
+        const QJsonObject o = v.toObject();
+        auto s = std::make_shared<PresetSpec>();
+        s->id = o["id"].toString().toULongLong();
+        s->kind = o["kind"].toString();
+        s->name = o["name"].toString();
+        s->data = o["data"].toObject();
+        sing::reserveObjectId(s->id);
+        presets.push_back(s);
+    }
+    for (const auto& v : root["notes"].toArray()) {
+        const QJsonObject o = v.toObject();
+        auto n = std::make_shared<NoteSpec>();
+        n->id = o["id"].toString().toULongLong();
+        n->name = o["name"].toString();
+        n->text = o["text"].toString();
+        sing::reserveObjectId(n->id);
+        notes.push_back(n);
+    }
     filePath = path;
     setModified(false);
     emit structureChanged();
@@ -635,6 +774,9 @@ void Project::clear() {
     graphs.clear();
     analyses.clear();
     calibrations.clear();
+    layouts.clear();
+    presets.clear();
+    notes.clear();
     newConstants();
     undo_.clear();
     redo_.clear();

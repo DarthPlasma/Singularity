@@ -881,6 +881,9 @@ void buildMenus(MainWindow& mw, QMenuBar* bar) {
     QMenu* ch = an->addMenu(tx("Cromatografia"));
     ch->addAction(tx("Picchi e concentrazioni…"), m, [m] { openChrom(*m); });
     ch->addAction(tx("Tarature…"), m, [m] { CalibrationDialog(m->project(), 0, m).exec(); });
+    an->addSeparator();
+    an->addAction(tx("Calcolatrice scientifica…"), m, [m] { m->openCalculator(); });
+    an->addAction(tx("Tavola periodica…"), m, [m] { m->openPeriodicTable(); });
 }
 
 void run(MainWindow& mw, const char* action) {

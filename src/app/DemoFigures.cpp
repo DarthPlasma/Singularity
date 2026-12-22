@@ -1,0 +1,430 @@
+// Checks and screenshots of what belongs to the figures of a paper: fonts,
+// sizes, cursors, presets, layouts; and of notes, calculator and elements.
+#include <QApplication>
+#include <QDir>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QKeyEvent>
+#include <QMdiArea>
+#include <QMdiSubWindow>
+#include <QMenu>
+#include <QMouseEvent>
+#include <QTimer>
+#include <QTreeWidget>
+#include <cmath>
+#include <cstdio>
+
+#include "app/Calculator.h"
+#include "app/Demo.h"
+#include "app/GraphWindow.h"
+#include "app/LayoutWindow.h"
+#include "app/MainWindow.h"
+#include "app/NoteWindow.h"
+#include "app/PeriodicTable.h"
+#include "app/PlotDialogs.h"
+#include "app/Presets.h"
+#include "app/Settings.h"
+
+using sing::Column;
+using sing::ColumnRole;
+
+namespace demo {
+
+namespace {
+
+void settle() {
+    for (int i = 0; i < 8; ++i) QApplication::processEvents();
+}
+
+struct Report {
+    const char* name;
+    bool good = true;
+    void check(bool ok, const char* what) {
+        if (!ok) std::printf("  %s: no\n", what);
+        good = good && ok;
+    }
+    ~Report() { std::printf("[demo] %s: %s\n", name, good ? "ok" : "ERRORE"); std::fflush(stdout); }
+};
+
+void mouse(QWidget* w, QEvent::Type t, QPointF at, Qt::MouseButton b = Qt::LeftButton) {
+    QMouseEvent e(t, at, w->mapToGlobal(at), b, t == QEvent::MouseButtonRelease ? Qt::NoButton : b, Qt::NoModifier);
+    QApplication::sendEvent(w, &e);
+}
+void drag(QWidget* w, QPointF from, QPointF to) {
+    mouse(w, QEvent::MouseButtonPress, from);
+    for (int k = 1; k <= 4; ++k) mouse(w, QEvent::MouseMove, from + (to - from) * (k / 4.0));
+    mouse(w, QEvent::MouseButtonRelease, to);
+    settle();
+}
+void key(QWidget* w, int k, const QString& text = {}) {
+    QKeyEvent e(QEvent::KeyPress, k, Qt::NoModifier, text);
+    QApplication::sendEvent(w, &e);
+    settle();
+}
+void typeText(QWidget* w, const QString& t) {
+    for (QChar c : t) key(w, 0, QString(c));
+}
+
+}  // namespace
+
+void figures(MainWindow& mw, const QString& dir) {
+    QDir().mkpath(dir);
+    auto file = [&](const char* n) { return QDir(dir).filePath(n); };
+    mw.resize(1440, 900);
+    mw.show();
+    Project* p = mw.project();
+    auto* mdi = mw.findChild<QMdiArea*>();
+    mdi->closeAllSubWindows();
+    p->clear();
+    settle();
+
+    sing::Worksheet* w = p->addSheet("Voltammetria");
+    w->addColumn(ColumnRole::X, "Potenziale", "V");
+    w->addColumn(ColumnRole::Y, "Corrente", "µA");
+    w->addColumn(ColumnRole::Y, "Bianco", "µA");
+    for (int k = 0; k <= 400; ++k) {
+        const double x = -0.2 + k * 0.002;
+        w->columns[0].data.push_back(x);
+        w->columns[1].data.push_back(12 * std::exp(-std::pow((x - 0.15) / 0.05, 2)) + 6 * std::exp(-std::pow((x - 0.42) / 0.06, 2)) - 5 * std::exp(-std::pow((x - 0.29) / 0.03, 2)) + 0.05 * std::sin(k * 1.7));
+        w->columns[2].data.push_back(1 + 2 * x);
+    }
+    w->recalc();
+    GraphWindow* g = mw.plotColumns(w->id, {1, 2}, SeriesStyle::Line);
+    settle();
+    PlotWidget* pl = g->plot();
+    auto* sub = qobject_cast<QMdiSubWindow*>(g->parentWidget());
+    LayerSpec& L = g->graph()->layers[0];
+    auto pixel = [&](double x, double y) {
+        double x0, x1, y0, y1;
+        pl->shownRange(0, 0, x0, x1);
+        pl->shownRange(0, 1, y0, y1);
+        const QRectF xr = pl->axisRect(0, PlotWidget::X), yr = pl->axisRect(0, PlotWidget::Y);
+        return QPointF(xr.left() + (x - x0) / (x1 - x0) * xr.width(), yr.bottom() - (y - y0) / (y1 - y0) * yr.height());
+    };
+
+    {
+        Report r{"dimensioni"};
+        r.check(g->graph()->sizeMode == GraphSize::Custom && g->graph()->size == QSizeF(pl->size()), "la prima volta è quella della finestra");
+        g->setSize(GraphSize::SingleColumn);
+        settle();
+        r.check(pl->size() == QSize(321, 246) && g->graph()->sizeMode == GraphSize::SingleColumn, "singola colonna");
+        pl->grab().save(file("30-singola-colonna.png"));
+        ExportDialog ex(pl, &mw);
+        r.check(std::fabs(ex.size().width() / kMm - 85) < 0.01 && std::fabs(ex.size().height() / kMm - 65) < 0.01, "esportazione a 85 x 65 mm");
+        g->setSize(GraphSize::DoubleColumn);
+        settle();
+        r.check(pl->size() == QSizeF(QSizeF(175, 110) * kMm).toSize(), "doppia colonna");
+        sub->showMaximized();
+        settle();
+        r.check(g->graph()->sizeMode == GraphSize::DoubleColumn && pl->pictureSize() == g->graph()->size, "a tutto schermo resta");
+        sub->showNormal();
+        settle();
+        r.check(g->graph()->sizeMode == GraphSize::DoubleColumn && pl->size() == g->graph()->size.toSize(), "tornando indietro resta");
+        sub->resize(700, 520);
+        settle();
+        r.check(g->graph()->sizeMode == GraphSize::Custom && g->graph()->size == QSizeF(pl->size()), "tirando la finestra diventa personalizzata");
+        GraphSizeDialog d(g->graph()->size, false);
+        r.check(!d.keepRatio() && std::fabs(d.size().width() - g->graph()->size.width()) < 0.5, "finestrella");
+        d.grab().save(file("31-dimensioni.png"));
+    }
+
+    {
+        Report r{"cursori"};
+        r.check(pl->addCursor(0, CursorSpec::Maximum, pixel(0.40, 7)), "massimo");
+        settle();
+        r.check(std::fabs(L.cursors[0].x - 0.42) < 0.012 && L.cursors[0].series == 0, "sul picco vicino");
+        r.check(pl->addCursor(0, CursorSpec::Minimum, pixel(0.31, -3)), "minimo");
+        settle();
+        r.check(std::fabs(L.cursors[1].x - 0.29) < 0.012 && L.cursors[1].y < -3, "sulla valle");
+        auto apart = [&] {
+            QVector<QRectF> used{pl->legendRect(0)};
+            const QRectF xr = pl->axisRect(0, PlotWidget::X), yr = pl->axisRect(0, PlotWidget::Y);
+            const QRectF frame(QPointF(xr.left(), yr.top()), QPointF(xr.right(), yr.bottom()));
+            for (int k = 0; k < L.cursors.size(); ++k) {
+                const auto c = pl->cursorGeo(0, k);
+                if (!c.shown || !frame.contains(c.label)) return false;
+                for (const QRectF& u : used)
+                    if (u.intersects(c.label)) return false;
+                for (size_t i = 0; i < w->columns[0].data.size(); ++i)
+                    for (int s : {1, 2})
+                        if (c.label.contains(pixel(w->columns[0].data[i], w->columns[size_t(s)].data[i]))) return false;
+                used << c.label;
+            }
+            return true;
+        };
+        r.check(apart(), "etichette libere");
+        // drag the first from its label to the other peak
+        const auto c0 = pl->cursorGeo(0, 0);
+        drag(pl, c0.label.center(), c0.label.center() + pixel(0.16, 11) - c0.at);
+        r.check(std::fabs(L.cursors[0].x - 0.15) < 0.012 && L.cursors[0].y > 11.5, "trascinato sull'altro picco");
+        // and on the other curve: its highest point is the last
+        drag(pl, pl->cursorGeo(0, 0).at, pixel(0.55, 2.2));
+        r.check(L.cursors[0].series == 1 && L.cursors[0].x > 0.59, "sull'altra curva");
+        drag(pl, pl->cursorGeo(0, 0).at, pixel(0.15, 12));
+        pl->addCursor(0, CursorSpec::Free, pixel(0.0, 8));
+        pl->addCursor(0, CursorSpec::Free, pixel(0.52, 3));
+        settle();
+        auto height = [&](int column, double x) {  // of the curve there
+            const double at = (x + 0.2) / 0.002;
+            const auto& y = w->columns[size_t(column)].data;
+            const size_t i = std::min<size_t>(size_t(at), y.size() - 2);
+            return y[i] + (at - double(i)) * (y[i + 1] - y[i]);
+        };
+        auto upon = [&](int k, int series) { return L.cursors[k].series == series && std::fabs(L.cursors[k].y - height(series + 1, L.cursors[k].x)) < 0.01; };
+        r.check(L.cursors.size() == 4 && upon(2, 0) && upon(3, 1), "liberi sulla curva piu' vicina al clic");
+        // along its curve: past the crossing (0,08 V) it stays on it
+        drag(pl, pl->cursorGeo(0, 3).at, pixel(0.02, 1.1));
+        r.check(upon(3, 1) && std::fabs(L.cursors[3].x - 0.02) < 0.02, "scorre oltre l'incrocio");
+        drag(pl, pl->cursorGeo(0, 3).at, pixel(0.15, 11.9));
+        r.check(upon(3, 0), "portato sull'altra curva");
+        drag(pl, pl->cursorGeo(0, 3).at, pixel(0.42, 5.9));
+        r.check(upon(3, 0) && std::fabs(L.cursors[3].x - 0.42) < 0.02, "scorre sul picco vicino");
+        r.check(apart(), "quattro etichette libere");
+        pl->grab().save(file("32-cursori.png"));
+        QMenu m;
+        pl->fillMenu(m, pixel(0.1, 5).toPoint());
+        m.popup({50, 50});
+        settle();
+        m.grab().save(file("33-menu-grafico.png"));
+        m.hide();
+        pl->setMinimumSize(150, 110);
+        // selected by a click, deleted with Canc
+        mouse(pl, QEvent::MouseButtonPress, pl->cursorGeo(0, 3).label.center());
+        mouse(pl, QEvent::MouseButtonRelease, pl->cursorGeo(0, 3).label.center());
+        r.check(L.cursors.size() == 4, "un clic non sposta");
+        key(pl, Qt::Key_Delete);
+        r.check(L.cursors.size() == 3, "Canc");
+        key(pl, Qt::Key_Delete);
+        r.check(L.cursors.size() == 3, "Canc senza selezione");
+        // the data change: the cursor follows its peak
+        const double was = L.cursors[0].x;
+        p->beginEdit(w->id);
+        for (double& v : w->columns[1].data) v *= 1.5;
+        p->endEdit(w->id);
+        settle();
+        r.check(std::fabs(pl->cursorGeo(0, 0).y - 18) < 0.3 && std::fabs(pl->cursorGeo(0, 0).x - was) < 0.02, "segue i dati");
+        r.check(L.cursors[2].kind == CursorSpec::Free && std::fabs(pl->cursorGeo(0, 2).x - L.cursors[2].x) < 1e-9 &&
+                    std::fabs(pl->cursorGeo(0, 2).y - height(L.cursors[2].series + 1, L.cursors[2].x)) < 0.02, "il libero resta sulla curva");
+        // a series removed takes its cursors with it
+        LayerSpec t = L;
+        t.removeSeries(0);
+        r.check(t.cursors.isEmpty() && t.series.size() == 1, "serie tolta");
+        L.cursors.removeLast();
+        settle();
+    }
+
+    {
+        Report r{"caratteri degli assi"};
+        r.check(paperFonts().contains("Times New Roman") && paperFonts().contains("Arial"), "caratteri da articolo");
+        bool opened = false;
+        QTimer::singleShot(100, [&] {
+            if (auto* d = qobject_cast<AxisStyleDialog*>(QApplication::activeModalWidget())) {
+                opened = true;
+                d->grab().save(file("34-caratteri.png"));
+                d->reject();
+            }
+        });
+        const QJsonObject before = toJson(*g->graph());
+        mouse(pl, QEvent::MouseButtonDblClick, pl->axisRect(0, PlotWidget::X).center());
+        settle();
+        r.check(opened && toJson(*g->graph()) == before, "doppio clic, Annulla");
+        const QRectF plain = pl->axisRect(0, PlotWidget::X);
+        for (AxisSpec* a : {&L.x, &L.y}) {
+            a->numbers = {"Times New Roman", 14, false, false};
+            a->titleStyle = {"Times New Roman", 20, true, true};
+        }
+        p->notifyGraph(g->graphId());
+        settle();
+        r.check(pl->axisRect(0, PlotWidget::X).height() > plain.height() + 15, "più spazio ai testi");
+        r.check(toJson(graphFromJson(toJson(*g->graph()))) == toJson(*g->graph()), "salvati nel progetto");
+        pl->grab().save(file("35-times.png"));
+    }
+
+    {
+        Report r{"preset"};
+        L.series[0].color = QColor(200, 0, 100);
+        L.series[0].width = 3;
+        g->setSize(GraphSize::SingleColumn);
+        settle();
+        const PresetSpec* s = p->addPreset("graph", "Articolo", graphPreset(*g->graph()));
+        QString err;
+        PresetSpec back;
+        r.check(presets::write(file("articolo.gsd"), *s, &err) && presets::read(file("articolo.gsd"), back, &err) && back.data == s->data && back.name == "Articolo", "file gsd");
+        QFile bad(file("rotto.gsd"));
+        bad.open(QIODevice::WriteOnly);
+        bad.write("{\"format\":\"altro\"}");
+        bad.close();
+        r.check(!presets::read(file("rotto.gsd"), back, &err) && !err.isEmpty(), "file sbagliato");
+        QFile::remove(file("rotto.gsd"));
+        r.check(presets::importFile(p, file("articolo.gsd"), &mw) && p->presets.size() == 2 && p->presets[1]->name != "Articolo", "importato con un altro nome");
+        r.check(!QString(QJsonDocument(s->data).toJson()).contains("Corrente") && !QString(QJsonDocument(s->data).toJson()).contains("\"sheet\""), "senza dati");
+        GraphWindow* g2 = mw.plotColumns(w->id, {1, 2}, SeriesStyle::Scatter);
+        settle();
+        g2->graph()->layers[0].x.title = "Titolo mio";
+        applyGraphPreset(*g2->graph(), s->data);
+        p->notifyGraph(g2->graphId());
+        settle();
+        const LayerSpec& M = g2->graph()->layers[0];
+        r.check(g2->plot()->size() == QSize(321, 246) && M.series[0].color == QColor(200, 0, 100) && M.series[0].width == 3 && M.series[0].style == SeriesStyle::Line &&
+                    M.x.numbers.family == "Times New Roman" && M.x.title == "Titolo mio" && M.series[0].yCol == w->columns[1].id,
+                "applicato");
+    }
+
+    {
+        Report r{"layout"};
+        for (int k = 0; k < 2; ++k) mw.plotColumns(w->id, {k + 1}, SeriesStyle::Line);
+        settle();
+        mw.openGraph(p->graphs[2]->id)->setSize(GraphSize::DoubleColumn);
+        mw.openGraph(p->graphs[3]->id)->setSize(GraphSize::SingleColumn);
+        settle();
+        mw.newLayout(0, false);
+        LayoutSpec* l = p->layouts[0].get();
+        LayoutWindow* lw = mw.openLayout(l->id);
+        lw->parentWidget()->resize(760, 760);
+        {
+            LayoutDialog d(p, l->id, &mw);
+            for (const auto& q : p->graphs) d.add(q->id);
+            d.add(p->graphs[0]->id);
+            r.check(l->items.size() == 4, "ogni grafico una volta");
+            d.removeGraph(p->graphs[1]->id);
+            r.check(l->items.size() == 3, "tolto");
+            d.add(p->graphs[1]->id);
+            d.show();
+            settle();
+            d.grab().save(file("36-finestra-layout.png"));
+            d.accept();
+        }
+        auto mm = [&](int k) { const QRectF q = p->layoutPlaces(*l)[k]; return QRectF(q.topLeft() / kMm, q.size() / kMm); };
+        auto near_ = [](double a, double b) { return std::fabs(a - b) < 0.05; };
+        // single, double, single, single
+        r.check(near_(mm(0).width(), 85) && near_(mm(0).height(), 65) && near_(mm(1).width(), 175) && near_(mm(1).height(), 110), "dimensioni dei grafici");
+        r.check(mm(1).top() > mm(0).bottom() && near_(mm(1).left(), 0) && mm(2).top() > mm(1).bottom(), "la doppia prende due colonne");
+        r.check(near_(mm(2).top(), mm(3).top()) && near_(mm(3).left(), 90) && near_(mm(3).right(), 175), "due singole affiancate");
+        settle();
+        lw->grab().save(file("37-layout-quadrato.png"));
+        l->arrangement = LayoutSpec::SingleColumn;
+        r.check(mm(0).bottom() < mm(1).top() && mm(1).bottom() < mm(2).top() && mm(2).bottom() < mm(3).top() && near_(mm(0).center().x(), mm(1).center().x()), "in linea");
+        l->arrangement = LayoutSpec::DoubleColumn;
+        r.check(layoutIndexText(1, 0) == "A" && layoutIndexText(2, 27) == "ab" && layoutIndexText(6, 2) == "3)" && layoutIndexText(4, 1) == "B)" && layoutIndexText(0, 0).isEmpty(), "indici");
+        p->notifyLayout(l->id);
+        settle();
+        // a graph dragged: the arrangement becomes free, the others stay
+        LayoutView* v = lw->view();
+        const QRectF three = mm(3), two = mm(2);
+        drag(v, v->onScreen(3).center(), v->onScreen(3).center() + QPointF(0, 60));
+        r.check(l->arrangement == LayoutSpec::Free && mm(3).top() > three.top() + 10 && near_(mm(3).left(), three.left()) && mm(2) == two, "trascinato: libero");
+        const QRectF big = mm(3);
+        const QPointF corner = v->onScreen(3).bottomRight() - QPointF(4, 4);
+        drag(v, corner, corner + QPointF(-40, -30));
+        r.check(mm(3).width() < big.width() - 5 && mm(3).height() < big.height() - 5 && near_(mm(3).left(), big.left()), "ridimensionato");
+        lw->grab().save(file("38-layout-libero.png"));
+        const QImage im = v->toImage(v->pictureSize(), 2);
+        r.check(std::abs(im.width() - 2 * v->page().width()) <= 1 && v->exportTo(file("39-layout.pdf"), v->pictureSize(), 300) && v->exportTo(file("39-layout.png"), v->pictureSize(), 300), "esportato");
+        const PresetSpec* s = p->addPreset("layout", "Pagina", layoutPreset(*l));
+        LayoutSpec copy = *l;
+        copy.arrangement = LayoutSpec::SingleColumn;
+        for (auto& i : copy.items) i.rect = QRectF();
+        applyLayoutPreset(copy, s->data);
+        r.check(toJson(copy) == toJson(*l), "preset di layout");
+        mw.newLayout(p->graphs[0]->id, false);
+        r.check(p->layouts.size() == 2 && p->layouts[1]->items.size() == 1, "nuovo da un grafico");
+    }
+
+    {
+        Report r{"nota di testo"};
+        mw.newNote();
+        auto* n = mw.openNote(p->notes[0]->id);
+        typeText(n, "Elettrolita: KOH 1 M");
+        r.check(p->notes[0]->text == "Elettrolita: KOH 1 M", "nel progetto");
+        n->parentWidget()->close();
+        settle();
+        QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        r.check(mw.openNote(p->notes[0]->id)->toPlainText() == "Elettrolita: KOH 1 M", "riaperta");
+        r.check(p->rename(p->notes[0]->id, "Condizioni") && !p->rename(p->notes[0]->id, "Articolo"), "nomi");
+    }
+
+    {
+        Report r{"progetto salvato e riaperto"};
+        QString err;
+        Project q;
+        r.check(p->writeTo(file("figure.sgp"), &err) && q.load(file("figure.sgp"), &err), "scritto e letto");
+        r.check(q.layouts.size() == p->layouts.size() && q.notes.size() == 1 && q.presets.size() == p->presets.size() && q.graphs.size() == p->graphs.size(), "quanti");
+        for (size_t k = 0; r.good && k < q.graphs.size(); ++k) r.check(toJson(*q.graphs[k]) == toJson(*p->graphs[k]), "grafico");
+        for (size_t k = 0; r.good && k < q.layouts.size(); ++k) r.check(toJson(*q.layouts[k]) == toJson(*p->layouts[k]), "layout");
+        for (size_t k = 0; r.good && k < q.presets.size(); ++k) r.check(q.presets[k]->data == p->presets[k]->data && q.presets[k]->name == p->presets[k]->name, "preset");
+        r.check(q.notes[0]->text == p->notes[0]->text, "nota");
+        const quint64 first = q.graphs[0]->id;
+        q.removeGraph(first);
+        r.check(q.layouts[1]->items.isEmpty() && q.layouts[0]->items.size() == 3, "grafico eliminato, tolto dai layout");
+        // opened in the window: sizes as they were, nothing to be saved
+        const auto before = toJson(*p->graphs[0]);
+        r.check(mw.openFile(file("figure.sgp")), "aperto");
+        settle();
+        r.check(!p->isModified(), "aprire non modifica");
+        r.check(toJson(*p->graphs[0]) == before && mw.openGraph(p->graphs[0]->id)->plot()->size() == p->graphs[0]->size.toSize(), "stesse dimensioni");
+        settle();
+        mw.grab().save(file("40-progetto.png"));
+        QFile::remove(file("figure.sgp"));
+    }
+
+    {
+        Report r{"calcolatrice"};
+        Calculator* c = mw.openCalculator();
+        auto run = [&](std::initializer_list<const char*> keys) {
+            c->press("C");
+            for (const char* k : keys) c->press(QString::fromUtf8(k));
+            return c->shown();
+        };
+        auto is = [&](const QString& line, const QString& point) {
+            const QString want = prefs::inSheet(point);
+            const QString got = c->result(line);
+            if (got != want) std::printf("  %s = %s, atteso %s\n", qPrintable(line), qPrintable(got), qPrintable(want));
+            r.check(got == want, "conto");
+        };
+        c->press("RAD");
+        const bool wasDegrees = !(c->result("sin(30)").endsWith("5") && c->result("sin(30)").size() == 3);  // before the press above
+        const bool degrees = c->result("sin(30)").startsWith("0") && c->result("sin(30)").endsWith("5");
+        if (!degrees) c->press("RAD");
+        is("sin(30)", "0.5");
+        is("asin(1)", "90");
+        is("2*tan(45)+cos(60)", "2.5");
+        c->press("RAD");
+        is("sin(pi/2)", "1");
+        is("sqrt(-4)", "2i");
+        is("5[mV]/2[mA]", "2.5 Ω");
+        is("1,5*2", "3");
+        is("max(1,5)", "5");
+        is("fact(5)/2^3", "15");
+        r.check(run({"7", "×", "8", "="}) == "= 56", "7 x 8");
+        c->press("+");
+        c->press("4");
+        c->press("=");
+        r.check(c->shown() == "= 60" && c->line() == "ans+4", "continua dal risultato");
+        c->press("√");
+        c->press("=");
+        r.check(c->shown() == c->result("sqrt(60)").prepend("= "), "radice del risultato");
+        r.check(run({"1", "÷", "0", "="}) != "= inf" && !run({"1", "÷", "0", "="}).startsWith("="), "diviso zero");
+        r.check(run({"1", ".", "5", "EE", "−", "3", "="}) == prefs::inSheet("= 0.0015"), "1.5e-3");
+        run({"3", "M+", "C", "4", "M+"});
+        r.check(run({"MR", "="}) == "= 7", "memoria");
+        run({"5", "[ ]", "V", "="});
+        settle();
+        c->grab().save(file("41-calcolatrice.png"));
+        if (wasDegrees) c->press("RAD");  // the choice of who uses this computer stays
+        c->hide();
+    }
+
+    {
+        Report r{"tavola periodica"};
+        PeriodicTable* t = mw.openPeriodicTable();
+        for (char ch : std::string("CuSO4.5H2O")) t->type(QString(QChar(ch)));
+        settle();
+        r.check(t->formula() == QString::fromUtf8("CuSO₄·5H₂O") && t->result() == prefs::inSheet("249.677") + " g/mol", "formula scritta");
+        if (!r.good) std::printf("  %s %s\n", qPrintable(t->formula()), qPrintable(t->result()));
+        t->grab().save(file("42-tavola-periodica.png"));
+        t->hide();
+    }
+}
+
+}  // namespace demo

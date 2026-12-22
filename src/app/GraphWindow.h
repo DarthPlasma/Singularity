@@ -18,8 +18,20 @@ public:
 
     void properties(int layer = 0, bool addSeries = false);
     void exportImage();
+    void setSize(GraphSize mode, QSizeF size = {});  // the window follows
+    void askSize();
+    void axisStyle(int layer, int axis);
+    // Makes the window as big as the size of the graph; the first time takes the window's.
+    void applySize();
+
+signals:
+    void layoutRequested(quint64 graph);
 
 private:
+    bool pending_ = false;   // a size to be given when the window is no longer maximized
+    bool checking_ = false;  // checkSize() is about to run
+    void checkSize();        // resized by hand: the size becomes a custom one
+    void fillMenu(QMenu& m);
     Project* project_;
     quint64 id_;
     PlotWidget* plot_;

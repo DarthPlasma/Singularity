@@ -13,6 +13,10 @@ class QTreeWidget;
 class QTextBrowser;
 class WorksheetWindow;
 class GraphWindow;
+class LayoutWindow;
+class NoteWindow;
+class Calculator;
+class PeriodicTable;
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -26,6 +30,13 @@ public:
     GraphWindow* activeGraphWindow() const;
     WorksheetWindow* openSheet(quint64 id);
     GraphWindow* openGraph(quint64 id);
+    LayoutWindow* openLayout(quint64 id);
+    NoteWindow* openNote(quint64 id);
+    // A new layout, with a graph if one is given, and its dialog.
+    void newLayout(quint64 graph = 0, bool ask = true);
+    void newNote();
+    Calculator* openCalculator();
+    PeriodicTable* openPeriodicTable();
     // An analysis of the project ("eis", "volt"): new on a sheet, or opened again.
     QWidget* newAnalysis(const QString& kind, quint64 sheetId);
     QWidget* openAnalysis(quint64 id);
@@ -50,6 +61,8 @@ private:
     QMdiArea* mdi_;
     QTreeWidget* tree_;
     QTextBrowser* log_;
+    Calculator* calculator_ = nullptr;
+    PeriodicTable* elements_ = nullptr;
     QMap<quint64, QMdiSubWindow*> windows_;
     quint64 lastSheet_ = 0;
 
@@ -57,6 +70,9 @@ private:
     void buildReportButton();
     void buildSettingsMenu();
     void refreshTree();
+    LayoutWindow* activeLayoutWindow() const;
+    NoteWindow* activeNoteWindow() const;
+    void addWindow(quint64 id, QWidget* w, const QString& title, int icon, QSize size);
     void syncAnalysis(quint64 id);
     void syncAnalyses();
     void updateTitle();

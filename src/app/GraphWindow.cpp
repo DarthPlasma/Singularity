@@ -1,11 +1,17 @@
 #include "app/Lang.h"
 #include "app/GraphWindow.h"
 
+#include <QActionGroup>
 #include <QLabel>
+#include <QMdiSubWindow>
+#include <QMenu>
+#include <QTimer>
 #include <QVBoxLayout>
+#include <cmath>
 
 #include "app/Dialogs.h"
 #include "app/PlotDialogs.h"
+#include "app/Presets.h"
 
 GraphWindow::GraphWindow(Project* p, quint64 id, QWidget* parent) : QWidget(parent), project_(p), id_(id) {
     plot_ = new PlotWidget(this);
@@ -13,24 +19,36 @@ GraphWindow::GraphWindow(Project* p, quint64 id, QWidget* parent) : QWidget(pare
     plot_->setProvider([p](const SeriesSpec& s, PlotWidget::Data& d) { return p->seriesData(s, d); });
     status_ = new QLabel(" ");
     status_->setStyleSheet("color:#555; padding:2px 6px;");
+    status_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);  // the window may be narrower
     auto* lay = new QVBoxLayout(this);
     lay->setContentsMargins(0, 0, 0, 0);
     lay->setSpacing(0);
     lay->addWidget(plot_, 1);
     lay->addWidget(status_);
     connect(plot_, &PlotWidget::hover, status_, &QLabel::setText);
-    connect(plot_, &PlotWidget::edited, this, [this] { project_->setModified(); });
+    connect(plot_, &PlotWidget::edited, this, [this] {
+        project_->setModified();
+        emit project_->graphDrawn(id_);
+    });
     connect(plot_, &PlotWidget::propertiesRequested, this, [this](int l) { properties(l); });
     connect(plot_, &PlotWidget::addSeriesRequested, this, [this](int l) { properties(l, true); });
     connect(plot_, &PlotWidget::exportRequested, this, &GraphWindow::exportImage);
+    connect(plot_, &PlotWidget::axisRequested, this, &GraphWindow::axisStyle);
+    connect(plot_, &PlotWidget::resized, this, [this] {
+        if (checking_) return;
+        checking_ = true;
+        QTimer::singleShot(0, this, &GraphWindow::checkSize);  // when the state of the window is known
+    });
+    plot_->setMenuExtra([this](QMenu& m, int) { fillMenu(m); });
     connect(p, &Project::sheetChanged, plot_, [this] { plot_->update(); });
     connect(p, &Project::graphChanged, plot_, [this](quint64 g) {
         if (g == id_) {
             plot_->setGraph(project_->graph(id_));
             plot_->update();
+            applySize();
         }
     });
-    status_->setText(tx("Rotella: zoom (su un asse: solo quello) · trascina: sposta · Maiusc+trascina: zoom su un rettangolo · doppio clic: scala automatica"));
+    status_->setText(tx("Rotella: zoom (su un asse: solo quello) · trascina: sposta · Maiusc+trascina: zoom su un rettangolo · doppio clic: scala automatica (su un asse: i suoi caratteri)"));
 }
 
 void GraphWindow::properties(int layer, bool addSeries) {
@@ -45,4 +63,88 @@ void GraphWindow::properties(int layer, bool addSeries) {
 
 void GraphWindow::exportImage() {
     if (GraphSpec* g = graph()) ExportDialog::run(plot_, g->name, this);
+}
+
+void GraphWindow::axisStyle(int layer, int axis) {
+    if (graph()) AxisStyleDialog(plot_, layer, axis, this).exec();
+}
+
+void GraphWindow::fillMenu(QMenu& m) {
+    const GraphSpec* g = graph();
+    if (!g) return;
+    QMenu* size = m.addMenu(tx("Dimensioni"));
+    auto* group = new QActionGroup(size);
+    auto mm = [](GraphSize s) {
+        const QSizeF v = presetSize(s) / kMm;
+        return QString(" (%1 × %2 mm)").arg(std::lround(v.width())).arg(std::lround(v.height()));
+    };
+    const std::pair<GraphSize, QString> choices[] = {{GraphSize::SingleColumn, tx("Singola colonna") + mm(GraphSize::SingleColumn)},
+                                                     {GraphSize::DoubleColumn, tx("Doppia colonna") + mm(GraphSize::DoubleColumn)},
+                                                     {GraphSize::Custom, tx("Personalizzata…")}};
+    for (const auto& c : choices) {
+        const GraphSize mode = c.first;
+        QAction* a = size->addAction(c.second);
+        a->setCheckable(true);
+        a->setChecked(g->sizeMode == mode);
+        group->addAction(a);
+        connect(a, &QAction::triggered, this, [this, mode] {
+            if (mode == GraphSize::Custom) askSize();
+            else setSize(mode);
+        });
+    }
+    presets::fillMenu(m, project_, "graph", this, [this] { return graphPreset(*graph()); }, [this](const QJsonObject& data) {
+        if (!graph()) return;
+        applyGraphPreset(*graph(), data);
+        project_->notifyGraph(id_);
+    });
+    m.addAction(tx("Nuovo layout con questo grafico…"), this, [this] { emit layoutRequested(id_); });
+}
+
+void GraphWindow::askSize() {
+    GraphSpec* g = graph();
+    if (!g) return;
+    GraphSizeDialog dlg(g->pageSize(), g->keepRatio, this);
+    if (dlg.exec() != QDialog::Accepted) return;
+    g->keepRatio = dlg.keepRatio();
+    setSize(GraphSize::Custom, dlg.size());
+}
+
+void GraphWindow::setSize(GraphSize mode, QSizeF size) {
+    GraphSpec* g = graph();
+    if (!g) return;
+    g->sizeMode = mode;
+    g->size = mode == GraphSize::Custom ? size : presetSize(mode);
+    // a size asked by hand is to be seen
+    if (auto* sub = qobject_cast<QMdiSubWindow*>(parentWidget()); sub && sub->isMaximized()) sub->showNormal();
+    project_->notifyGraph(id_);
+}
+
+void GraphWindow::applySize() {
+    GraphSpec* g = graph();
+    auto* sub = qobject_cast<QMdiSubWindow*>(parentWidget());
+    if (!g || !sub || !sub->isVisible()) return;
+    if (sub->isMaximized() || sub->isMinimized()) {
+        pending_ = !g->size.isEmpty();
+        return;
+    }
+    pending_ = false;
+    if (g->size.isEmpty()) {
+        g->size = plot_->size();
+        return;
+    }
+    for (int k = 0; k < 2 && plot_->size() != g->size.toSize(); ++k) sub->resize(sub->size() + g->size.toSize() - plot_->size());
+}
+
+void GraphWindow::checkSize() {
+    checking_ = false;
+    GraphSpec* g = graph();
+    auto* sub = qobject_cast<QMdiSubWindow*>(parentWidget());
+    if (!g || !sub || !sub->isVisible() || sub->isMaximized() || sub->isMinimized()) return;
+    if (pending_) return applySize();
+    if (g->size.isEmpty() || plot_->size() == g->size.toSize()) return;
+    if (g->sizeMode != GraphSize::Custom) status_->setText(tx("Finestra ridimensionata: la dimensione del grafico ora è «Personalizzata»."));
+    g->sizeMode = GraphSize::Custom;
+    g->size = plot_->size();
+    project_->setModified();
+    emit project_->graphDrawn(id_);
 }

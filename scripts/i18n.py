@@ -15,7 +15,7 @@ import json, os, re, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TABLE = os.path.join(ROOT, 'resources', 'i18n', 'en.json')
-EXTRA = ['Foglio', 'Grafico']
+EXTRA = ['Foglio', 'Grafico', 'Layout', 'Nota']
 LIT = r'"((?:[^"\\]|\\.)*)"'
 
 
