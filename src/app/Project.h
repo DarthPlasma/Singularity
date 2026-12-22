@@ -18,7 +18,7 @@
 // An impedance, voltammetry or chromatography analysis: its choices, as its window gives them.
 struct AnalysisSpec {
     quint64 id = 0;
-    QString kind;  // "eis", "volt", "chrom"
+    QString kind;  // "eis", "volt", "chrom", "chromtable"
     QString name;
     QJsonObject state;
 };

@@ -25,6 +25,7 @@
 #include "app/Lang.h"
 #include "app/MainWindow.h"
 #include "app/Settings.h"
+#include "app/ChromTableWindow.h"
 #include "app/ChromWindow.h"
 #include "app/VoltWindow.h"
 #include "app/WorksheetWindow.h"
@@ -268,6 +269,8 @@ QString write(MainWindow& mw, QString* where) {
             if (auto* v = qobject_cast<VoltWindow*>(w))
                 for (const QString& l : v->debugState().split('\n')) out << "      " << l << "\n";
             if (auto* c = qobject_cast<ChromWindow*>(w))
+                for (const QString& l : c->debugState().split('\n')) out << "      " << l << "\n";
+            if (auto* c = qobject_cast<ChromTableWindow*>(w))
                 for (const QString& l : c->debugState().split('\n')) out << "      " << l << "\n";
         }
     out << "status bar: " << mw.statusBar()->currentMessage() << "\n\n";

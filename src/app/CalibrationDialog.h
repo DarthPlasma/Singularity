@@ -22,7 +22,8 @@ public:
     void setCell(int row, int column, const QString& text);  // for the demo
     void accept() override;
 
-    enum Column { Name, Time, Window, Slope, SlopeErr, Intercept, InterceptErr, SignalUnit, ConcUnit, Min, Max, MolarMass, Line, Columns };
+    enum Column { Name, Time, Window, Slope, SlopeErr, Intercept, InterceptErr, SignalUnit, ConcUnit, Min, Max, MolarMass, Line, Standards, Columns };
+    void editLine(int row);  // its standards, in a window
 
 protected:
     bool eventFilter(QObject* o, QEvent* e) override;
@@ -46,5 +47,7 @@ private:
     void addRows(int n);
     void refreshLines();
     void paste();
+    void setStandards(int row, const sing::chrom::Compound& k);
+    void writeLine(int row, const sing::chrom::Compound& k);
     QString freeName(const QString& base) const;
 };

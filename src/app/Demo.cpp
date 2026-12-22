@@ -38,6 +38,12 @@
 #include "app/GraphWindow.h"
 #include "app/MainWindow.h"
 #include "app/CalibrationDialog.h"
+#include "app/CalibrationLineDialog.h"
+#include <QCheckBox>
+#include <QJsonArray>
+#include <QLineEdit>
+#include <QToolButton>
+#include "app/ChromTableWindow.h"
 #include "app/ChromWindow.h"
 #include "app/ElectrodeDialog.h"
 #include "app/VoltWindow.h"
@@ -312,8 +318,49 @@ void run(MainWindow& mw, const QString& dir, const QString& dataDir) {
                                      "mV·min", "%", "0", k == 2 ? "35" : "100"};
             for (int c = 0; c < 11; ++c) cal.setCell(k, c, cells[c]);
         }
+        cal.resize(1400, 560);
         cal.show();
         settle();
+        {   // the line of the first compound from its standards, then opened again
+            bool good = true;
+            QToolButton* first = nullptr;
+            for (auto* b : cal.findChildren<QToolButton*>())
+                if (b->text() == tx("Inserisci retta di taratura") && !first) first = b;
+            auto open = [&](auto use) {
+                QTimer::singleShot(0, qApp, [&good, use] {
+                    auto* d = qobject_cast<CalibrationLineDialog*>(QApplication::activeModalWidget());
+                    if (!d) { good = false; return; }
+                    use(d);
+                    d->accept();
+                });
+                if (first) first->click();
+            };
+            open([&](CalibrationLineDialog* d) {
+                const char* const rows[][2] = {{"5", "7,6"}, {"10", "14,8"}, {"25", "37,9"}, {"50", "74,6"}, {"100", "150,1"}};
+                for (int k = 0; k < 5; ++k)
+                    for (int c = 0; c < 2; ++c) d->setCell(k, c, rows[k][c]);
+                settle();
+                d->grab().save(QDir(dir).filePath("34-retta-di-taratura.png"));
+            });
+            auto* t = cal.findChild<QTableWidget*>();
+            auto cell = [&](int c) { return t->item(0, c)->text().replace(',', '.').toDouble(); };
+            good = good && first && std::fabs(cell(CalibrationDialog::Slope) - 1.5) < 0.01 && cell(CalibrationDialog::Intercept) != 0 && cell(CalibrationDialog::Min) == 5 &&
+                   cell(CalibrationDialog::Max) == 100 && first->text().contains("5");
+            const double free = cell(CalibrationDialog::Slope);
+            open([&](CalibrationLineDialog* d) {
+                good = good && d->compound().standards.size() == 5 && !d->compound().throughZero;
+                d->findChild<QCheckBox*>()->setChecked(true);
+            });
+            good = good && cell(CalibrationDialog::Slope) != free && cell(CalibrationDialog::Intercept) == 0;
+            CalibrationSpec c;
+            c.data.compounds.resize(1);
+            c.data.compounds[0].standards = {{1, 2.5}, {3, 7}};
+            c.data.compounds[0].throughZero = true;
+            const auto back = calibrationFromJson(toJson(c)).data.compounds[0];
+            good = good && back.standards.size() == 2 && back.standards[1].signal == 7 && back.throughZero;
+            std::printf("[demo] retta di taratura: %s\n", good ? "ok" : "ERRORE");
+            cal.setCell(0, CalibrationDialog::Min, "0");
+        }
         cal.grab().save(QDir(dir).filePath("24-tarature.png"));
         cal.accept();
         ChromStartDialog start(&mw);
@@ -339,7 +386,8 @@ void run(MainWindow& mw, const QString& dir, const QString& dataDir) {
         cw->logResult();
         cw->logResult();
         sing::Worksheet* log = p->sheets.back().get();
-        bool good = log->columns.size() == 15 && log->rowCount() == 8 && log->columns[11].unit == "%" && p->calibrations.size() == 1;
+        const auto& kept = p->calibrations[0].data.compounds[0];
+        bool good = kept.standards.size() == 5 && kept.throughZero && log->columns.size() == 15 && log->rowCount() == 8 && log->columns[11].unit == "%" && p->calibrations.size() == 1;
         for (size_t k = 0; good && k < 4; ++k)
             good = log->columns[3].textAt(k) == mix[k].name && std::fabs(log->columns[11].data[k] / mix[k].conc - 1) < 0.02 &&
                    std::fabs(log->columns[14].data[k] / mix[k].conc - 1) < 0.02 && std::fabs(log->columns[5].data[k] / mix[k].area - 1) < 0.02;
@@ -377,6 +425,44 @@ void run(MainWindow& mw, const QString& dir, const QString& dataDir) {
         }
         cw->parentWidget()->close();
         settle();
+        {   // the same mixture from its areas only, two samples; then in uL
+            using T = ChromTableWindow;
+            auto* tw = qobject_cast<T*>(mw.newAnalysis("chromtable", 0));
+            maximize(tw);
+            tw->setCalibration(p->calibrations[0].id);
+            tw->paste("Campione\tComposto\tArea\tTempo\nA\tH2\t30\n\to2\t8\n\tN2\t32\n\t\t27\t5,2\nB\tH2\t15\t\n\tCO2\t13,5\n\tXe\t4", 0, T::Sample);
+            auto near = [](double a, double b) { return std::fabs(a / b - 1) < 1e-3; };
+            const auto& R = tw->rows();
+            bool ok = R.size() == 7 && R[1].compound == "O2" && R[3].compound == "CO2" && near(R[3].q.conc, 30) && near(R[1].q.conc, 10) &&
+                      R[4].sample == "B" && R[5].sample == "B" && near(R[5].q.conc, 15) && R[6].compound.isEmpty() && std::isnan(R[6].q.conc) && !std::isfinite(R[0].fraction);
+            tw->setMode(ch::Technique::Gas, ch::Output::MoleFractions);
+            const double h2 = R[0].q.conc, all = h2 + 10 + 40 + 30;
+            ok = ok && near(R[0].fraction, h2 / all) && near(R[5].fraction, 15 / (15 + R[4].q.conc));
+            shot(mw, dir, "35-tabella-aree");
+            sing::Worksheet* out = p->sheet(tw->resultsToSheet());
+            ok = ok && out && out->rowCount() == 7 && out->columns.size() == 8 && out->columns[4].unit == "%" && near(out->columns[4].data[3], 30) &&
+                 out->columns[1].textAt(3) == "CO2" && out->columns[1].textAt(6) == "Xe" && near(out->columns[7].data[0], 100 * h2 / all);
+            tw->setMode(ch::Technique::Gas, ch::Output::Concentrations);
+            tw->setCalibration(p->calibrations[1].id);  // the lines in uL: volumes by itself
+            ok = ok && near(R[3].q.conc, 30) && near(R[3].fraction, 30 / all);
+            tw->setInjected("0,2", "mL");
+            ok = ok && near(R[3].fraction, 0.15);
+            // areas in another unit, and the state kept
+            for (auto* e : tw->findChildren<QLineEdit*>())
+                if (e->toolTip().contains("mV·s")) { e->setText("mV·s"); emit e->editingFinished(); }
+            ok = ok && near(R[3].q.conc, 0.5);
+            const QJsonObject state = tw->state();
+            tw->setCell(0, T::Signal, "abc");
+            ok = ok && R.size() == 6;
+            tw->restore(state);
+            ok = ok && tw->state() == state && R.size() == 7 && near(R[3].q.conc, 0.5);
+            tw->addCompounds();
+            ok = ok && R.size() == 7 && tw->state()["rows"].toArray().size() == 11;
+            std::printf("[demo] tabella delle aree: %s\n", ok ? "ok" : "ERRORE");
+            if (!ok) std::printf("%s\n", qPrintable(tw->debugState()));
+            tw->parentWidget()->close();
+            settle();
+        }
     }
 
     // --- reference electrode of a potential, with undo and a file

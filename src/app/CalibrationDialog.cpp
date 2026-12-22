@@ -17,12 +17,16 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSettings>
+#include <QScreen>
 #include <QTableWidget>
+#include <QToolButton>
 #include <QVBoxLayout>
 #include <algorithm>
 #include <cmath>
 #include <set>
+#include <stdexcept>
 
+#include "app/CalibrationLineDialog.h"
 #include "app/Lang.h"
 #include "app/Settings.h"
 
@@ -30,11 +34,13 @@ namespace chrom = sing::chrom;
 
 namespace {
 QString cellNumber(double v) { return std::isfinite(v) ? prefs::inSheet(QString::number(v, 'g', 10)) : QString(); }
+// The standards stay with their row, on its first cell.
+constexpr int kStandards = Qt::UserRole + 1, kThroughZero = Qt::UserRole + 2;
 }  // namespace
 
 CalibrationDialog::CalibrationDialog(Project* p, quint64 selected, QWidget* parent) : QDialog(parent), project_(p), list_(p->calibrations) {
     setWindowTitle(tx("Tarature"));
-    resize(1180, 560);
+    resize(std::min(1400, screen()->availableGeometry().width() - 40), 560);
     which_ = new QComboBox;
     which_->setMinimumWidth(220);
     auto button = [this](const QString& t, auto f, bool needOne) {
@@ -135,9 +141,10 @@ CalibrationDialog::CalibrationDialog(Project* p, quint64 selected, QWidget* pare
 
     table_ = new QTableWidget(0, Columns);
     table_->horizontalHeader()->setSectionResizeMode(Line, QHeaderView::Stretch);
+    table_->horizontalHeader()->moveSection(Standards, 1);  // beside the name, always in sight
     table_->verticalHeader()->setDefaultSectionSize(24);
     table_->installEventFilter(this);
-    formula_ = new QLabel(tx("Basta scrivere composto, tempo di ritenzione, pendenza e unità: il resto è facoltativo. Si possono incollare righe da Excel."));
+    formula_ = new QLabel(tx("Basta scrivere composto, tempo di ritenzione, pendenza e unità: il resto è facoltativo. La pendenza si può calcolare dagli standard con il pulsante della riga. Si possono incollare righe da Excel."));
     formula_->setWordWrap(true);
     formula_->setStyleSheet("color:#555");
     auto* rowsLay = new QHBoxLayout;
@@ -171,7 +178,22 @@ CalibrationDialog::CalibrationDialog(Project* p, quint64 selected, QWidget* pare
     });
     connect(timeUnit_, &QLineEdit::textChanged, this, [this] { refreshLines(); });
     connect(signal_, &QComboBox::currentIndexChanged, this, [this] { refreshLines(); });
-    connect(form_, &QComboBox::currentIndexChanged, this, [this] { refreshLines(); });
+    connect(form_, &QComboBox::currentIndexChanged, this, [this] {
+        if (loading_) return;
+        // the lines computed here follow the form chosen
+        chrom::Calibration c;
+        c.inverse = form_->currentIndex() == 1;
+        for (int r = 0; r < table_->rowCount(); ++r) {
+            chrom::Compound k = compoundAt(r, nullptr);
+            if (k.standards.empty()) continue;
+            try {
+                chrom::fitLine(c, k);
+                writeLine(r, k);
+            } catch (const std::invalid_argument&) {  // the line stays, to be looked at
+            }
+        }
+        refreshLines();
+    });
 
     if (list_.empty()) {
         CalibrationSpec c;
@@ -207,6 +229,15 @@ void CalibrationDialog::addRows(int n) {
         table_->insertRow(r);
         for (int c = 0; c < Columns; ++c) table_->setItem(r, c, new QTableWidgetItem);
         table_->item(r, Line)->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
+        table_->item(r, Standards)->setFlags(Qt::NoItemFlags);  // Tab goes past it
+        auto* b = new QToolButton;
+        b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+        b->setToolTip(tx("La retta calcolata dagli standard, anche forzata per lo zero"));
+        connect(b, &QToolButton::clicked, this, [this, b] {
+            for (int row = 0; row < table_->rowCount(); ++row)
+                if (table_->cellWidget(row, Standards) == b) return editLine(row);
+        });
+        table_->setCellWidget(r, Standards, b);
     }
     loading_ = false;
 }
@@ -232,6 +263,7 @@ void CalibrationDialog::showCalibration(int index) {
                                      k.seIntercept != 0 ? cellNumber(k.seIntercept) : QString(), qs(k.signalUnit), qs(k.concUnit),
                                      cellNumber(k.cMin), cellNumber(k.cMax), cellNumber(k.molarMass)};
             for (int col = 0; col < Line; ++col) table_->item(static_cast<int>(r), col)->setText(cells[col]);
+            setStandards(static_cast<int>(r), k);
         }
     }
     loading_ = false;
@@ -239,6 +271,7 @@ void CalibrationDialog::showCalibration(int index) {
     table_->resizeColumnsToContents();
     table_->horizontalHeader()->setSectionResizeMode(Line, QHeaderView::Stretch);
     table_->setColumnWidth(Name, std::max(120, table_->columnWidth(Name)));
+    table_->setColumnWidth(Standards, fontMetrics().horizontalAdvance(tx("Inserisci retta di taratura")) + 20);
 }
 
 bool CalibrationDialog::emptyRow(int row) const {
@@ -271,6 +304,8 @@ chrom::Compound CalibrationDialog::compoundAt(int row, QString* err) const {
     k.cMin = number(Min, NAN);
     k.cMax = number(Max, NAN);
     k.molarMass = number(MolarMass, NAN);
+    for (const QVariant& v : table_->item(row, Name)->data(kStandards).toList()) k.standards.push_back({v.toPointF().x(), v.toPointF().y()});
+    k.throughZero = table_->item(row, Name)->data(kThroughZero).toBool();
     return k;
 }
 
@@ -295,7 +330,7 @@ void CalibrationDialog::refreshLines() {
     const QString heads[] = {tx("Composto"), tx("t ritenzione") + "\n(" + t + ")", tx("Tolleranza ±") + "\n(" + t + ")", tx("Pendenza") + "\nm",
                              tx("Errore di m") + "\n±", tx("Intercetta") + "\nq", tx("Errore di q") + "\n±",
                              (height ? tx("Unità dell'altezza") : tx("Unità dell'area")), tx("Unità di C\n(conc. o volume)"),
-                             tx("Da") + "\n" + tx("(tarato)"), tx("A") + "\n" + tx("(tarato)"), tx("Massa molare") + "\n(g/mol)", tx("Retta con le unità")};
+                             tx("Da") + "\n" + tx("(tarato)"), tx("A") + "\n" + tx("(tarato)"), tx("Massa molare") + "\n(g/mol)", tx("Retta con le unità"), tx("Standard")};
     for (int c = 0; c < Columns; ++c) table_->setHorizontalHeaderItem(c, new QTableWidgetItem(heads[c]));
     table_->horizontalHeaderItem(Window)->setToolTip(tx("Quanto il picco può distare dal tempo di ritenzione. Vuota: 2 % del tempo."));
     table_->horizontalHeaderItem(SignalUnit)->setToolTip(tx("Per esempio mV·min o mV·s. Vuota: la stessa del cromatogramma."));
@@ -316,8 +351,50 @@ void CalibrationDialog::refreshLines() {
         it->setText(err.isEmpty() ? text : err);
         it->setForeground(err.isEmpty() ? QColor(60, 60, 60) : QColor(198, 40, 40));
         it->setToolTip(it->text());
+        if (emptyRow(r)) setStandards(r, {});  // a row cleared is a new one
+        const auto points = table_->item(r, Name)->data(kStandards).toList().size();
+        if (auto* b = qobject_cast<QToolButton*>(table_->cellWidget(r, Standards)))
+            b->setText(points ? QString(tx("Modifica retta (punti: %1)")).arg(points) : tx("Inserisci retta di taratura"));
     }
     loading_ = false;
+}
+
+void CalibrationDialog::setStandards(int row, const chrom::Compound& k) {
+    QVariantList points;
+    for (const chrom::Standard& s : k.standards) points << QPointF(s.conc, s.signal);
+    table_->item(row, Name)->setData(kStandards, points);
+    table_->item(row, Name)->setData(kThroughZero, k.throughZero);
+}
+
+void CalibrationDialog::writeLine(int row, const chrom::Compound& k) {
+    const bool was = loading_;
+    loading_ = true;
+    auto put = [&](int c, double v, int digits = 7) {
+        const bool none = digits < 7 && v == 0;  // no error
+        table_->item(row, c)->setText(none || !std::isfinite(v) ? QString() : prefs::inSheet(QString::number(v, 'g', digits)));
+    };
+    put(Slope, k.slope);
+    put(SlopeErr, k.seSlope, 3);
+    put(Intercept, k.intercept);
+    put(InterceptErr, k.seIntercept, 3);
+    put(Min, k.cMin);
+    put(Max, k.cMax);
+    loading_ = was;
+}
+
+void CalibrationDialog::editLine(int row) {
+    setFocus();  // ends the cell being written
+    chrom::Calibration c;
+    c.height = signal_->currentIndex() == 1;
+    c.inverse = form_->currentIndex() == 1;
+    CalibrationLineDialog d(c, compoundAt(row, nullptr), this);
+    if (d.exec() != QDialog::Accepted) return;
+    loading_ = true;
+    if (!d.compound().standards.empty()) writeLine(row, d.compound());
+    setStandards(row, d.compound());
+    loading_ = false;
+    refreshLines();
+    for (int col : {Slope, SlopeErr, Intercept, InterceptErr, Min, Max}) table_->resizeColumnToContents(col);
 }
 
 void CalibrationDialog::setCell(int row, int column, const QString& text) { table_->item(row, column)->setText(text); }

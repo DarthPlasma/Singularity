@@ -168,11 +168,19 @@ void Project::setCalibrations(std::vector<CalibrationSpec> c) {
 QJsonObject toJson(const CalibrationSpec& c) {
     auto number = [](double v) { return std::isfinite(v) ? QJsonValue(v) : QJsonValue(); };
     QJsonArray rows;
-    for (const auto& k : c.data.compounds)
-        rows.append(QJsonObject{{"name", qs(k.name)}, {"time", number(k.time)}, {"window", number(k.window)},
+    for (const auto& k : c.data.compounds) {
+        QJsonObject row{{"name", qs(k.name)}, {"time", number(k.time)}, {"window", number(k.window)},
                                 {"slope", number(k.slope)}, {"intercept", number(k.intercept)}, {"seSlope", number(k.seSlope)},
                                 {"seIntercept", number(k.seIntercept)}, {"signalUnit", qs(k.signalUnit)}, {"concUnit", qs(k.concUnit)},
-                                {"min", number(k.cMin)}, {"max", number(k.cMax)}, {"molarMass", number(k.molarMass)}});
+                                {"min", number(k.cMin)}, {"max", number(k.cMax)}, {"molarMass", number(k.molarMass)}};
+        if (!k.standards.empty()) {
+            QJsonArray standards;
+            for (const auto& s : k.standards) standards.append(QJsonArray{s.conc, s.signal});
+            row["standards"] = standards;
+            row["throughZero"] = k.throughZero;
+        }
+        rows.append(row);
+    }
     return {{"id", QString::number(c.id)}, {"name", c.name}, {"timeUnit", qs(c.data.timeUnit)},
             {"height", c.data.height}, {"inverse", c.data.inverse}, {"compounds", rows}};
 }
@@ -199,6 +207,11 @@ CalibrationSpec calibrationFromJson(const QJsonObject& o) {
         k.cMin = r["min"].toDouble(NAN);
         k.cMax = r["max"].toDouble(NAN);
         k.molarMass = r["molarMass"].toDouble(NAN);
+        for (const auto& s : r["standards"].toArray()) {
+            const QJsonArray two = s.toArray();
+            if (two.size() == 2 && two[0].isDouble() && two[1].isDouble()) k.standards.push_back({two[0].toDouble(), two[1].toDouble()});
+        }
+        k.throughZero = r["throughZero"].toBool();
         c.data.compounds.push_back(k);
     }
     return c;

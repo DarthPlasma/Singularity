@@ -996,6 +996,30 @@ static void testChromatography() {
     c.inverse = false;
     CHECK(!ch::check(c, ch::Compound{}).empty() && ch::check(c, c.compounds[0]).empty());
 
+    // the line from the standards
+    ch::Calibration form;
+    ch::Compound std3;
+    std3.standards = {{10, 21}, {20, 41}, {30, 61}};
+    auto fit = ch::fitLine(form, std3);
+    CHECK(near(std3.slope, 2, 1e-12) && near(std3.intercept, 1, 1e-9) && std3.cMin == 10 && std3.cMax == 30 && near(fit.r2, 1, 1e-12));
+    form.inverse = true;
+    ch::fitLine(form, std3);
+    CHECK(near(std3.slope, 0.5, 1e-12) && near(std3.intercept, -0.5, 1e-9));
+    form.inverse = false;
+    std3.throughZero = true;
+    ch::fitLine(form, std3);  // sum xy / sum xx
+    CHECK(near(std3.slope, 2860.0 / 1400, 1e-12) && std3.intercept == 0 && std3.seIntercept == 0 && std3.seSlope > 0);
+    std3.standards = {{20, 50}};
+    ch::fitLine(form, std3);
+    CHECK(near(std3.slope, 2.5, 1e-12) && std3.seSlope == 0 && std3.cMin == 0 && std3.cMax == 20);
+    std3.throughZero = false;
+    for (const auto& bad : std::vector<std::vector<ch::Standard>>{{}, {{1, 2}}, {{1, 2}, {1, 3}}, {{1, 2}, {2, 2}}}) {
+        std3.standards = bad;
+        bool thrown = false;
+        try { ch::fitLine(form, std3); } catch (const std::invalid_argument&) { thrown = true; }
+        CHECK(thrown && near(std3.slope, 2.5, 1e-12));
+    }
+
     // fractions: methanol and water, 1 mol/L and 18.015 g/L (1 mol/L)
     ch::Calibration l;
     ch::Compound a, b;

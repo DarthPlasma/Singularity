@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "core/units.h"
+#include "stats/stats.h"
 
 namespace sing::chrom {
 
@@ -49,6 +50,10 @@ double emg(double t, double mu, double sigma, double tau);
 
 // ------------------------------------------------------------ calibration
 
+struct Standard {
+    double conc, signal;  // in the units of the compound
+};
+
 struct Compound {
     std::string name;
     double time = kNone, window = kNone;  // retention time and tolerance; no window: 2 % of the time
@@ -56,6 +61,8 @@ struct Compound {
     std::string signalUnit, concUnit;     // signalUnit empty: the one of the chromatogram
     double cMin = kNone, cMax = kNone;    // calibrated interval
     double molarMass = kNone;             // g/mol, to go from mass to moles
+    std::vector<Standard> standards;      // what the line was computed from; none: written by hand
+    bool throughZero = false;
 
     double tolerance() const { return window > 0 ? window : 0.02 * std::fabs(time); }
 };
@@ -69,6 +76,10 @@ struct Calibration {
 
 // "" when the compound can be used.
 std::string check(const Calibration& c, const Compound& k);
+// The least squares line through the standards of k, in the form c asks: writes
+// slope, intercept, their errors and the calibrated interval. One standard is
+// enough through zero. Throws std::invalid_argument with a message for the user.
+stats::LinearFit fitLine(const Calibration& c, Compound& k);
 // The line with its units: "Area = 2.5 mV·min/ppm · C + 0.1 mV·min".
 std::string lineText(const Calibration& c, const Compound& k);
 

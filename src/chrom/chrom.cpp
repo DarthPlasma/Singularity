@@ -271,6 +271,35 @@ std::string check(const Calibration& c, const Compound& k) {
     return {};
 }
 
+stats::LinearFit fitLine(const Calibration& c, Compound& k) {
+    std::vector<double> x, y;
+    double lo = std::numeric_limits<double>::infinity(), hi = -lo;
+    for (const Standard& s : k.standards) {
+        x.push_back(c.inverse ? s.signal : s.conc);
+        y.push_back(c.inverse ? s.conc : s.signal);
+        lo = std::min(lo, s.conc);
+        hi = std::max(hi, s.conc);
+    }
+    stats::LinearFit f;
+    if (k.throughZero && x.size() == 1) {
+        if (x[0] == 0) throw std::invalid_argument(loc("Per una retta forzata per lo zero serve un punto diverso da zero"));
+        f.slope = y[0] / x[0];
+        f.n = 1;
+        f.throughOrigin = true;
+        f.r2 = kNone;
+    } else {
+        f = stats::linearRegression(x, y, nullptr, k.throughZero);
+    }
+    if (!std::isfinite(f.slope) || f.slope == 0) throw std::invalid_argument(loc("La retta è orizzontale: il segnale non cambia con la concentrazione"));
+    k.slope = f.slope;
+    k.intercept = f.intercept;
+    k.seSlope = f.dof > 0 ? f.seSlope : 0;
+    k.seIntercept = f.dof > 0 ? f.seIntercept : 0;
+    k.cMin = lo < hi ? lo : std::min(0.0, lo);
+    k.cMax = lo < hi ? hi : std::max(0.0, hi);
+    return f;
+}
+
 std::string lineText(const Calibration& c, const Compound& k) {
     const UnitParse s = parseUnit(k.signalUnit), q = parseUnit(k.concUnit);
     if (!s.ok || !q.ok) return {};

@@ -139,7 +139,7 @@ FIGURES = {
     "proprieta": ("43-proprieta",), "singola": ("45-singola-7pt",), "intervallo": ("48-intervallo-assi",),
     "esporta": ("21-esporta-immagine",), "layout": ("37-layout-quadrato",), "finestra-layout": ("36-finestra-layout",),
     "nyquist": ("2-impedenza-nyquist",), "kk": ("4-impedenza-kk", FULL), "voltammetria": ("5-voltammetria",),
-    "tafel": ("6-tafel",), "butler": ("7-butler-volmer",), "tarature": ("24-tarature",),
+    "tafel": ("6-tafel",), "butler": ("7-butler-volmer",), "tarature": ("24-tarature",), "retta-taratura": ("34-retta-di-taratura",), "tabella-aree": ("35-tabella-aree",),
     "cromatografia": ("26-cromatografia-concentrazioni",), "elettrodo": ("31-cambia-elettrodo",),
     "calcolatrice": ("41-calcolatrice",), "tavola": ("42-tavola-periodica",),
     "esempio": ("../../esempi/cella-a-combustibile",),

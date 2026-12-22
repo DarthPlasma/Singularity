@@ -404,7 +404,15 @@ Il valore si può correggere e si può aggiungere un elettrodo personalizzato. O
 
 Per ogni composto bastano nome, tempo di ritenzione, pendenza e unità. Intercetta, errori, intervallo tarato e massa molare sono facoltativi. Si possono incollare righe da Excel.
 
-Una taratura si salva nel progetto. *Su file…* e *Da file…* la portano in un altro (`.sgcal`).
+La retta si può anche **calcolare dagli standard**: in ogni riga, accanto al nome, *Inserisci retta di taratura* apre una finestra dove scrivere (o incollare) concentrazione e area di ogni standard.
+
+![La retta calcolata dagli standard, con errori e R².](retta-taratura)
+
+- **Forza il passaggio per lo zero** toglie l'intercetta; in questo caso basta anche un solo standard.
+- Con *OK* pendenza, intercetta, errori e intervallo tarato vengono scritti nella riga, al posto di quelli che c'erano.
+- Lo stesso pulsante riapre gli standard per modificarli. Se cambi la forma della retta (*Area = m · C + q* o *C = m · Area + q*) il calcolo si ripete da solo.
+
+Una taratura si salva nel progetto, con i suoi standard. *Su file…* e *Da file…* la portano in un altro (`.sgcal`).
 
 ## Delimitare i picchi
 
@@ -421,6 +429,20 @@ La tabella riporta tempo di ritenzione, area, altezza, larghezza, asimmetria, ri
 - **Volumi:** per iniezioni di gas, con rette in µL contro area. Con il volume iniettato le percentuali sono sul campione intero, altrimenti sulla somma dei composti.
 
 > I picchi senza composto restano fuori dalla somma delle frazioni. Il programma segnala quanti sono.
+
+## Modalità tabella: dalle aree già note
+
+Alcuni strumenti danno solo le aree, non il cromatogramma. *Analisi → Cromatografia → Modalità tabella* parte da quelle.
+
+![Due campioni: in grigio ciò che il programma ricava da solo, in rosso un composto che non è nella taratura.](tabella-aree)
+
+- Scegli la **taratura**, poi scrivi le aree o incollale da Excel: campione, composto, area e tempo di ritenzione.
+- Il **composto** si sceglie per nome. Se lo lasci vuoto, viene riconosciuto dal tempo di ritenzione.
+- Il **campione** serve solo se ne hai più di uno. Vuoto è quello della riga sopra; le percentuali si calcolano campione per campione.
+- Il **risultato** è lo stesso dell'analisi dei picchi: concentrazioni, frazioni molari (%) o volumi (µL e %).
+- **Unità delle aree** va scritta solo se è diversa da quella della taratura.
+
+*Crea un foglio con i risultati* ne fa ogni volta uno nuovo. La tabella resta nel progetto, come le altre analisi.
 
 # Strumenti
 
