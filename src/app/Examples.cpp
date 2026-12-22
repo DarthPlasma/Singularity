@@ -593,6 +593,8 @@ bool examples(MainWindow& mw, const QString& dir) {
         ok = ok && mw.openFile(path);
         settle();
         if (ok) err = x.check(mw);
+        for (const auto& g : mw.project()->graphs)
+            if (const QStringList mixed = mw.project()->mixedUnits(*g); !mixed.isEmpty()) err += " " + g->name + ": " + mixed.join("; ");
         ok = ok && err.isEmpty();
         // its first graph, or the whole window of its analysis
         Project* p = mw.project();

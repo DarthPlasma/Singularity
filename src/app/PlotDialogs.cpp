@@ -1,5 +1,6 @@
 #include "app/PlotDialogs.h"
 
+#include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
@@ -267,6 +268,53 @@ void AxisRangeDialog::accept() {
     QDialog::accept();
 }
 
+// ================================================================= FontRow
+
+void FontRow::build(QFormLayout* form, const TextStyle& now, double usual, const QString& automatic, const std::function<void()>& changed) {
+    usual_ = usual;
+    family = new QComboBox;
+    family->addItem(automatic, QString());
+    QStringList fonts = paperFonts();
+    if (!now.family.isEmpty() && !fonts.contains(now.family)) fonts << now.family;
+    for (const QString& f : fonts) {
+        family->addItem(f, f);
+        QFont shown = QApplication::font();
+        shown.setFamilies(fontWithSubstitutes(f));
+        family->setItemData(family->count() - 1, shown, Qt::FontRole);
+    }
+    family->setCurrentIndex(std::max(0, family->findData(now.family)));
+    size = new QDoubleSpinBox;
+    size->setRange(4, 72);
+    size->setDecimals(2);
+    size->setSingleStep(0.5);
+    size->setSuffix(" pt");
+    size->setValue(now.size > 0 ? now.size : usual);
+    bold = new QCheckBox(tx("Grassetto"));
+    italic = new QCheckBox(tx("Corsivo"));
+    bold->setChecked(now.bold);
+    italic->setChecked(now.italic);
+    form->addRow(tx("Carattere:"), family);
+    form->addRow(tx("Dimensione:"), size);
+    auto* style = new QHBoxLayout;
+    style->addWidget(bold);
+    style->addWidget(italic);
+    style->addStretch(1);
+    form->addRow("", style);
+    QObject::connect(family, &QComboBox::currentIndexChanged, family, [changed] { changed(); });
+    QObject::connect(size, &QDoubleSpinBox::valueChanged, size, [changed] { changed(); });
+    QObject::connect(bold, &QCheckBox::toggled, bold, [changed] { changed(); });
+    QObject::connect(italic, &QCheckBox::toggled, italic, [changed] { changed(); });
+}
+
+TextStyle FontRow::style() const {
+    TextStyle t;
+    t.family = family->currentData().toString();
+    t.size = size->value() == usual_ ? 0 : size->value();
+    t.bold = bold->isChecked();
+    t.italic = italic->isChecked();
+    return t;
+}
+
 // ========================================================= AxisStyleDialog
 
 AxisStyleDialog::AxisStyleDialog(PlotWidget* plot, int layer, int axis, QWidget* parent) : QDialog(parent), plot_(plot), layer_(layer), axis_(axis) {
@@ -284,44 +332,12 @@ AxisStyleDialog::AxisStyleDialog(PlotWidget* plot, int layer, int axis, QWidget*
     const QString groups[] = {tx("Numeri dell'asse"), tx("Titolo dell'asse")};
     auto* lay = new QVBoxLayout(this);
     for (int k = 0; k < 2; ++k) {
-        Row& r = rows_[k];
-        r.family = new QComboBox;
-        r.family->addItem(tx("Quello del programma"), QString());
-        QStringList fonts = paperFonts();
-        if (!now[k].family.isEmpty() && !fonts.contains(now[k].family)) fonts << now[k].family;
-        for (const QString& f : fonts) {
-            r.family->addItem(f, f);
-            QFont shown = font();
-            shown.setFamilies(fontWithSubstitutes(f));
-            r.family->setItemData(r.family->count() - 1, shown, Qt::FontRole);
-        }
-        r.family->setCurrentIndex(std::max(0, r.family->findData(now[k].family)));
-        r.size = new QDoubleSpinBox;
-        r.size->setRange(4, 72);
-        r.size->setDecimals(2);
-        r.size->setSingleStep(0.5);
-        r.size->setSuffix(" pt");
-        r.size->setValue(now[k].size > 0 ? now[k].size : usual[k]);
-        r.bold = new QCheckBox(tx("Grassetto"));
-        r.italic = new QCheckBox(tx("Corsivo"));
-        r.bold->setChecked(now[k].bold);
-        r.italic->setChecked(now[k].italic);
         auto* box = new QGroupBox(groups[k]);
         auto* form = new QFormLayout(box);
         form->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
         if (k == 1) form->addRow(tx("Testo:"), title_);
-        form->addRow(tx("Carattere:"), r.family);
-        form->addRow(tx("Dimensione:"), r.size);
-        auto* style = new QHBoxLayout;
-        style->addWidget(r.bold);
-        style->addWidget(r.italic);
-        style->addStretch(1);
-        form->addRow("", style);
+        rows_[k].build(form, now[k], usual[k], tx("Quello del programma"), [this] { apply(); });
         lay->addWidget(box);
-        connect(r.family, &QComboBox::currentIndexChanged, this, &AxisStyleDialog::apply);
-        connect(r.size, &QDoubleSpinBox::valueChanged, this, &AxisStyleDialog::apply);
-        connect(r.bold, &QCheckBox::toggled, this, &AxisStyleDialog::apply);
-        connect(r.italic, &QCheckBox::toggled, this, &AxisStyleDialog::apply);
     }
     // the axes are usually alike: together as long as they are
     all_ = new QCheckBox(tx("Stessi caratteri su tutti gli assi"));
@@ -341,14 +357,7 @@ void AxisStyleDialog::apply() {
     if (!plot_->graph() || layer_ >= plot_->graph()->layers.size()) return;
     LayerSpec& L = plot_->graph()->layers[layer_];
     AxisSpec* axes[] = {&L.x, &L.y, &L.y2};
-    TextStyle now[2];
-    const double usual[] = {kNumberPt, kTitlePt};
-    for (int k = 0; k < 2; ++k) {
-        now[k].family = rows_[k].family->currentData().toString();
-        now[k].size = rows_[k].size->value() == usual[k] ? 0 : rows_[k].size->value();
-        now[k].bold = rows_[k].bold->isChecked();
-        now[k].italic = rows_[k].italic->isChecked();
-    }
+    const TextStyle now[] = {rows_[0].style(), rows_[1].style()};
     for (int k = 0; k < 3; ++k) {
         const bool mine = k == axis_ || all_->isChecked();
         axes[k]->numbers = mine ? now[0] : before_[k].numbers;
@@ -368,6 +377,35 @@ void AxisStyleDialog::reject() {
         plot_->update();
         emit plot_->edited();
     }
+    QDialog::reject();
+}
+
+// ======================================================= LegendStyleDialog
+
+LegendStyleDialog::LegendStyleDialog(PlotWidget* plot, int layer, QWidget* parent) : QDialog(parent), plot_(plot), layer_(layer) {
+    before_ = plot->graph()->layers[layer].legendStyle;
+    setWindowTitle(tx("Caratteri della legenda"));
+    auto* form = new QFormLayout;
+    form->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
+    row_.build(form, before_, kLegendPt, tx("Quello dell'asse X"), [this] { preview(row_.style()); });
+    auto* bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    connect(bb, &QDialogButtonBox::accepted, this, &QDialog::accept);
+    connect(bb, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    auto* lay = new QVBoxLayout(this);
+    lay->addLayout(form);
+    lay->addWidget(bb);
+    setMinimumWidth(340);
+}
+
+void LegendStyleDialog::preview(const TextStyle& t) {
+    if (!plot_->graph() || layer_ >= plot_->graph()->layers.size()) return;
+    plot_->graph()->layers[layer_].legendStyle = t;
+    plot_->update();
+    emit plot_->edited();
+}
+
+void LegendStyleDialog::reject() {
+    preview(before_);
     QDialog::reject();
 }
 

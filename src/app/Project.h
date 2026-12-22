@@ -106,6 +106,9 @@ public:
 
     // Data of a series bound to columns (for PlotWidget).
     bool seriesData(const SeriesSpec& s, PlotWidget::Data& d) const;
+    // What an axis mixes, a line each: "Asse Y: unità diverse (mA, A)". The
+    // numbers are drawn as they are in the sheets, without converting them.
+    QStringList mixedUnits(const GraphSpec& g) const;
 
     bool save(const QString& path, QString* err);
     bool writeTo(const QString& path, QString* err) const;  // a copy: path and modified flag untouched

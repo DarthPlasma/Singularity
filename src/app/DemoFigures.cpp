@@ -5,10 +5,12 @@
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QPushButton>
+#include <QDoubleSpinBox>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QKeyEvent>
+#include <QLabel>
 #include <QLineEdit>
 #include <QMdiArea>
 #include <QMdiSubWindow>
@@ -296,6 +298,111 @@ void figures(MainWindow& mw, const QString& dir) {
         const GraphSpec back = graphFromJson(toJson(*g->graph()));
         r.check(back.layers[0].series[0].name == "scritto a mano" && back.layers[0].x.title == L().x.title, "salvati");
         c->comment = was;
+        *g->graph() = keep;
+        g->setSize(keep.sizeMode, keep.size);
+        settle();
+    }
+
+    {
+        Report r{"legenda spostata"};
+        const GraphSpec keep = *g->graph();
+        L().cursors.clear();
+        L().legend = true;
+        L().legendAt.reset();
+        settle();
+        const double lo = L().x.min;
+        const bool autoX = L().x.autoRange;
+        auto near2 = [](QPointF a, QPointF b) { return std::hypot(a.x() - b.x(), a.y() - b.y()) < 1; };
+        QRectF was = pl->legendRect(0);
+        const QPointF by(-90, 40);
+        drag(pl, was.center(), was.center() + by);
+        r.check(near2(pl->legendRect(0).topLeft(), was.topLeft() + by), "segue il mouse");
+        r.check(L().x.autoRange == autoX && L().x.min == lo, "gli assi restano fermi");
+        // a corner is the same corner at every size
+        was = pl->legendRect(0);
+        drag(pl, was.center(), was.center() + QPointF(-5000, 5000));
+        r.check(L().legendAt == QPointF(0, 1), "si ferma ai bordi");
+        g->setSize(GraphSize::SingleColumn);
+        settle();
+        pl->toImage(presetSize(GraphSize::SingleColumn), 3).save(file("50-legenda.png"));
+        const QRectF in(pl->legendRect(0));
+        r.check(!in.isEmpty() && L().legendAt == QPointF(0, 1), "a un'altra misura");
+        const QPointF mid = in.center();
+        // its font: Annulla puts it back, OK keeps it
+        for (const bool ok : {false, true}) {
+            bool opened = false;
+            QTimer::singleShot(100, [&] {
+                auto* d = qobject_cast<LegendStyleDialog*>(QApplication::activeModalWidget());
+                if (!d) return;
+                opened = true;
+                auto* family = d->findChild<QComboBox*>();
+                family->setCurrentIndex(family->findData("Times New Roman"));
+                d->findChild<QDoubleSpinBox*>()->setValue(11);
+                settle();
+                if (ok) d->grab().save(file("51-caratteri-legenda.png"));
+                if (ok) d->accept();
+                else d->reject();
+            });
+            mouse(pl, QEvent::MouseButtonDblClick, mid);
+            settle();
+            r.check(opened && L().legendStyle == (ok ? TextStyle{"Times New Roman", 11, false, false} : TextStyle{}), ok ? "caratteri, OK" : "caratteri, Annulla");
+        }
+        r.check(pl->legendRect(0).height() > in.height() * 1.2 && L().legendAt == QPointF(0, 1), "più grande, stesso posto");
+        pl->toImage(presetSize(GraphSize::SingleColumn), 3).save(file("52-legenda-times.png"));
+        const GraphSpec back = graphFromJson(toJson(*g->graph()));
+        r.check(back.layers[0].legendAt == L().legendAt && back.layers[0].legendStyle == L().legendStyle, "salvata");
+        GraphSpec styled = *g->graph();
+        applyGraphPreset(styled, graphPreset(keep));
+        r.check(styled.layers[0].legendAt == L().legendAt && styled.layers[0].legendStyle == keep.layers[0].legendStyle, "un preset cambia i caratteri, non il posto");
+        {
+            QMenu m;
+            pl->fillMenu(m, mid.toPoint());
+            bool found = false;
+            for (QAction* a : m.actions())
+                if (a->isEnabled() && a->text().startsWith("Riporta la legenda")) a->trigger(), found = true;
+            r.check(found && !L().legendAt, "torna al suo posto");
+        }
+        r.check(!graphFromJson(toJson(*g->graph())).layers[0].legendAt, "automatica, salvata");
+        *g->graph() = keep;
+        g->setSize(keep.sizeMode, keep.size);
+        settle();
+    }
+
+    {
+        Report r{"unita' mescolate"};
+        const GraphSpec keep = *g->graph();
+        sing::Worksheet* w = p->sheet(L().series[0].sheet);
+        sing::Column *a = w->byId(L().series[0].yCol), *b = w->byId(L().series[1].yCol);
+        const std::string unitA = a->unit, unitB = b->unit;
+        auto* bar = g->findChild<QLabel*>("mixedUnits");
+        g->setSize(GraphSize::SingleColumn);
+        settle();
+        auto with = [&](const char* ua, const char* ub) {
+            a->unit = ua;
+            b->unit = ub;
+            emit p->sheetChanged(w->id);
+            settle();
+            return bar->isVisible() ? bar->text().mid(2) : QString();
+        };
+        r.check(with("mA", "mA").isEmpty(), "stessa unità");
+        const QImage plain = pl->toImage(presetSize(GraphSize::SingleColumn), 2);
+        r.check(with("mA", "A") == QString::fromUtf8("Asse Y: unità diverse (mA, A)"), "mA e A");
+        r.check(pl->size() == presetSize(GraphSize::SingleColumn).toSize() && g->graph()->sizeMode == GraphSize::SingleColumn, "il grafico non cambia misura");
+        g->parentWidget()->grab().save(file("53-avviso-unita.png"));
+        r.check(with("mA", "V") == "Asse Y: grandezze diverse (mA, V)", "mA e V");
+        r.check(with("mA", "") == QString::fromUtf8("Asse Y: unità mancante in una serie (mA, nessuna)"), "senza unità");
+        r.check(with("mAh/g", "Ah/kg").isEmpty(), "unità uguali scritte diversamente");
+        r.check(!with("K", QString::fromUtf8("°C").toUtf8().constData()).isEmpty(), "K e gradi");
+        with("mA", "V");
+        L().series[1].y2 = true;
+        p->notifyGraph(g->graphId());
+        settle();
+        r.check(!bar->isVisible() && pl->size() == presetSize(GraphSize::SingleColumn).toSize(), "asse destro: nessun avviso");
+        L().series[1].y2 = false;
+        r.check(with("mA", "mA").isEmpty() && pl->toImage(presetSize(GraphSize::SingleColumn), 2) == plain, "tolto l'avviso, tutto come prima");
+        a->unit = unitA;
+        b->unit = unitB;
+        emit p->sheetChanged(w->id);
         *g->graph() = keep;
         g->setSize(keep.sizeMode, keep.size);
         settle();

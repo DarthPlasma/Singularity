@@ -152,6 +152,8 @@ void writeGraph(QTextStream& out, const Project& p, const GraphSpec& g) {
         };
         for (const AxisSpec* a : {&L.x, &L.y, &L.y2})
             if (a->numbers != TextStyle{} || a->titleStyle != TextStyle{}) out << "    fonts: numbers " << font(a->numbers) << ", title " << font(a->titleStyle) << "\n";
+        if (L.legendAt || L.legendStyle != TextStyle{})
+            out << "    legend: " << (L.legendAt ? num(L.legendAt->x()) + ", " + num(L.legendAt->y()) : QString("automatic place")) << ", font " << font(L.legendStyle) << "\n";
         for (const CursorSpec& c : L.cursors)
             out << "    cursor " << (c.kind == CursorSpec::Maximum ? "max" : c.kind == CursorSpec::Minimum ? "min" : "free") << " series " << c.series << " at " << num(c.x) << ", " << num(c.y) << "\n";
         for (const SeriesSpec& s : L.series) {

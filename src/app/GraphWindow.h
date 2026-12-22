@@ -36,4 +36,6 @@ private:
     quint64 id_;
     PlotWidget* plot_;
     QLabel* status_;
+    QLabel* warning_;  // units or quantities mixed on an axis; not in the exported picture
+    void checkUnits();
 };

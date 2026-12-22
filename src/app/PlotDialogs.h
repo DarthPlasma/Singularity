@@ -2,12 +2,14 @@
 // format) and the intervals of the axes.
 #pragma once
 
+#include <functional>
 #include <QDialog>
 
 #include "app/GraphSpec.h"
 
 class PlotWidget;
 class Picture;
+class QFormLayout;
 class QCheckBox;
 class QComboBox;
 class QDoubleSpinBox;
@@ -58,6 +60,20 @@ private:
     } rows_[3];
 };
 
+// The choice of a font: family, size, bold and italic, in the rows of a form.
+struct FontRow {
+    QComboBox* family = nullptr;
+    QDoubleSpinBox* size = nullptr;
+    QCheckBox *bold = nullptr, *italic = nullptr;
+
+    // automatic: what the first family of the list, the empty one, is called
+    void build(QFormLayout* form, const TextStyle& now, double usual, const QString& automatic, const std::function<void()>& changed);
+    TextStyle style() const;  // size 0 when it is the usual one
+
+private:
+    double usual_ = 0;
+};
+
 // The fonts of an axis: its numbers and, apart, its title. Shown on the graph
 // while they are chosen; Annulla puts back what was there.
 class AxisStyleDialog : public QDialog {
@@ -72,13 +88,25 @@ private:
     AxisSpec before_[3];
     QLineEdit* title_;
     QCheckBox* all_;
-    struct Row {
-        QComboBox* family = nullptr;
-        QDoubleSpinBox* size = nullptr;
-        QCheckBox *bold = nullptr, *italic = nullptr;
-    } rows_[2];  // numbers, title
+    FontRow rows_[2];  // numbers, title
 
     void apply();
+};
+
+// The font of the legend, shown on the graph in the same way.
+class LegendStyleDialog : public QDialog {
+    Q_OBJECT
+public:
+    LegendStyleDialog(PlotWidget* plot, int layer, QWidget* parent = nullptr);
+    void reject() override;
+
+private:
+    PlotWidget* plot_;
+    int layer_;
+    TextStyle before_;
+    FontRow row_;
+
+    void preview(const TextStyle& t);
 };
 
 // Width and height of a graph in cm, tied together or not.

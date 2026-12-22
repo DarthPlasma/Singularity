@@ -24,6 +24,15 @@ GraphWindow::GraphWindow(Project* p, quint64 id, QWidget* parent) : QWidget(pare
     lay->setContentsMargins(0, 0, 0, 0);
     lay->setSpacing(0);
     lay->addWidget(plot_, 1);
+    warning_ = new QLabel;
+    warning_->setObjectName("mixedUnits");
+    warning_->setStyleSheet("background:#fff3cd; color:#664d03; border-top:1px solid #e0c36a; padding:3px 6px;");
+    warning_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    warning_->setToolTip(tx("I numeri sono disegnati come sono nel foglio, senza convertirli: con unità diverse le altezze non si possono confrontare.\n"
+                            "Porta le colonne alla stessa unità, oppure sposta una serie sull'asse Y destro (Proprietà del grafico).\n"
+                            "L'avviso non compare nelle immagini esportate."));
+    warning_->hide();
+    lay->addWidget(warning_);
     lay->addWidget(status_);
     connect(plot_, &PlotWidget::hover, status_, &QLabel::setText);
     connect(plot_, &PlotWidget::edited, this, [this] {
@@ -34,21 +43,43 @@ GraphWindow::GraphWindow(Project* p, quint64 id, QWidget* parent) : QWidget(pare
     connect(plot_, &PlotWidget::addSeriesRequested, this, [this](int l) { properties(l, true); });
     connect(plot_, &PlotWidget::exportRequested, this, &GraphWindow::exportImage);
     connect(plot_, &PlotWidget::axisRequested, this, &GraphWindow::axisStyle);
+    connect(plot_, &PlotWidget::legendRequested, this, [this](int layer) { LegendStyleDialog(plot_, layer, this).exec(); });
     connect(plot_, &PlotWidget::resized, this, [this] {
         if (checking_) return;
         checking_ = true;
         QTimer::singleShot(0, this, &GraphWindow::checkSize);  // when the state of the window is known
     });
     plot_->setMenuExtra([this](QMenu& m, int) { fillMenu(m); });
-    connect(p, &Project::sheetChanged, plot_, [this] { plot_->update(); });
+    connect(p, &Project::sheetChanged, plot_, [this] {
+        plot_->update();
+        checkUnits();
+    });
     connect(p, &Project::graphChanged, plot_, [this](quint64 g) {
         if (g == id_) {
             plot_->setGraph(project_->graph(id_));
             plot_->update();
+            checkUnits();
             applySize();
         }
     });
     status_->setText(tx("Rotella: zoom (su un asse: solo quello) · trascina: sposta · Maiusc+trascina: zoom su un rettangolo · doppio clic: scala automatica (su un asse: i suoi caratteri)"));
+    checkUnits();
+}
+
+void GraphWindow::checkUnits() {
+    const GraphSpec* g = graph();
+    QStringList lines = g ? project_->mixedUnits(*g) : QStringList();
+    for (QString& l : lines) l.prepend(QString::fromUtf8("⚠ "));
+    const QString text = lines.join('\n');
+    if (text == warning_->text()) return;
+    // the window grows or shrinks, not the graph
+    const bool was = checking_;
+    checking_ = true;
+    warning_->setText(text);
+    warning_->setVisible(!text.isEmpty());
+    layout()->activate();
+    if (g && !g->size.isEmpty()) applySize();
+    checking_ = was;
 }
 
 void GraphWindow::properties(int layer, bool addSeries) {

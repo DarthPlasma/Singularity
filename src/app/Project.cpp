@@ -526,6 +526,56 @@ void Project::setModified(bool m) {
     emit modifiedChanged(m);
 }
 
+QStringList Project::mixedUnits(const GraphSpec& g) const {
+    QStringList out;
+    struct Seen {
+        sing::UnitParse parsed;
+        QString shown;  // empty: no unit
+    };
+    for (int li = 0; li < g.layers.size(); ++li) {
+        const LayerSpec& L = g.layers[li];
+        for (int axis = 0; axis < 3; ++axis) {  // X, Y, right Y
+            QVector<Seen> seen;
+            for (const SeriesSpec& s : L.series) {
+                const Worksheet* w = s.sheet ? sheet(s.sheet) : nullptr;
+                const Column* y = w ? w->byId(s.yCol) : nullptr;
+                if (!y || y->kind != ColumnKind::Number || (axis > 0 && s.y2 != (axis == 2))) continue;
+                const Column* c = axis > 0 ? y : s.xCol ? w->byId(s.xCol) : nullptr;
+                if (c && c->kind != ColumnKind::Number) c = nullptr;  // drawn against the row
+                Seen now;
+                now.parsed = c ? c->parsedUnit() : sing::parseUnit("");
+                now.shown = !c ? QString() : now.parsed.ok ? qs(now.parsed.unit.pretty()) : qs(c->unit);
+                bool known = false;
+                for (const Seen& o : seen) {
+                    if (o.parsed.ok != now.parsed.ok) continue;
+                    if (!now.parsed.ok) known = known || o.shown == now.shown;
+                    else {
+                        // mAh/g and Ah/kg are the same numbers
+                        const sing::Unit &a = o.parsed.unit, &b = now.parsed.unit;
+                        known = known || (a.dim == b.dim && a.isPlain() == b.isPlain() && std::fabs(a.factor - b.factor) <= 1e-9 * std::fabs(a.factor) && a.offset == b.offset);
+                    }
+                }
+                if (!known) seen.append(now);
+            }
+            if (seen.size() < 2) continue;
+            bool quantities = false, missing = false;
+            QStringList units;
+            for (const Seen& u : seen) {
+                const bool none = u.parsed.ok && u.parsed.unit.isPlain();
+                missing = missing || none;
+                units << (none ? tx("nessuna") : u.shown);
+                for (const Seen& o : seen)
+                    if (u.parsed.ok && o.parsed.ok && !none && !o.parsed.unit.isPlain() && u.parsed.unit.dim != o.parsed.unit.dim) quantities = true;
+            }
+            QString where = axis == 0 ? tx("Asse X") : axis == 1 ? tx("Asse Y") : tx("Asse Y destro");
+            if (g.layers.size() > 1) where = QString(tx("Strato %1, ")).arg(li + 1) + where;
+            const QString what = quantities ? tx("grandezze diverse") : missing ? tx("unità mancante in una serie") : tx("unità diverse");
+            out << where + ": " + what + " (" + units.join(", ") + ")";
+        }
+    }
+    return out;
+}
+
 bool Project::seriesData(const SeriesSpec& s, PlotWidget::Data& d) const {
     Worksheet* w = sheet(s.sheet);
     if (!w) return false;

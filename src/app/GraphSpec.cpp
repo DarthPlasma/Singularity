@@ -127,7 +127,11 @@ QJsonObject toJson(const GraphSpec& g) {
         QJsonArray cursors;
         for (const CursorSpec& c : l.cursors)
             cursors.append(QJsonObject{{"kind", static_cast<int>(c.kind)}, {"series", c.series}, {"x", c.x}, {"y", c.y}});
-        layers.append(QJsonObject{{"cursors", cursors},
+        QJsonArray legendAt;
+        if (l.legendAt) legendAt = {l.legendAt->x(), l.legendAt->y()};
+        layers.append(QJsonObject{{"legendAt", legendAt},
+                                  {"legendStyle", styleJson(l.legendStyle)},
+                                  {"cursors", cursors},
                                   {"cursorDelta", l.cursorDelta},
                                   {"rect", QJsonArray{l.rect.x(), l.rect.y(), l.rect.width(), l.rect.height()}},
                                   {"title", l.title},
@@ -164,6 +168,9 @@ GraphSpec graphFromJson(const QJsonObject& o) {
         l.y2 = axisFrom(lo["y2"].toObject());
         l.equalAspect = lo["equal"].toBool();
         l.legend = lo["legend"].toBool(true);
+        l.legendStyle = styleFrom(lo["legendStyle"].toObject());
+        if (const QJsonArray at = lo["legendAt"].toArray(); at.size() == 2)
+            l.legendAt = QPointF(std::clamp(at[0].toDouble(), 0.0, 1.0), std::clamp(at[1].toDouble(), 0.0, 1.0));
         l.grid = lo["grid"].toBool();
         l.unitStyle = static_cast<UnitStyle>(std::clamp(lo["unitStyle"].toInt(), 0, 2));
         for (const auto& sv : lo["series"].toArray()) {
@@ -239,7 +246,7 @@ QJsonObject graphPreset(const GraphSpec& g) {
     for (const auto& lv : all["layers"].toArray()) {
         const QJsonObject from = lv.toObject();
         QJsonObject to;
-        for (const char* k : {"equal", "legend", "grid", "unitStyle"}) to[k] = from[k];
+        for (const char* k : {"equal", "legend", "legendStyle", "grid", "unitStyle"}) to[k] = from[k];
         for (const char* k : {"x", "y", "y2"}) {
             QJsonObject a = from[k].toObject();
             for (const char* data : {"title", "auto", "min", "max", "step"}) a.remove(data);
@@ -281,6 +288,7 @@ void applyGraphPreset(GraphSpec& g, const QJsonObject& preset) {
         axis(L.y2, P.y2);
         L.equalAspect = P.equalAspect;
         L.legend = P.legend;
+        L.legendStyle = P.legendStyle;
         L.grid = P.grid;
         L.unitStyle = P.unitStyle;
         for (int k = 0; k < L.series.size() && !P.series.isEmpty(); ++k) {

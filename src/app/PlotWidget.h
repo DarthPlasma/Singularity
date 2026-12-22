@@ -85,6 +85,7 @@ signals:
     void exportRequested();
     void addSeriesRequested(int layer);
     void axisRequested(int layer, int axis);  // 0 X, 1 Y, 2 right Y: a double click on it
+    void legendRequested(int layer);  // a double click on it
     void resized();
 
 protected:
@@ -124,14 +125,16 @@ private:
     QString hint_;
 
     // interaction
-    enum class Drag { None, Pan, Zoom, Cursor } drag_ = Drag::None;
+    enum class Drag { None, Pan, Zoom, Cursor, Legend } drag_ = Drag::None;
     int dragLayer_ = -1, dragPart_ = All;
     int hoverLayer_ = -1, hoverPart_ = None;  // the axis under the mouse, highlighted
     QPointF dragStart_, dragNow_;
     Geo dragGeo_;
     int cursorLayer_ = -1, cursor_ = -1;  // the selected one
-    bool overCursor_ = false;
+    bool overCursor_ = false;  // or over the legend: something to drag
     QPointF cursorStart_;
+    QRectF legendStart_;
+    int legendUnder(QPointF px) const;  // the layer whose legend can be dragged from there, -1: none
     std::function<void(QMenu&, int)> menuExtra_;
 
     // The series that can be drawn, with their data as it is drawn.

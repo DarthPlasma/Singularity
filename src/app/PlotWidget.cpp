@@ -421,14 +421,17 @@ void PlotWidget::renderLayer(QPainter& p, const QRectF& page, LayerSpec& L, Geo&
         }
     };
 
-    // numbers and title of each axis; the title of the graph and the legend go with the numbers of X
+    // numbers and title of each axis; the title of the graph goes with the numbers of X, the legend too unless it has its own font
     const bool paper = graph_ && graph_->id != 0;
     const double numberPt = paper ? kNumberPt : kScreenNumberPt, titlePt = paper ? kTitlePt : kScreenTitlePt;
     const Face xF(L.x.numbers, numberPt), yF(L.y.numbers, numberPt), y2F(L.y2.numbers, numberPt);
     const Face xTF(L.x.titleStyle, titlePt), yTF(L.y.titleStyle, titlePt), y2TF(L.y2.titleStyle, titlePt);
     TextStyle follow;
     follow.family = L.x.numbers.family;
-    const Face headF(follow, paper ? 9 : 11.25, true), legendF(follow, paper ? 7 : 9);
+    const Face headF(follow, paper ? 9 : 11.25, true);
+    TextStyle inLegend = L.legendStyle;
+    if (inLegend.family.isEmpty()) inLegend.family = follow.family;
+    const Face legendF(inLegend, paper ? kLegendPt : 9);
     // big numbers need more room: fewer of them; small ones less
     const double usual = kScreenNumberPt * kPt;
     const double kx = std::max(0.7, xF.px() / usual), ky = std::max(0.7, yF.px() / usual), ky2 = std::max(0.7, y2F.px() / usual);
@@ -707,8 +710,11 @@ void PlotWidget::renderLayer(QPainter& p, const QRectF& page, LayerSpec& L, Geo&
         if (!items.isEmpty()) {
             double w = 0;
             for (const S* s : items) w = std::max(w, legendF.richWidth(s->d.name));
-            double rowH = legendF.height() + 2, sample = 26;
+            double rowH = legendF.height() + 2, sample = 26 * std::max(1.0, legendF.px() / ((paper ? kLegendPt : 9) * kPt));
             QRectF box(plot.right() - w - sample - 22, plot.top() + 8, w + sample + 14, rowH * items.size() + 8);
+            if (L.legendAt)
+                box.moveTopLeft({plot.left() + L.legendAt->x() * std::max(0.0, plot.width() - box.width()),
+                                 plot.top() + L.legendAt->y() * std::max(0.0, plot.height() - box.height())});
             p.setPen(QPen(QColor(160, 160, 160), 0.8));
             p.setBrush(QColor(255, 255, 255, 225));
             p.drawRect(box);
@@ -1272,7 +1278,7 @@ void PlotWidget::setHover(int layer, int part) {
 }
 
 void PlotWidget::showCursor() {
-    if ((drag_ == Drag::Pan && dragPart_ == All) || drag_ == Drag::Cursor) setCursor(Qt::ClosedHandCursor);
+    if ((drag_ == Drag::Pan && dragPart_ == All) || drag_ == Drag::Cursor || drag_ == Drag::Legend) setCursor(Qt::ClosedHandCursor);
     else if (overCursor_) setCursor(Qt::OpenHandCursor);
     else if (pick_) setCursor(Qt::CrossCursor);
     else if (hoverPart_ == X) setCursor(Qt::SizeHorCursor);
@@ -1325,6 +1331,12 @@ void PlotWidget::autoscale(int layer) {
     emit edited();
 }
 
+int PlotWidget::legendUnder(QPointF px) const {
+    if (!ownGraph() || !graph_) return -1;
+    const int li = layerAt(px);
+    return li >= 0 && li < graph_->layers.size() && graph_->layers[li].legend && legendRect(li).contains(px) ? li : -1;
+}
+
 void PlotWidget::mousePressEvent(QMouseEvent* e) {
     QPointF pos = e->position();
     int li = layerAt(pos);
@@ -1346,6 +1358,13 @@ void PlotWidget::mousePressEvent(QMouseEvent* e) {
     }
     selectCursor(-1, -1);
     dragLayer_ = li;
+    if (legendUnder(pos) == li && !(e->modifiers() & Qt::ShiftModifier)) {
+        drag_ = Drag::Legend;
+        dragStart_ = dragNow_ = pos;
+        legendStart_ = legendRect(li);
+        showCursor();
+        return;
+    }
     dragPart_ = partAt(pos, li);
     dragStart_ = dragNow_ = pos;
     dragGeo_ = geo_[li];
@@ -1365,7 +1384,7 @@ void PlotWidget::mouseMoveEvent(QMouseEvent* e) {
     }
     if (drag_ == Drag::None) {
         int at = -1;
-        if (const bool over = !pick_ && cursorAt(pos, at) >= 0; over != overCursor_) {
+        if (const bool over = !pick_ && (cursorAt(pos, at) >= 0 || legendUnder(pos) >= 0); over != overCursor_) {
             overCursor_ = over;
             showCursor();
         }
@@ -1391,6 +1410,18 @@ void PlotWidget::mouseMoveEvent(QMouseEvent* e) {
         } else {
             snapCursor(collect(L), g, c, to, -1);
         }
+        update();
+        emit edited();
+        return;
+    }
+    if (drag_ == Drag::Legend) {
+        if (!graph_ || dragLayer_ >= graph_->layers.size() || dragLayer_ >= geo_.size()) return;
+        LayerSpec& L = graph_->layers[dragLayer_];
+        const QRectF in = geo_[dragLayer_].plot;
+        const QPointF to = legendStart_.topLeft() + pos - dragStart_;
+        auto part = [](double at, double room) { return room > 0 ? std::clamp(at / room, 0.0, 1.0) : 0.0; };
+        L.legendAt = QPointF(part(to.x() - in.left(), in.width() - legendStart_.width()),
+                             part(to.y() - in.top(), in.height() - legendStart_.height()));
         update();
         emit edited();
         return;
@@ -1442,6 +1473,12 @@ void PlotWidget::mouseDoubleClickEvent(QMouseEvent* e) {
     if (pick_) return;
     int li = -1;
     if (cursorAt(e->position(), li) >= 0) return;
+    if (const int at = legendUnder(e->position()); at >= 0) {
+        drag_ = Drag::None;
+        showCursor();
+        emit legendRequested(at);
+        return;
+    }
     int part = partAt(e->position(), li);
     if (ownGraph() && graph_ && li >= 0 && li < graph_->layers.size()) {
         // on the line of the axis itself too
@@ -1521,6 +1558,16 @@ void PlotWidget::fillMenu(QMenu& m, QPoint at) {
                 update();
                 emit edited();
             });
+            m.addSeparator();
+        }
+        if (L.legend) {
+            m.addAction(tx("Caratteri della legenda…"), this, [this, li] { emit legendRequested(li); });
+            QAction* home = m.addAction(tx("Riporta la legenda in alto a destra"), this, [this, li] {
+                graph_->layers[li].legendAt.reset();
+                update();
+                emit edited();
+            });
+            home->setEnabled(L.legendAt.has_value());
             m.addSeparator();
         }
         QMenu* cur = m.addMenu(tx("Cursori"));

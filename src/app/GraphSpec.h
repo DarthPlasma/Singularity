@@ -2,6 +2,7 @@
 // holding series bound to worksheet columns or carrying their own data.
 #pragma once
 
+#include <optional>
 #include <QColor>
 #include <QJsonObject>
 #include <QRectF>
@@ -19,7 +20,7 @@ struct TextStyle {
 };
 // The usual sizes: of the graphs of the project, made for a column of a paper,
 // and of the ones drawn by the analyses, only looked at on the screen.
-constexpr double kNumberPt = 7, kTitlePt = 8;
+constexpr double kNumberPt = 7, kTitlePt = 8, kLegendPt = 7;
 constexpr double kScreenNumberPt = 9.75, kScreenTitlePt = 10.5;
 
 struct AxisSpec {
@@ -76,6 +77,10 @@ struct LayerSpec {
     AxisSpec x, y, y2;
     bool equalAspect = false;
     bool legend = true;
+    // Where it was dragged: 0..1 of the room it has in the plot, left to right
+    // and top to bottom, so that it stays inside at every size. Unset: top right.
+    std::optional<QPointF> legendAt;
+    TextStyle legendStyle;  // empty family: the one of the numbers of X
     bool grid = false;
     UnitStyle unitStyle = UnitStyle::Round;
     QVector<SeriesSpec> series;

@@ -190,6 +190,8 @@ Seleziona le colonne Y e scegli un tipo dal menu *Grafico*: linea, dispersione, 
 | Maiusc + trascinamento | zoom sul rettangolo |
 | Doppio clic nel grafico | scala automatica |
 | Doppio clic su un asse o sul titolo | caratteri dell'asse |
+| Doppio clic sulla legenda | caratteri della legenda |
+| Trascinamento della legenda | la sposta |
 | Tasto destro | tutte le altre funzioni |
 
 ## Proprietà del grafico
@@ -201,17 +203,23 @@ Seleziona le colonne Y e scegli un tipo dal menu *Grafico*: linea, dispersione, 
 - **Unità negli assi:** *Grandezza [unità]*, *Grandezza (unità)* o *Grandezza / unità*. Vale per i titoli automatici: quelli scritti a mano restano come sono.
 - **Serie:** colonne, barre di errore, righe da usare, stile, colore, asse Y destro. *Aggiungi serie* ne mette altre, anche da un altro foglio.
 
+## Unità diverse sullo stesso asse
+
+I numeri sono disegnati come sono nel foglio, senza conversioni. Se sullo stesso asse ci sono unità diverse (mA e A) o grandezze diverse (mA e V), sotto il grafico compare un **avviso giallo**. Porta le colonne alla stessa unità, oppure sposta una serie sull'asse Y destro. L'avviso non compare nelle immagini esportate.
+
 ## Caratteri degli assi
 
 Un doppio clic su un asse apre la finestra dei caratteri, con numeri e titolo separati. L'elenco propone i caratteri tipici degli articoli scientifici presenti sul computer.
 
 ![I caratteri di un asse: numeri e titolo si cambiano separatamente.](caratteri)
 
-Le dimensioni predefinite sono 7 pt per i numeri e 8 pt per i titoli, adatte a una figura in singola colonna. Legenda, titolo del grafico ed etichette dei cursori usano lo stesso carattere dei numeri dell'asse X.
+Le dimensioni predefinite sono 7 pt per i numeri e 8 pt per i titoli, adatte a una figura in singola colonna. Titolo del grafico ed etichette dei cursori usano il carattere dei numeri dell'asse X; anche la legenda, finché non ne scegli un altro.
 
 ## Legenda, pedici e apici
 
 Il nome di una serie nella legenda è il **Commento** della colonna Y. Se il commento manca, è il *Nome lungo*. Un nome scritto in *Proprietà del grafico* vale più di entrambi, solo per quel grafico.
+
+La legenda si **trascina** con il mouse dentro il grafico e mantiene la posizione anche se cambi dimensioni. Un doppio clic ne cambia **carattere e dimensione** (di solito 7 pt, con il carattere dell'asse X). Con il tasto destro torna in alto a destra.
 
 Nella legenda, nei titoli degli assi e nel titolo del grafico si possono usare questi comandi, che si aprono e si chiudono allo stesso modo:
 
