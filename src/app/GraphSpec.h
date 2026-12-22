@@ -34,7 +34,8 @@ struct AxisSpec {
 };
 
 enum class SeriesStyle { Line, Scatter, LineSymbol, Columns };
-enum class SymbolShape { Circle, Square, Triangle, Diamond, Cross, Plus };
+// saved as numbers: new ones go last
+enum class SymbolShape { Circle, Square, Triangle, Diamond, Cross, Plus, OpenCircle, OpenSquare, OpenTriangle, OpenDiamond };
 
 struct SeriesSpec {
     quint64 sheet = 0;  // 0 = inline data below

@@ -200,8 +200,17 @@ void drawLabel(QPainter& p, const Face& f, const Label& l, QPointF at, int align
     if (!l.sup.isEmpty()) f.raised().draw(p, QPointF(x + f.width(l.base) + 1, y + f.ascent() * 0.55), l.sup);
 }
 
+// Open ones are white inside, so that the line doesn't cross them.
 void drawSymbol(QPainter& p, SymbolShape s, QPointF c, double size) {
     double r = size / 2;
+    if (s >= SymbolShape::OpenCircle) {
+        p.save();
+        p.setPen(QPen(p.pen().color(), 1.3));
+        p.setBrush(Qt::white);
+        drawSymbol(p, static_cast<SymbolShape>(static_cast<int>(s) - static_cast<int>(SymbolShape::OpenCircle)), c, size);
+        p.restore();
+        return;
+    }
     switch (s) {
     case SymbolShape::Circle: p.drawEllipse(c, r, r); break;
     case SymbolShape::Square: p.drawRect(QRectF(c.x() - r, c.y() - r, size, size)); break;
@@ -223,6 +232,7 @@ void drawSymbol(QPainter& p, SymbolShape s, QPointF c, double size) {
         p.drawLine(QPointF(c.x() - r, c.y()), QPointF(c.x() + r, c.y()));
         p.drawLine(QPointF(c.x(), c.y() - r), QPointF(c.x(), c.y() + r));
         break;
+    default: break;
     }
 }
 

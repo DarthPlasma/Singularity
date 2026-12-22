@@ -16,6 +16,7 @@
 #include <QMdiSubWindow>
 #include <QMenu>
 #include <QMouseEvent>
+#include <QPainter>
 #include <QSpinBox>
 #include <QTimer>
 #include <QTreeWidget>
@@ -484,6 +485,20 @@ void figures(MainWindow& mw, const QString& dir) {
         pl->grab().save(file("54-simboli-auto.png"));
         const GraphSpec back = graphFromJson(toJson(*g->graph()));
         r.check(back.layers[0].series[0].symbolEvery == 0, "salvati");
+        dialog([&](QComboBox* open, QComboBox*, QSpinBox*) { pick(open, open->findText("Rombo vuoto")); });
+        const SeriesSpec look = L().series[0];
+        r.check(look.symbol == SymbolShape::OpenDiamond && graphFromJson(toJson(*g->graph())).layers[0].series[0].symbol == SymbolShape::OpenDiamond, "vuoto");
+        QImage sheet(QSize(pl->width() * 2, pl->height() * 2), QImage::Format_ARGB32);
+        QPainter q(&sheet);
+        for (int k = 0; k < 4; ++k) {
+            L().series[0].symbol = static_cast<SymbolShape>(static_cast<int>(SymbolShape::OpenCircle) + k);
+            L().series[0].symbolSize = 9;
+            q.drawImage(QRect(k % 2 * pl->width(), k / 2 * pl->height(), pl->width(), pl->height()), pl->toImage(pl->size(), 1));
+        }
+        q.end();
+        sheet.save(file("56-simboli-vuoti.png"));
+        L().series[0] = look;
+        L().series[0].symbol = SymbolShape::Diamond;
         dialog([&](QComboBox*, QComboBox*, QSpinBox* every) { every->setValue(50); });
         r.check(L().series[0].symbolEvery == 50, "ogni 50");
         pl->grab().save(file("55-simboli-50.png"));

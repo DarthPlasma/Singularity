@@ -722,7 +722,8 @@ GraphPropertiesDialog::GraphPropertiesDialog(const GraphSpec& g, int layer, cons
     sStyle_ = new QComboBox;
     sStyle_->addItems({tx("Linea"), tx("Dispersione"), tx("Linea + simboli"), tx("Colonne")});
     sSymbol_ = new QComboBox;
-    sSymbol_->addItems({tx("Nessuno"), tx("Cerchio"), tx("Quadrato"), tx("Triangolo"), tx("Rombo"), tx("Croce"), tx("Più")});
+    sSymbol_->addItems({tx("Nessuno"), tx("Cerchio"), tx("Quadrato"), tx("Triangolo"), tx("Rombo"), tx("Croce"), tx("Più"),
+                       tx("Cerchio vuoto"), tx("Quadrato vuoto"), tx("Triangolo vuoto"), tx("Rombo vuoto")});
     sPen_ = new QComboBox;
     sPen_->addItems({tx("Continua"), tx("Tratteggiata"), tx("Punteggiata"), tx("Tratto-punto")});
     sWidth_ = new QDoubleSpinBox;

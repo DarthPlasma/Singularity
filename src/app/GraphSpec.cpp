@@ -188,7 +188,7 @@ GraphSpec graphFromJson(const QJsonObject& o) {
             s.color = QColor(so["color"].toString());
             s.width = so["width"].toDouble(1.5);
             s.pen = static_cast<Qt::PenStyle>(so["pen"].toInt(1));
-            s.symbol = static_cast<SymbolShape>(so["symbol"].toInt());
+            s.symbol = static_cast<SymbolShape>(std::clamp(so["symbol"].toInt(), 0, static_cast<int>(SymbolShape::OpenDiamond)));
             s.symbolSize = so["symbolSize"].toDouble(6);
             s.symbolEvery = std::max(0, so["symbolEvery"].toInt(1));
             s.y2 = so["y2"].toBool();
