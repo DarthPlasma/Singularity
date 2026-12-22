@@ -278,6 +278,7 @@ AxisStyleDialog::AxisStyleDialog(PlotWidget* plot, int layer, int axis, QWidget*
     setWindowTitle(QString(tx("Asse %1")).arg(names[axis]));
     title_ = new QLineEdit(before_[axis].title);
     title_->setPlaceholderText(tx("dal nome della colonna"));
+    title_->setToolTip(tx("Pedice: H/d2/dO. Apice: cm/u-2/u. Grassetto /b…/b, corsivo /i…/i, lettere greche /g…/g."));
     const TextStyle now[] = {before_[axis].numbers, before_[axis].titleStyle};
     const double usual[] = {kNumberPt, kTitlePt};
     const QString groups[] = {tx("Numeri dell'asse"), tx("Titolo dell'asse")};

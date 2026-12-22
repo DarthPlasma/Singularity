@@ -21,6 +21,7 @@
 #include <limits>
 
 #include "core/extrema.h"
+#include "core/richtext.h"
 
 namespace {
 
@@ -66,8 +67,26 @@ struct Face {
         p.drawText(QPointF(0, 0), t);
         p.restore();
     }
+    // With subscripts and the like (core/richtext.h): titles and legend.
+    double richWidth(const QString& t) const { return rich(nullptr, {}, t); }
+    void drawRich(QPainter& p, QPointF at, const QString& t) const { rich(&p, at, t); }
     // centred on x, its top at y
-    void drawCentered(QPainter& p, double x, double y, const QString& t) const { draw(p, {x - width(t) / 2, y + ascent()}, t); }
+    void drawCentered(QPainter& p, double x, double y, const QString& t) const { drawRich(p, {x - richWidth(t) / 2, y + ascent()}, t); }
+
+private:
+    double rich(QPainter* p, QPointF at, const QString& t) const {
+        double w = 0;
+        for (const sing::TextRun& r : sing::richText(t.toStdString())) {
+            Face face = r.level ? raised() : *this;
+            if (r.bold) face.f.setBold(true);
+            if (r.italic) face.f.setItalic(true);
+            const QString text = QString::fromStdString(r.text);
+            const double down = r.level < 0 ? 0.18 * px() : r.level > 0 ? -0.34 * px() : 0;
+            if (p) face.draw(*p, at + QPointF(w, down), text);
+            w += face.width(text);
+        }
+        return w;
+    }
 };
 
 bool isFiniteValue(double v) { return std::isfinite(v); }
@@ -687,7 +706,7 @@ void PlotWidget::renderLayer(QPainter& p, const QRectF& page, LayerSpec& L, Geo&
             if (s.spec->inLegend && !s.d.name.isEmpty()) items.append(&s);
         if (!items.isEmpty()) {
             double w = 0;
-            for (const S* s : items) w = std::max(w, legendF.width(s->d.name));
+            for (const S* s : items) w = std::max(w, legendF.richWidth(s->d.name));
             double rowH = legendF.height() + 2, sample = 26;
             QRectF box(plot.right() - w - sample - 22, plot.top() + 8, w + sample + 14, rowH * items.size() + 8);
             p.setPen(QPen(QColor(160, 160, 160), 0.8));
@@ -721,7 +740,7 @@ void PlotWidget::renderLayer(QPainter& p, const QRectF& page, LayerSpec& L, Geo&
                     }
                 }
                 p.setPen(Qt::black);
-                legendF.draw(p, QPointF(box.left() + 6 + sample, cy + legendF.ascent() / 2 - 1), items[k]->d.name);
+                legendF.drawRich(p, QPointF(box.left() + 6 + sample, cy + legendF.ascent() / 2 - 1), items[k]->d.name);
             }
         }
     }

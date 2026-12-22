@@ -11,6 +11,7 @@
 #include "core/elements.h"
 #include "core/expr.h"
 #include "core/extrema.h"
+#include "core/richtext.h"
 #include "core/spline.h"
 #include "core/textio.h"
 #include "core/units.h"
@@ -1152,6 +1153,27 @@ void testExtrema() {
     CHECK(e.maxima.size() == 2 && std::abs(double(e.maxima[0]) - 300) < 12 && std::abs(double(e.maxima[1]) - 700) < 15);
 }
 
+void testRichText() {
+    std::printf("Pedici e apici\n");
+    auto shown = [](const std::string& t) {
+        std::string o;
+        for (const auto& r : sing::richText(t)) {
+            const std::string kind = std::string(r.level < 0 ? "s" : r.level > 0 ? "u" : "") + (r.bold ? "b" : "") + (r.italic ? "i" : "");
+            o += kind.empty() ? r.text : "<" + kind + ":" + r.text + ">";
+        }
+        return o;
+    };
+    const std::vector<std::pair<std::string, std::string>> cases{
+        {"H/d2/dO", "H<s:2>O"}, {"cm/u-2/u", "cm<u:-2>"}, {"SO/d4/d/u2-/u", "SO<s:4><u:2->"}, {"/iE/i/dcorr/d", "<i:E><s:corr>"},
+        {"/bA/ix/i/b", "<b:A><bi:x>"}, {"/ga/g e /gD/gE", "α e ΔE"}, {"50 mV/s", "50 mV/s"}, {"10 mV/s-20 mV/s", "10 mV/s-20 mV/s"},
+        {"H/d2/d a 5 mAh/d", "H<s:2> a 5 mAh/d"}, {"5 mAh/d in H/d2/dO", "5 mAh/d in H<s:2>O"}, {"5 mAh/d, 6 mAh/d", "5 mAh/d, 6 mAh/d"}, {"V//dx//d", "V/dx/d"},
+        {"100 mAh/g a 1 A/g", "100 mAh/g a 1 A/g"}, {"C/5", "C/5"}, {"/d/d", "/d/d"}, {"H/d2", "H/d2"}, {"", ""}, {"Capacità /uè/u", "Capacità <u:è>"}};
+    for (const auto& [text, want] : cases) {
+        CHECK(shown(text) == want);
+        if (shown(text) != want) std::printf("  %s -> %s\n", text.c_str(), shown(text).c_str());
+    }
+}
+
 void testElements() {
     std::printf("Elementi e masse molari\n");
     const auto& t = sing::elements();
@@ -1238,6 +1260,7 @@ int main() {
     testReference();
     testHertzFormula();
     testExtrema();
+    testRichText();
     testElements();
     std::printf("Cinetica (Tafel, Butler-Volmer)\n");
     testKinetics();

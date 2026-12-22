@@ -271,6 +271,37 @@ void figures(MainWindow& mw, const QString& dir) {
     }
 
     {
+        Report r{"legenda e pedici"};
+        const GraphSpec keep = *g->graph();
+        const SeriesSpec first = L().series[0];
+        sing::Column* c = p->sheet(first.sheet)->byId(first.yCol);
+        const std::string was = c->comment, title = c->longName;
+        auto name = [&] {
+            PlotWidget::Data d;
+            p->seriesData(first, d);
+            return d.name;
+        };
+        c->comment.clear();
+        r.check(name() == QString::fromStdString(title), "senza commento il nome lungo");
+        c->comment = "Pt in H/d2/dSO/d4/d, 50 mV/s";
+        r.check(name() == "Pt in H/d2/dSO/d4/d, 50 mV/s", "il commento");
+        L().x.title = "/iE/i/dcella/d (V)";
+        L().y.title = "/ij/i (/gm/gA cm/u−2/u)";
+        L().x.numbers = L().x.titleStyle = L().y.titleStyle = {};
+        L().cursors.clear();
+        g->setSize(GraphSize::SingleColumn);
+        settle();
+        pl->toImage(presetSize(GraphSize::SingleColumn), 3).save(file("49-pedici.png"));
+        L().series[0].name = "scritto a mano";
+        const GraphSpec back = graphFromJson(toJson(*g->graph()));
+        r.check(back.layers[0].series[0].name == "scritto a mano" && back.layers[0].x.title == L().x.title, "salvati");
+        c->comment = was;
+        *g->graph() = keep;
+        g->setSize(keep.sizeMode, keep.size);
+        settle();
+    }
+
+    {
         Report r{"numeri degli assi"};
         const GraphSpec keep = *g->graph();
         const QSizeF size = keep.size;

@@ -539,7 +539,8 @@ bool Project::seriesData(const SeriesSpec& s, PlotWidget::Data& d) const {
     };
     d.yLabel = qs(yc->axisLabel());
     d.yUnit = unitOf(*yc, d.yLabel);
-    d.name = qs(yc->displayName());
+    d.name = qs(yc->comment).simplified();  // in the legend
+    if (d.name.isEmpty()) d.name = qs(yc->displayName());
     const Column* xc = s.xCol ? w->byId(s.xCol) : nullptr;
     if (xc && xc->kind == ColumnKind::Number) {
         d.x = QVector<double>(xc->data.begin(), xc->data.end());

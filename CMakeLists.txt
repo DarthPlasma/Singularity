@@ -25,7 +25,7 @@ add_library(singcore STATIC
   src/core/cquad.cpp
   src/core/expr.cpp
   src/core/reference.cpp
-  src/core/extrema.cpp
+  src/core/extrema.cpp src/core/richtext.cpp
   src/core/elements.cpp
   src/core/worksheet.cpp
   src/core/textio.cpp

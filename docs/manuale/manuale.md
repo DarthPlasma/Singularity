@@ -209,6 +209,22 @@ Un doppio clic su un asse apre la finestra dei caratteri, con numeri e titolo se
 
 Le dimensioni predefinite sono 7 pt per i numeri e 8 pt per i titoli, adatte a una figura in singola colonna. Legenda, titolo del grafico ed etichette dei cursori usano lo stesso carattere dei numeri dell'asse X.
 
+## Legenda, pedici e apici
+
+Il nome di una serie nella legenda è il **Commento** della colonna Y. Se il commento manca, è il *Nome lungo*. Un nome scritto in *Proprietà del grafico* vale più di entrambi, solo per quel grafico.
+
+Nella legenda, nei titoli degli assi e nel titolo del grafico si possono usare questi comandi, che si aprono e si chiudono allo stesso modo:
+
+| Scrittura | Effetto |
+|---|---|
+| `H/d2/dO` | pedice: H₂O |
+| `cm/u-2/u` | apice: cm⁻² |
+| `/bPt/b` | grassetto |
+| `/iE/i` | corsivo |
+| `/gm/gA` | lettera greca: μA |
+
+Un comando mai chiuso resta testo normale. Per scrivere proprio `/d` raddoppia la barra: `//d`.
+
 ## Dimensioni
 
 | Scelta | Misure |

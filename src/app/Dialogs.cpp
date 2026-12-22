@@ -54,6 +54,7 @@ ColumnDialog::ColumnDialog(const sing::Worksheet& ws, int col, QWidget* parent, 
     unit_ = new QLineEdit(qs(c.unit));
     unit_->setPlaceholderText(tx("es. mV, µA, kΩ, mA/cm^2, mAh/g, °C"));
     comment_ = new QLineEdit(qs(c.comment));
+    comment_->setToolTip(tx("È il nome nella legenda dei grafici; se manca, il nome lungo.") + "\n" + tx("Pedice: H/d2/dO. Apice: cm/u-2/u. Grassetto /b…/b, corsivo /i…/i, lettere greche /g…/g."));
     role_ = new QComboBox;
     for (ColumnRole r : kRoles) role_->addItem(tx(sing::roleName(r)), static_cast<int>(r));
     role_->setCurrentIndex(role_->findData(static_cast<int>(c.role)));
@@ -716,7 +717,8 @@ GraphPropertiesDialog::GraphPropertiesDialog(const GraphSpec& g, int layer, cons
     seriesList_ = new QListWidget;
     seriesList_->setMaximumWidth(220);
     sName_ = new QLineEdit;
-    sName_->setPlaceholderText(tx("dal nome della colonna"));
+    sName_->setPlaceholderText(tx("dal commento o dal nome lungo della colonna"));
+    sName_->setToolTip(tx("Pedice: H/d2/dO. Apice: cm/u-2/u. Grassetto /b…/b, corsivo /i…/i, lettere greche /g…/g."));
     sStyle_ = new QComboBox;
     sStyle_->addItems({tx("Linea"), tx("Dispersione"), tx("Linea + simboli"), tx("Colonne")});
     sSymbol_ = new QComboBox;
