@@ -16,6 +16,7 @@
 #include <QMdiSubWindow>
 #include <QMenu>
 #include <QMouseEvent>
+#include <QSpinBox>
 #include <QTimer>
 #include <QTreeWidget>
 #include <cmath>
@@ -446,6 +447,67 @@ void figures(MainWindow& mw, const QString& dir) {
         r.check(L().x.step == 0.2 && L().x.autoRange && L().y.step == 0, "scritto nella finestra");
         *g->graph() = keep;
         g->setSize(GraphSize::Custom, size);
+        settle();
+    }
+
+    {
+        Report r{"simboli"};
+        const GraphSpec keep = *g->graph();
+        auto dialog = [&](auto change) {
+            GraphPropertiesDialog d(*g->graph(), 0, p, pl, &mw);
+            QComboBox *shape = nullptr, *style = nullptr;
+            for (auto* b : d.findChildren<QComboBox*>()) {
+                if (b->findText("Rombo") >= 0) shape = b;
+                if (b->findText("Linea + simboli") >= 0) style = b;
+            }
+            auto* every = d.findChild<QSpinBox*>("symbolEvery");
+            r.check(shape && style && every, "campi");
+            if (!shape || !style || !every) return;
+            change(shape, style, every);
+            for (auto* b : d.findChildren<QDialogButtonBox*>()) emit b->accepted();
+            *g->graph() = d.graph();
+            p->notifyGraph(g->graphId());
+            settle();
+        };
+        auto pick = [](QComboBox* b, int i) {
+            b->setCurrentIndex(i);
+            emit b->activated(i);
+        };
+        const auto was = pl->toImage(pl->size(), 1);
+        dialog([&](QComboBox* shape, QComboBox* style, QSpinBox* every) {
+            r.check(shape->currentIndex() == 0 && shape->itemText(0) == "Nessuno" && !every->isEnabled(), "una linea non ne ha");
+            pick(shape, 4);
+            r.check(style->currentIndex() == static_cast<int>(SeriesStyle::LineSymbol) && every->value() == 0 && every->isEnabled(), "scelti da una linea");
+        });
+        r.check(L().series[0].style == SeriesStyle::LineSymbol && L().series[0].symbol == SymbolShape::Diamond && L().series[0].symbolEvery == 0, "accesi");
+        r.check(pl->toImage(pl->size(), 1) != was, "si vedono");
+        pl->grab().save(file("54-simboli-auto.png"));
+        const GraphSpec back = graphFromJson(toJson(*g->graph()));
+        r.check(back.layers[0].series[0].symbolEvery == 0, "salvati");
+        dialog([&](QComboBox*, QComboBox*, QSpinBox* every) { every->setValue(50); });
+        r.check(L().series[0].symbolEvery == 50, "ogni 50");
+        pl->grab().save(file("55-simboli-50.png"));
+        dialog([&](QComboBox* shape, QComboBox*, QSpinBox*) { pick(shape, 0); });
+        r.check(L().series[0].style == SeriesStyle::Line && L().series[0].symbol == SymbolShape::Diamond && pl->toImage(pl->size(), 1) == was, "spenti");
+        dialog([&](QComboBox* shape, QComboBox* style, QSpinBox*) {
+            pick(style, static_cast<int>(SeriesStyle::Scatter));
+            r.check(shape->currentIndex() == 4, "la forma torna");
+        });
+        QVector<QPointF> dense, sparse;
+        for (int i = 0; i < 1000; ++i) dense << QPointF(i * 0.5, i == 10 ? NAN : 40 * std::sin(i * 0.02));
+        for (int i = 0; i < 20; ++i) sparse << QPointF(i * 15, 0);
+        SeriesSpec s;
+        r.check(symbolPoints(dense, s, 500).size() == 999, "tutti");
+        s.symbolEvery = 100;
+        r.check(symbolPoints(dense, s, 500).size() == 10, "uno ogni 100");
+        s.symbolEvery = 0;
+        const QVector<int> some = symbolPoints(dense, s, 500);
+        double nearest = 1e9;
+        for (int i = 1; i < some.size(); ++i) nearest = std::min(nearest, std::hypot(dense[some[i]].x() - dense[some[i - 1]].x(), dense[some[i]].y() - dense[some[i - 1]].y()));
+        r.check(some.size() >= 10 && some.size() <= 25 && nearest >= 24, "auto: distanziati");
+        r.check(symbolPoints(sparse, s, 500).size() == 20, "auto: pochi punti, tutti");
+        *g->graph() = keep;
+        p->notifyGraph(g->graphId());
         settle();
     }
 

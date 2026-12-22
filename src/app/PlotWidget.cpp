@@ -350,6 +350,26 @@ void PlotWidget::render(QPainter& p, const QRectF& target) {
     p.restore();
 }
 
+QVector<int> symbolPoints(const QVector<QPointF>& px, const SeriesSpec& s, double plotWidth) {
+    QVector<int> all;
+    for (int i = 0; i < px.size(); ++i)
+        if (isFiniteValue(px[i].x()) && isFiniteValue(px[i].y())) all << i;
+    if (s.symbolEvery == 1) return all;
+    QVector<int> some;
+    if (s.symbolEvery > 1) {
+        for (qsizetype i = 0; i < all.size(); i += s.symbolEvery) some << all[i];
+        return some;
+    }
+    auto apart = [&](double distance) {
+        QVector<int> v;
+        for (int i : all)
+            if (v.isEmpty() || std::hypot(px[i].x() - px[v.last()].x(), px[i].y() - px[v.last()].y()) >= distance) v << i;
+        return v;
+    };
+    if (apart(1.5 * s.symbolSize).size() >= 0.9 * all.size()) return all;
+    return apart(std::max(4 * s.symbolSize, plotWidth / 15));
+}
+
 QVector<PlotWidget::Drawn> PlotWidget::collect(const LayerSpec& L) const {
     QVector<Drawn> ser;
     for (int k = 0; k < L.series.size(); ++k) {
@@ -614,8 +634,7 @@ void PlotWidget::renderLayer(QPainter& p, const QRectF& page, LayerSpec& L, Geo&
         if (hasSymbol(sp.style)) {
             p.setPen(QPen(sp.color.darker(120), 1));
             p.setBrush(sp.color);
-            for (const QPointF& q : v)
-                if (isFiniteValue(q.x()) && isFiniteValue(q.y())) drawSymbol(p, sp.symbol, q, sp.symbolSize);
+            for (int i : symbolPoints(v, sp, plot.width())) drawSymbol(p, sp.symbol, v[i], sp.symbolSize);
         }
     }
     p.restore();
@@ -1009,6 +1028,7 @@ void PlotWidget::renderCursors(QPainter& p, const LayerSpec& L, const QVector<Dr
     for (const Drawn& s : ser) {
         const Axis& ya = s.spec->y2 ? g.y2 : g.y;
         QPointF before(NAN, NAN);
+        QVector<QPointF> px;
         double base = ya.log ? plot.bottom() : ya.toPix(0.0);
         for (int i = 0; i < std::min(s.d.x.size(), s.d.y.size()); ++i) {
             const QPointF q(isFiniteValue(s.d.x[i]) ? g.x.toPix(s.d.x[i]) : NAN, isFiniteValue(s.d.y[i]) ? ya.toPix(s.d.y[i]) : NAN);
@@ -1016,16 +1036,17 @@ void PlotWidget::renderCursors(QPainter& p, const LayerSpec& L, const QVector<Dr
             if (ok) {
                 if (s.spec->style == SeriesStyle::Columns) busy.line(q, {q.x(), base});
                 else if (hasLine(s.spec->style) && isFiniteValue(before.x()) && isFiniteValue(before.y())) busy.line(before, q);
-                if (hasSymbol(s.spec->style)) {
-                    const double r = s.spec->symbolSize / 2;
-                    busy.rect({q.x() - r, q.y() - r, 2 * r, 2 * r});
-                }
                 if (i < s.d.err.size() && isFiniteValue(s.d.err[i])) {
                     const double a = ya.toPix(s.d.y[i] - s.d.err[i]), b = ya.toPix(s.d.y[i] + s.d.err[i]);
                     if (isFiniteValue(b)) busy.line({q.x(), isFiniteValue(a) ? a : plot.bottom()}, {q.x(), b});
                 }
             }
             before = q;
+            px.append(q);
+        }
+        if (hasSymbol(s.spec->style)) {
+            const double r = s.spec->symbolSize / 2;
+            for (int i : symbolPoints(px, *s.spec, plot.width())) busy.rect({px[i].x() - r, px[i].y() - r, 2 * r, 2 * r});
         }
     }
     if (!g.legend.isEmpty()) busy.rect(g.legend.adjusted(-3, -3, 3, 3));

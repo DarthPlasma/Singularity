@@ -722,7 +722,7 @@ GraphPropertiesDialog::GraphPropertiesDialog(const GraphSpec& g, int layer, cons
     sStyle_ = new QComboBox;
     sStyle_->addItems({tx("Linea"), tx("Dispersione"), tx("Linea + simboli"), tx("Colonne")});
     sSymbol_ = new QComboBox;
-    sSymbol_->addItems({tx("Cerchio"), tx("Quadrato"), tx("Triangolo"), tx("Rombo"), tx("Croce"), tx("Più")});
+    sSymbol_->addItems({tx("Nessuno"), tx("Cerchio"), tx("Quadrato"), tx("Triangolo"), tx("Rombo"), tx("Croce"), tx("Più")});
     sPen_ = new QComboBox;
     sPen_->addItems({tx("Continua"), tx("Tratteggiata"), tx("Punteggiata"), tx("Tratto-punto")});
     sWidth_ = new QDoubleSpinBox;
@@ -798,6 +798,35 @@ GraphPropertiesDialog::GraphPropertiesDialog(const GraphSpec& g, int layer, cons
     sf->addRow(tx("Tratto:"), sPen_);
     sf->addRow(tx("Simbolo:"), sSymbol_);
     sf->addRow(tx("Dimensione simbolo:"), sSize_);
+    sEvery_ = new QSpinBox;
+    sEvery_->setObjectName("symbolEvery");
+    sEvery_->setRange(0, 1000000);
+    sEvery_->setSpecialValueText(tx("Auto"));
+    sEvery_->setToolTip(tx("1 = un simbolo su ogni riga di dati, 10 = uno ogni dieci. Auto li distanzia da solo secondo lo spazio nel grafico."));
+    sf->addRow(tx("Un simbolo ogni (righe):"), sEvery_);
+    // a line with symbols is a style of its own: the two choices follow each other
+    connect(sSymbol_, &QComboBox::activated, this, [this](int i) {
+        const auto style = static_cast<SeriesStyle>(sStyle_->currentIndex());
+        if (i == 0) sStyle_->setCurrentIndex(static_cast<int>(SeriesStyle::Line));
+        else if (style == SeriesStyle::Line) {
+            sStyle_->setCurrentIndex(static_cast<int>(SeriesStyle::LineSymbol));
+            if (sEvery_->value() == 1) sEvery_->setValue(0);
+        }
+        symbolFields();
+    });
+    connect(sStyle_, &QComboBox::activated, this, [this](int i) {
+        if (series_ < 0) return;
+        const auto style = static_cast<SeriesStyle>(i);
+        const bool none = sSymbol_->currentIndex() == 0;
+        if (style == SeriesStyle::Line || style == SeriesStyle::Columns) {
+            storeSeries();  // the shape, for when the symbols come back
+            sSymbol_->setCurrentIndex(0);
+        } else if (none) {
+            sSymbol_->setCurrentIndex(static_cast<int>(g_.layers[layer_].series[series_].symbol) + 1);
+            if (style == SeriesStyle::LineSymbol && sEvery_->value() == 1) sEvery_->setValue(0);
+        }
+        symbolFields();
+    });
     sf->addRow("", sY2_);
     sf->addRow("", sNeg_);
     sf->addRow("", sLegend_);
@@ -981,9 +1010,16 @@ void GraphPropertiesDialog::storeLayer() {
     L.unitStyle = static_cast<UnitStyle>(units_->currentData().toInt());
 }
 
+void GraphPropertiesDialog::symbolFields() {
+    const bool on = series_ >= 0;
+    sSymbol_->setEnabled(on && sStyle_->currentIndex() != static_cast<int>(SeriesStyle::Columns));
+    sSize_->setEnabled(on && sSymbol_->currentIndex() > 0);
+    sEvery_->setEnabled(on && sSymbol_->currentIndex() > 0);
+}
+
 void GraphPropertiesDialog::loadSeries() {
     bool on = series_ >= 0 && series_ < g_.layers[layer_].series.size();
-    for (QWidget* w : std::initializer_list<QWidget*>{sName_, sStyle_, sSymbol_, sPen_, sWidth_, sSize_, sY2_, sNeg_, sLegend_, sColor_, sFrom_, sTo_})
+    for (QWidget* w : std::initializer_list<QWidget*>{sName_, sStyle_, sSymbol_, sPen_, sWidth_, sSize_, sEvery_, sY2_, sNeg_, sLegend_, sColor_, sFrom_, sTo_})
         w->setEnabled(on);
     // the series of an analysis carry their own numbers
     const bool own = !on || g_.layers[layer_].series[series_].sheet == 0;
@@ -1003,10 +1039,13 @@ void GraphPropertiesDialog::loadSeries() {
     sTo_->setValue(s.lastRow);
     sName_->setText(s.name);
     sStyle_->setCurrentIndex(static_cast<int>(s.style));
-    sSymbol_->setCurrentIndex(static_cast<int>(s.symbol));
+    const bool symbols = s.style == SeriesStyle::Scatter || s.style == SeriesStyle::LineSymbol;
+    sSymbol_->setCurrentIndex(symbols ? static_cast<int>(s.symbol) + 1 : 0);
     sPen_->setCurrentIndex(std::clamp(static_cast<int>(s.pen) - 1, 0, 3));
     sWidth_->setValue(s.width);
     sSize_->setValue(s.symbolSize);
+    sEvery_->setValue(s.symbolEvery);
+    symbolFields();
     sY2_->setChecked(s.y2);
     sNeg_->setChecked(s.negateY);
     sLegend_->setChecked(s.inLegend);
@@ -1027,10 +1066,11 @@ void GraphPropertiesDialog::storeSeries() {
     if (s.lastRow && s.firstRow > s.lastRow) std::swap(s.firstRow, s.lastRow);
     s.name = sName_->text();
     s.style = static_cast<SeriesStyle>(sStyle_->currentIndex());
-    s.symbol = static_cast<SymbolShape>(sSymbol_->currentIndex());
+    if (sSymbol_->currentIndex() > 0) s.symbol = static_cast<SymbolShape>(sSymbol_->currentIndex() - 1);
     s.pen = static_cast<Qt::PenStyle>(sPen_->currentIndex() + 1);
     s.width = sWidth_->value();
     s.symbolSize = sSize_->value();
+    s.symbolEvery = sEvery_->value();
     s.y2 = sY2_->isChecked();
     s.negateY = sNeg_->isChecked();
     s.inLegend = sLegend_->isChecked();

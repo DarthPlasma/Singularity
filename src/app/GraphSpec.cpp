@@ -112,6 +112,7 @@ QJsonObject toJson(const GraphSpec& g) {
                           {"pen", static_cast<int>(s.pen)},
                           {"symbol", static_cast<int>(s.symbol)},
                           {"symbolSize", s.symbolSize},
+                          {"symbolEvery", s.symbolEvery},
                           {"y2", s.y2},
                           {"negateY", s.negateY},
                           {"legend", s.inLegend},
@@ -189,6 +190,7 @@ GraphSpec graphFromJson(const QJsonObject& o) {
             s.pen = static_cast<Qt::PenStyle>(so["pen"].toInt(1));
             s.symbol = static_cast<SymbolShape>(so["symbol"].toInt());
             s.symbolSize = so["symbolSize"].toDouble(6);
+            s.symbolEvery = std::max(0, so["symbolEvery"].toInt(1));
             s.y2 = so["y2"].toBool();
             s.negateY = so["negateY"].toBool();
             s.inLegend = so["legend"].toBool(true);
@@ -240,7 +242,7 @@ void LayerSpec::removeSeries(int i) {
 }
 
 QJsonObject graphPreset(const GraphSpec& g) {
-    static const char* const look[] = {"style", "color", "width", "pen", "symbol", "symbolSize", "legend", "fillColor"};
+    static const char* const look[] = {"style", "color", "width", "pen", "symbol", "symbolSize", "symbolEvery", "legend", "fillColor"};
     QJsonObject all = toJson(g);
     QJsonArray layers;
     for (const auto& lv : all["layers"].toArray()) {
@@ -300,6 +302,7 @@ void applyGraphPreset(GraphSpec& g, const QJsonObject& preset) {
             s.pen = q.pen;
             s.symbol = own ? q.symbol : static_cast<SymbolShape>(k % 6);
             s.symbolSize = q.symbolSize;
+            s.symbolEvery = q.symbolEvery;
             s.color = own && q.color.isValid() ? q.color : seriesColor(k);
             s.inLegend = q.inLegend;
             if (own && q.fillColor.isValid()) s.fillColor = q.fillColor;

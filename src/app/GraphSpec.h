@@ -52,6 +52,7 @@ struct SeriesSpec {
     Qt::PenStyle pen = Qt::SolidLine;
     SymbolShape symbol = SymbolShape::Circle;
     double symbolSize = 6;
+    int symbolEvery = 1;   // one symbol every so many points, 0 = automatic
     bool y2 = false;       // right axis
     bool negateY = false;  // plot -y (Nyquist)
     bool inLegend = true;

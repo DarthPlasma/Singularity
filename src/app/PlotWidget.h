@@ -24,6 +24,12 @@ public:
     QImage toImage(QSizeF size, double scale = 2.0);
 };
 
+// Which points of a curve, given in pixels, get a symbol. The automatic choice
+// draws them all if they don't crowd, or else one at a time as the curve moves
+// far enough on the page; it starts from the first point, seen or not, so that
+// the symbols don't jump while the view is dragged.
+QVector<int> symbolPoints(const QVector<QPointF>& px, const SeriesSpec& s, double plotWidth);
+
 class PlotWidget : public QWidget, public Picture {
     Q_OBJECT
 public:

@@ -644,6 +644,7 @@ GraphWindow* MainWindow::plotColumns(quint64 sheetId, const QList<int>& cols, Se
         if (c + 1 < static_cast<int>(w->columns.size()) && w->columns[static_cast<size_t>(c + 1)].role == ColumnRole::YErr)
             s.errCol = w->columns[static_cast<size_t>(c + 1)].id;
         s.style = style;
+        if (style == SeriesStyle::LineSymbol) s.symbolEvery = 0;
         s.color = seriesColor(L.series.size());
         s.symbol = static_cast<SymbolShape>(L.series.size() % 6);
         L.series.append(s);

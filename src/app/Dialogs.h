@@ -113,6 +113,8 @@ private:
     QLineEdit* sName_;
     QComboBox *sStyle_, *sSymbol_, *sPen_;
     QDoubleSpinBox *sWidth_, *sSize_;
+    QSpinBox* sEvery_;
+    void symbolFields();
     QCheckBox *sY2_, *sNeg_, *sLegend_;
     QPushButton* sColor_;
     QComboBox *sSheet_, *sX_, *sY_, *sErr_;

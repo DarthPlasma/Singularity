@@ -202,6 +202,8 @@ Seleziona le colonne Y e scegli un tipo dal menu *Grafico*: linea, dispersione, 
 - **Un numero ogni:** la distanza tra un numero e il successivo. Vuoto è automatico; su un asse logaritmico sono decadi.
 - **Unità negli assi:** *Grandezza [unità]*, *Grandezza (unità)* o *Grandezza / unità*. Vale per i titoli automatici: quelli scritti a mano restano come sono.
 - **Serie:** colonne, barre di errore, righe da usare, stile, colore, asse Y destro. *Aggiungi serie* ne mette altre, anche da un altro foglio.
+- **Simbolo:** scegliendone uno, i simboli compaiono anche su una linea; *Nessuno* li toglie.
+- **Un simbolo ogni (righe):** 1 lo mette su ogni riga di dati, 10 su una ogni dieci. *Auto* li distanzia da solo secondo lo spazio, e li mostra tutti se sono pochi.
 
 ## Unità diverse sullo stesso asse
 
