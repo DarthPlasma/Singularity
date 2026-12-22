@@ -1,11 +1,15 @@
 // Checks and screenshots of what belongs to the figures of a paper: fonts,
 // sizes, cursors, presets, layouts; and of notes, calculator and elements.
 #include <QApplication>
+#include <QComboBox>
+#include <QDialogButtonBox>
 #include <QDir>
+#include <QPushButton>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QKeyEvent>
+#include <QLineEdit>
 #include <QMdiArea>
 #include <QMdiSubWindow>
 #include <QMenu>
@@ -17,6 +21,7 @@
 
 #include "app/Calculator.h"
 #include "app/Demo.h"
+#include "app/Dialogs.h"
 #include "app/GraphWindow.h"
 #include "app/LayoutWindow.h"
 #include "app/MainWindow.h"
@@ -94,7 +99,7 @@ void figures(MainWindow& mw, const QString& dir) {
     settle();
     PlotWidget* pl = g->plot();
     auto* sub = qobject_cast<QMdiSubWindow*>(g->parentWidget());
-    LayerSpec& L = g->graph()->layers[0];
+    auto L = [g]() -> LayerSpec& { return g->graph()->layers[0]; };
     auto pixel = [&](double x, double y) {
         double x0, x1, y0, y1;
         pl->shownRange(0, 0, x0, x1);
@@ -133,15 +138,15 @@ void figures(MainWindow& mw, const QString& dir) {
         Report r{"cursori"};
         r.check(pl->addCursor(0, CursorSpec::Maximum, pixel(0.40, 7)), "massimo");
         settle();
-        r.check(std::fabs(L.cursors[0].x - 0.42) < 0.012 && L.cursors[0].series == 0, "sul picco vicino");
+        r.check(std::fabs(L().cursors[0].x - 0.42) < 0.012 && L().cursors[0].series == 0, "sul picco vicino");
         r.check(pl->addCursor(0, CursorSpec::Minimum, pixel(0.31, -3)), "minimo");
         settle();
-        r.check(std::fabs(L.cursors[1].x - 0.29) < 0.012 && L.cursors[1].y < -3, "sulla valle");
+        r.check(std::fabs(L().cursors[1].x - 0.29) < 0.012 && L().cursors[1].y < -3, "sulla valle");
         auto apart = [&] {
             QVector<QRectF> used{pl->legendRect(0)};
             const QRectF xr = pl->axisRect(0, PlotWidget::X), yr = pl->axisRect(0, PlotWidget::Y);
             const QRectF frame(QPointF(xr.left(), yr.top()), QPointF(xr.right(), yr.bottom()));
-            for (int k = 0; k < L.cursors.size(); ++k) {
+            for (int k = 0; k < L().cursors.size(); ++k) {
                 const auto c = pl->cursorGeo(0, k);
                 if (!c.shown || !frame.contains(c.label)) return false;
                 for (const QRectF& u : used)
@@ -157,10 +162,10 @@ void figures(MainWindow& mw, const QString& dir) {
         // drag the first from its label to the other peak
         const auto c0 = pl->cursorGeo(0, 0);
         drag(pl, c0.label.center(), c0.label.center() + pixel(0.16, 11) - c0.at);
-        r.check(std::fabs(L.cursors[0].x - 0.15) < 0.012 && L.cursors[0].y > 11.5, "trascinato sull'altro picco");
+        r.check(std::fabs(L().cursors[0].x - 0.15) < 0.012 && L().cursors[0].y > 11.5, "trascinato sull'altro picco");
         // and on the other curve: its highest point is the last
         drag(pl, pl->cursorGeo(0, 0).at, pixel(0.55, 2.2));
-        r.check(L.cursors[0].series == 1 && L.cursors[0].x > 0.59, "sull'altra curva");
+        r.check(L().cursors[0].series == 1 && L().cursors[0].x > 0.59, "sull'altra curva");
         drag(pl, pl->cursorGeo(0, 0).at, pixel(0.15, 12));
         pl->addCursor(0, CursorSpec::Free, pixel(0.0, 8));
         pl->addCursor(0, CursorSpec::Free, pixel(0.52, 3));
@@ -171,15 +176,15 @@ void figures(MainWindow& mw, const QString& dir) {
             const size_t i = std::min<size_t>(size_t(at), y.size() - 2);
             return y[i] + (at - double(i)) * (y[i + 1] - y[i]);
         };
-        auto upon = [&](int k, int series) { return L.cursors[k].series == series && std::fabs(L.cursors[k].y - height(series + 1, L.cursors[k].x)) < 0.01; };
-        r.check(L.cursors.size() == 4 && upon(2, 0) && upon(3, 1), "liberi sulla curva piu' vicina al clic");
+        auto upon = [&](int k, int series) { return L().cursors[k].series == series && std::fabs(L().cursors[k].y - height(series + 1, L().cursors[k].x)) < 0.01; };
+        r.check(L().cursors.size() == 4 && upon(2, 0) && upon(3, 1), "liberi sulla curva piu' vicina al clic");
         // along its curve: past the crossing (0,08 V) it stays on it
         drag(pl, pl->cursorGeo(0, 3).at, pixel(0.02, 1.1));
-        r.check(upon(3, 1) && std::fabs(L.cursors[3].x - 0.02) < 0.02, "scorre oltre l'incrocio");
+        r.check(upon(3, 1) && std::fabs(L().cursors[3].x - 0.02) < 0.02, "scorre oltre l'incrocio");
         drag(pl, pl->cursorGeo(0, 3).at, pixel(0.15, 11.9));
         r.check(upon(3, 0), "portato sull'altra curva");
         drag(pl, pl->cursorGeo(0, 3).at, pixel(0.42, 5.9));
-        r.check(upon(3, 0) && std::fabs(L.cursors[3].x - 0.42) < 0.02, "scorre sul picco vicino");
+        r.check(upon(3, 0) && std::fabs(L().cursors[3].x - 0.42) < 0.02, "scorre sul picco vicino");
         r.check(apart(), "quattro etichette libere");
         pl->grab().save(file("32-cursori.png"));
         QMenu m;
@@ -192,25 +197,25 @@ void figures(MainWindow& mw, const QString& dir) {
         // selected by a click, deleted with Canc
         mouse(pl, QEvent::MouseButtonPress, pl->cursorGeo(0, 3).label.center());
         mouse(pl, QEvent::MouseButtonRelease, pl->cursorGeo(0, 3).label.center());
-        r.check(L.cursors.size() == 4, "un clic non sposta");
+        r.check(L().cursors.size() == 4, "un clic non sposta");
         key(pl, Qt::Key_Delete);
-        r.check(L.cursors.size() == 3, "Canc");
+        r.check(L().cursors.size() == 3, "Canc");
         key(pl, Qt::Key_Delete);
-        r.check(L.cursors.size() == 3, "Canc senza selezione");
+        r.check(L().cursors.size() == 3, "Canc senza selezione");
         // the data change: the cursor follows its peak
-        const double was = L.cursors[0].x;
+        const double was = L().cursors[0].x;
         p->beginEdit(w->id);
         for (double& v : w->columns[1].data) v *= 1.5;
         p->endEdit(w->id);
         settle();
         r.check(std::fabs(pl->cursorGeo(0, 0).y - 18) < 0.3 && std::fabs(pl->cursorGeo(0, 0).x - was) < 0.02, "segue i dati");
-        r.check(L.cursors[2].kind == CursorSpec::Free && std::fabs(pl->cursorGeo(0, 2).x - L.cursors[2].x) < 1e-9 &&
-                    std::fabs(pl->cursorGeo(0, 2).y - height(L.cursors[2].series + 1, L.cursors[2].x)) < 0.02, "il libero resta sulla curva");
+        r.check(L().cursors[2].kind == CursorSpec::Free && std::fabs(pl->cursorGeo(0, 2).x - L().cursors[2].x) < 1e-9 &&
+                    std::fabs(pl->cursorGeo(0, 2).y - height(L().cursors[2].series + 1, L().cursors[2].x)) < 0.02, "il libero resta sulla curva");
         // a series removed takes its cursors with it
-        LayerSpec t = L;
+        LayerSpec t = L();
         t.removeSeries(0);
         r.check(t.cursors.isEmpty() && t.series.size() == 1, "serie tolta");
-        L.cursors.removeLast();
+        L().cursors.removeLast();
         settle();
     }
 
@@ -230,7 +235,7 @@ void figures(MainWindow& mw, const QString& dir) {
         settle();
         r.check(opened && toJson(*g->graph()) == before, "doppio clic, Annulla");
         const QRectF plain = pl->axisRect(0, PlotWidget::X);
-        for (AxisSpec* a : {&L.x, &L.y}) {
+        for (AxisSpec* a : {&L().x, &L().y}) {
             a->numbers = {"Times New Roman", 14, false, false};
             a->titleStyle = {"Times New Roman", 20, true, true};
         }
@@ -242,9 +247,74 @@ void figures(MainWindow& mw, const QString& dir) {
     }
 
     {
+        Report r{"unita' negli assi"};
+        const QString q = QString::fromUtf8("mA/cm²");
+        r.check(titleWithUnit("E", "V", UnitStyle::Round) == "E (V)" && titleWithUnit("E", "V", UnitStyle::Square) == "E [V]" && titleWithUnit("E", "V", UnitStyle::Slash) == "E / V" &&
+                    titleWithUnit("j", q, UnitStyle::Slash) == "j / (" + q + ")" && titleWithUnit("n", "", UnitStyle::Slash) == "n", "i tre modi");
+        GraphPropertiesDialog d(*g->graph(), 0, p, pl, &mw);
+        QComboBox* box = nullptr;
+        for (auto* c : d.findChildren<QComboBox*>())
+            if (c->count() == 3 && c->itemText(2).contains(" / ")) box = c;
+        r.check(box && box->currentIndex() == 1, "in Proprieta' del grafico");
+        if (box) box->setCurrentIndex(2);
+        d.show();
+        settle();
+        d.grab().save(file("43-proprieta.png"));
+        QImage before = pl->grab().toImage();
+        for (auto* b : d.findChildren<QDialogButtonBox*>()) b->button(QDialogButtonBox::Ok)->click();
+        r.check(d.graph().layers[0].unitStyle == UnitStyle::Slash, "scelta");
+        *g->graph() = d.graph();
+        p->notifyGraph(g->graphId());
+        settle();
+        r.check(pl->grab().toImage() != before && toJson(graphFromJson(toJson(*g->graph()))) == toJson(*g->graph()), "disegnata e salvata");
+        pl->grab().save(file("44-unita.png"));
+    }
+
+    {
+        Report r{"numeri degli assi"};
+        const GraphSpec keep = *g->graph();
+        const QSizeF size = keep.size;
+        for (AxisSpec* a : {&L().x, &L().y}) a->numbers = a->titleStyle = {};
+        g->setSize(GraphSize::SingleColumn);
+        settle();
+        pl->grab().save(file("45-singola-7pt.png"));
+        const QImage plain = pl->grab().toImage();
+        L().x.step = 0.25;
+        L().y.step = 4;
+        pl->update();
+        settle();
+        r.check(pl->grab().toImage() != plain, "intervallo scelto");
+        pl->grab().save(file("46-intervallo.png"));
+        r.check(graphFromJson(toJson(*g->graph())).layers[0].x.step == 0.25 && !QString(QJsonDocument(graphPreset(*g->graph())).toJson()).contains("step"), "salvato, non nei preset");
+        L().x.step = 0.0000001;  // too many: automatic
+        L().y.step = 0;
+        pl->update();
+        settle();
+        r.check(pl->grab().toImage() == plain, "troppi numeri: automatico");
+        L().x.step = 0.01;  // many: the ones that fit
+        pl->update();
+        settle();
+        pl->grab().save(file("47-fitti.png"));
+        AxisRangeDialog d(pl, 0, &mw);
+        d.show();
+        settle();
+        d.grab().save(file("48-intervallo-assi.png"));
+        QList<QLineEdit*> free;
+        for (auto* e : d.findChildren<QLineEdit*>())
+            if (!e->placeholderText().isEmpty()) free << e;
+        r.check(free.size() == 2 && !free[0]->text().isEmpty() && free[1]->text().isEmpty(), "nella finestra");
+        if (free.size() == 2) free[0]->setText("0,2");
+        d.accept();
+        r.check(L().x.step == 0.2 && L().x.autoRange && L().y.step == 0, "scritto nella finestra");
+        *g->graph() = keep;
+        g->setSize(GraphSize::Custom, size);
+        settle();
+    }
+
+    {
         Report r{"preset"};
-        L.series[0].color = QColor(200, 0, 100);
-        L.series[0].width = 3;
+        L().series[0].color = QColor(200, 0, 100);
+        L().series[0].width = 3;
         g->setSize(GraphSize::SingleColumn);
         settle();
         const PresetSpec* s = p->addPreset("graph", "Articolo", graphPreset(*g->graph()));
@@ -422,7 +492,56 @@ void figures(MainWindow& mw, const QString& dir) {
         settle();
         r.check(t->formula() == QString::fromUtf8("CuSO₄·5H₂O") && t->result() == prefs::inSheet("249.677") + " g/mol", "formula scritta");
         if (!r.good) std::printf("  %s %s\n", qPrintable(t->formula()), qPrintable(t->result()));
-        t->grab().save(file("42-tavola-periodica.png"));
+        QPushButton* add = nullptr;
+        for (auto* b : t->findChildren<QPushButton*>()) add = b;
+        auto write = [&](const char* formula) {
+            t->findChild<QLineEdit*>()->clear();
+            t->type(formula);
+            settle();
+        };
+        const auto& K = p->constants();
+        auto value = [&](const std::string& name) {
+            for (const auto& k : K)
+                if (k.name == name && k.error.empty() && k.unit == "g/mol") return k.value;
+            return 0.0;
+        };
+        const size_t rows = K.size();
+        r.check(add && add->isEnabled(), "tasto delle costanti");
+        if (add) {
+            add->click();
+            settle();
+            t->grab().save(file("42-tavola-periodica.png"));
+            r.check(K.size() == rows + 1 && std::fabs(value("MCuSO4_5H2O") - 249.677) < 1e-9, "idrato fra le costanti");
+            add->click();
+            r.check(K.size() == rows + 1, "non due volte");
+            write("Ca(OH)2");
+            add->click();
+            r.check(std::fabs(value("MCa_OH_2") - 74.092) < 1e-3, "parentesi");
+            write("H2SO4");
+            add->click();
+            r.check(K.size() == rows + 3 && K.back().name == "MH2SO4", "una riga dopo l'altra");
+            // used in a formula: grams over molar mass are moles
+            sing::Worksheet* s = p->sheets.front().get();  // the project was opened again
+            p->beginEdit(s->id);
+            sing::Column& c = s->addColumn();
+            c.formula = "98.072[g]/$MH2SO4";
+            p->endEdit(s->id);
+            const sing::Column& done = s->columns.back();
+            r.check(done.formulaError.empty() && !done.data.empty() && std::fabs(done.data[0] - 1) < 1e-3 && done.unit == "mol", "in una formula");
+            if (!r.good) std::printf("  %s %g %s\n", done.formulaError.c_str(), done.data.empty() ? 0 : done.data[0], done.unit.c_str());
+            // a value changed by hand stays
+            const quint64 kid = p->constantsSheet()->id;
+            p->beginEdit(kid);
+            p->constantsSheet()->columns[1].setValue(K.size() - 1, 98);
+            p->endEdit(kid);
+            add->click();
+            r.check(value("MH2SO4") == 98, "il valore cambiato a mano resta");
+            p->undo(kid);
+            p->undo(kid);
+            r.check(value("MH2SO4") == 0 && value("MCa_OH_2") > 0, "si annulla");
+            write("Xx2");
+            r.check(!add->isEnabled(), "formula sbagliata: tasto spento");
+        }
         t->hide();
     }
 }

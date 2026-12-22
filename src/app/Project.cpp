@@ -89,6 +89,28 @@ void Project::followConstants(const sing::ConstantTable& before) {
     if (count) emit notice(tx("Formule aggiornate con i nuovi nomi: %1.").arg(count));
 }
 
+Project::Added Project::addConstant(const QString& name, double value, const QString& unit) {
+    const std::string n = ss(name);
+    for (const auto& k : *table_)
+        if (k.name == n) return std::fabs(k.value - value) <= 1e-9 * std::fabs(value) && k.unit == ss(unit) ? Added::Same : Added::Other;
+    Worksheet& w = *constants_;
+    size_t row = w.rowCount();
+    auto empty = [&w](size_t r) {
+        return w.columns[0].textAt(r).empty() && w.columns[2].textAt(r).empty() && w.columns[1].cellFormula(r).empty() && w.columns[1].numberText(r, false).empty();
+    };
+    while (row > 0 && empty(row - 1)) --row;
+    beginEdit(w.id);
+    w.columns[0].setText(row, n);
+    w.columns[1].setValue(row, value);
+    w.columns[2].setText(row, ss(unit));
+    endEdit(w.id);
+    for (const auto& k : *table_)
+        if (k.name == n && k.error.empty()) return Added::Yes;
+    undo(w.id);  // the name was refused: no row without it
+    redo_[w.id].clear();
+    return Added::Refused;
+}
+
 void Project::constantsChanged() {
     *table_ = sing::readConstants(*constants_, columnNames());
     for (const auto& s : sheets) {

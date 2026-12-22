@@ -54,7 +54,7 @@ private:
     int layer_;
     struct Row {
         QCheckBox* automatic = nullptr;
-        QLineEdit *from = nullptr, *to = nullptr;
+        QLineEdit *from = nullptr, *to = nullptr, *step = nullptr;
     } rows_[3];
 };
 

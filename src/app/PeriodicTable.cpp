@@ -4,6 +4,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPushButton>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
@@ -155,6 +156,10 @@ PeriodicTable::PeriodicTable(QWidget* parent) : QDialog(parent) {
     parts_->setMinimumHeight(QFontMetrics(font()).height() * 2 + 4);
     parts_->setAlignment(Qt::AlignTop | Qt::AlignLeft);
 
+    told_ = new QLabel;
+    add_ = new QPushButton(tx("Aggiungi alle costanti"));
+    add_->setAutoDefault(false);
+
     // the colours
     QString kinds, states;
     for (int k = 0; k <= static_cast<int>(ElementKind::Unknown); ++k) {
@@ -174,12 +179,19 @@ PeriodicTable::PeriodicTable(QWidget* parent) : QDialog(parent) {
     row->addWidget(new QLabel(tx("Massa molare di:")));
     row->addWidget(formula_, 1);
     row->addWidget(mass_, 1);
+    row->addWidget(add_);
     auto* lay = new QVBoxLayout(this);
     lay->addWidget(grid_, 1);
     lay->addWidget(legend);
     lay->addWidget(info_);
     lay->addLayout(row);
     lay->addWidget(parts_);
+    lay->addWidget(told_);
+    connect(add_, &QPushButton::clicked, this, [this] {
+        const sing::MolarMass m = sing::molarMass(ss(formula_->text()));
+        // rounded: no 98.07200000000001 from the sum
+        if (m.ok) emit constantAsked(qs(sing::molarMassName(ss(formula_->text()))), std::round(m.mass * 1e6) / 1e6);
+    });
     connect(grid_, &ElementGrid::hovered, this, &PeriodicTable::showElement);
     connect(grid_, &ElementGrid::chosen, this, [this](int z) { type(sing::elements()[static_cast<size_t>(z - 1)].symbol); });
     connect(formula_, &QLineEdit::textEdited, this, [this](const QString& t) {
@@ -198,6 +210,8 @@ PeriodicTable::PeriodicTable(QWidget* parent) : QDialog(parent) {
     showMass();
     formula_->setFocus();
 }
+
+void PeriodicTable::tell(const QString& t) { told_->setText(t); }
 
 QString PeriodicTable::formula() const { return formula_->text(); }
 QString PeriodicTable::result() const { return mass_->text(); }
@@ -218,6 +232,9 @@ void PeriodicTable::showElement(int z) {
 
 void PeriodicTable::showMass() {
     QList<int> on;
+    told_->clear();
+    add_->setEnabled(false);
+    add_->setToolTip(tx("Mette la massa molare nel foglio Costanti: il nome è M seguito dalla formula."));
     if (formula_->text().trimmed().isEmpty()) {
         mass_->clear();
         parts_->clear();
@@ -233,6 +250,8 @@ void PeriodicTable::showMass() {
         return;
     }
     mass_->setText(prefs::inSheet(QString::number(m.mass, 'f', 3)) + " g/mol");
+    add_->setEnabled(true);
+    add_->setToolTip(tx("Nel foglio Costanti, con il nome %1. Nelle formule: $%1").arg(qs(sing::molarMassName(ss(formula_->text())))));
     QStringList rows;
     for (const auto& p : m.parts) {
         const Element& e = sing::elements()[static_cast<size_t>(p.z - 1)];

@@ -60,6 +60,7 @@ TextStyle styleFrom(const QJsonObject& o) {
 QJsonObject axisJson(const AxisSpec& a) {
     QJsonObject o{{"title", a.title}, {"auto", a.autoRange}, {"min", a.min}, {"max", a.max},
                   {"log", a.log},     {"reversed", a.reversed}};
+    if (a.step > 0) o["step"] = a.step;
     if (a.numbers != TextStyle{}) o["numbers"] = styleJson(a.numbers);
     if (a.titleStyle != TextStyle{}) o["titleStyle"] = styleJson(a.titleStyle);
     return o;
@@ -73,6 +74,7 @@ AxisSpec axisFrom(const QJsonObject& o) {
     a.max = o["max"].toDouble(1);
     a.log = o["log"].toBool();
     a.reversed = o["reversed"].toBool();
+    a.step = std::max(0.0, o["step"].toDouble(0));
     a.numbers = styleFrom(o["numbers"].toObject());
     a.titleStyle = styleFrom(o["titleStyle"].toObject());
     return a;
@@ -135,6 +137,7 @@ QJsonObject toJson(const GraphSpec& g) {
                                   {"equal", l.equalAspect},
                                   {"legend", l.legend},
                                   {"grid", l.grid},
+                                  {"unitStyle", static_cast<int>(l.unitStyle)},
                                   {"series", series}});
     }
     return {{"id", QString::number(g.id)}, {"name", g.name}, {"layers", layers},
@@ -162,6 +165,7 @@ GraphSpec graphFromJson(const QJsonObject& o) {
         l.equalAspect = lo["equal"].toBool();
         l.legend = lo["legend"].toBool(true);
         l.grid = lo["grid"].toBool();
+        l.unitStyle = static_cast<UnitStyle>(std::clamp(lo["unitStyle"].toInt(), 0, 2));
         for (const auto& sv : lo["series"].toArray()) {
             QJsonObject so = sv.toObject();
             SeriesSpec s;
@@ -206,6 +210,14 @@ GraphSpec graphFromJson(const QJsonObject& o) {
     return g;
 }
 
+QString titleWithUnit(const QString& name, const QString& unit, UnitStyle s) {
+    if (unit.isEmpty()) return name;
+    if (s == UnitStyle::Square) return name + " [" + unit + "]";
+    // a unit that is itself a ratio keeps its brackets: j / (mA/cm²)
+    if (s == UnitStyle::Slash) return name + " / " + (unit.contains('/') ? "(" + unit + ")" : unit);
+    return name + " (" + unit + ")";
+}
+
 QSizeF presetSize(GraphSize s) {
     if (s == GraphSize::SingleColumn) return QSizeF(85, 65) * kMm;
     if (s == GraphSize::DoubleColumn) return QSizeF(175, 110) * kMm;
@@ -227,10 +239,10 @@ QJsonObject graphPreset(const GraphSpec& g) {
     for (const auto& lv : all["layers"].toArray()) {
         const QJsonObject from = lv.toObject();
         QJsonObject to;
-        for (const char* k : {"equal", "legend", "grid"}) to[k] = from[k];
+        for (const char* k : {"equal", "legend", "grid", "unitStyle"}) to[k] = from[k];
         for (const char* k : {"x", "y", "y2"}) {
             QJsonObject a = from[k].toObject();
-            for (const char* data : {"title", "auto", "min", "max"}) a.remove(data);
+            for (const char* data : {"title", "auto", "min", "max", "step"}) a.remove(data);
             to[k] = a;
         }
         QJsonArray series;
@@ -261,7 +273,7 @@ void applyGraphPreset(GraphSpec& g, const QJsonObject& preset) {
             a.numbers = b.numbers;
             a.titleStyle = b.titleStyle;
             a.reversed = b.reversed;
-            if (a.log != b.log) a.autoRange = true;  // an interval of the other kind may not fit
+            if (a.log != b.log) a.autoRange = true, a.step = 0;  // an interval of the other kind may not fit
             a.log = b.log;
         };
         axis(L.x, P.x);
@@ -270,6 +282,7 @@ void applyGraphPreset(GraphSpec& g, const QJsonObject& preset) {
         L.equalAspect = P.equalAspect;
         L.legend = P.legend;
         L.grid = P.grid;
+        L.unitStyle = P.unitStyle;
         for (int k = 0; k < L.series.size() && !P.series.isEmpty(); ++k) {
             SeriesSpec& s = L.series[k];
             const SeriesSpec& q = P.series[std::min<int>(k, P.series.size() - 1)];

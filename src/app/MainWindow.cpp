@@ -504,7 +504,17 @@ Calculator* MainWindow::openCalculator() {
 }
 
 PeriodicTable* MainWindow::openPeriodicTable() {
-    if (!elements_) elements_ = new PeriodicTable(this);
+    if (!elements_) {
+        elements_ = new PeriodicTable(this);
+        connect(elements_, &PeriodicTable::constantAsked, this, [this](const QString& name, double mass) {
+            switch (project_->addConstant(name, mass, "g/mol")) {
+                case Project::Added::Yes: elements_->tell(tx("Aggiunta al foglio Costanti. Nelle formule: $%1").arg(name)); break;
+                case Project::Added::Same: elements_->tell(tx("$%1 è già nel foglio Costanti.").arg(name)); break;
+                case Project::Added::Other: elements_->tell(tx("$%1 è già nel foglio Costanti con un altro valore: non l'ho cambiato.").arg(name)); break;
+                case Project::Added::Refused: elements_->tell(tx("Il foglio Costanti non accetta il nome %1.").arg(name)); break;
+            }
+        });
+    }
     elements_->show();
     elements_->raise();
     elements_->activateWindow();

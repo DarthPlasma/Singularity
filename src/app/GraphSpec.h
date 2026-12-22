@@ -17,13 +17,17 @@ struct TextStyle {
     bool bold = false, italic = false;
     bool operator==(const TextStyle&) const = default;
 };
-constexpr double kNumberPt = 9.75, kTitlePt = 10.5;  // the usual sizes
+// The usual sizes: of the graphs of the project, made for a column of a paper,
+// and of the ones drawn by the analyses, only looked at on the screen.
+constexpr double kNumberPt = 7, kTitlePt = 8;
+constexpr double kScreenNumberPt = 9.75, kScreenTitlePt = 10.5;
 
 struct AxisSpec {
     TextStyle numbers, titleStyle;
     QString title;          // empty = automatic from the columns
     bool autoRange = true;
     double min = 0, max = 1;
+    double step = 0;  // from one number to the next, 0 = automatic; on a log axis, decades
     bool log = false;
     bool reversed = false;
 };
@@ -62,6 +66,10 @@ struct CursorSpec {
     double x = 0, y = 0;
 };
 
+// How the automatic titles of the axes write the unit: E (V), E [V], E / V.
+enum class UnitStyle { Round, Square, Slash };
+QString titleWithUnit(const QString& name, const QString& unit, UnitStyle s);
+
 struct LayerSpec {
     QRectF rect{0, 0, 1, 1};  // fraction of the page
     QString title;
@@ -69,6 +77,7 @@ struct LayerSpec {
     bool equalAspect = false;
     bool legend = true;
     bool grid = false;
+    UnitStyle unitStyle = UnitStyle::Round;
     QVector<SeriesSpec> series;
     QVector<CursorSpec> cursors;
     bool cursorDelta = true;  // Δx and Δy between the free cursors
@@ -89,7 +98,7 @@ enum class GraphSize { Custom, SingleColumn, DoubleColumn };
 QSizeF presetSize(GraphSize s);  // 85 × 65 mm, 175 × 110 mm; empty for Custom
 
 struct GraphSpec {
-    quint64 id = 0;
+    quint64 id = 0;  // 0: of an analysis, not of the project
     QString name;
     QVector<LayerSpec> layers{LayerSpec{}};
     GraphSize sizeMode = GraphSize::Custom;

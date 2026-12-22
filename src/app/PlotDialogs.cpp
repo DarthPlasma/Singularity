@@ -199,6 +199,7 @@ AxisRangeDialog::AxisRangeDialog(PlotWidget* plot, int layer, QWidget* parent) :
     grid->addWidget(new QLabel(tx("Automatico")), 0, 1);
     grid->addWidget(new QLabel(tx("Da")), 0, 2);
     grid->addWidget(new QLabel(tx("A")), 0, 3);
+    grid->addWidget(new QLabel(tx("Un numero ogni")), 0, 4);
     const AxisSpec* specs[] = {&L.x, &L.y, &L.y2};
     const QString names[] = {"X", "Y", tx("Y destra")};
     for (int k = 0; k < (L.hasY2() ? 3 : 2); ++k) {
@@ -214,6 +215,10 @@ AxisRangeDialog::AxisRangeDialog(PlotWidget* plot, int layer, QWidget* parent) :
         grid->addWidget(r.automatic, k + 1, 1, Qt::AlignCenter);
         grid->addWidget(r.from, k + 1, 2);
         grid->addWidget(r.to, k + 1, 3);
+        r.step = new QLineEdit(specs[k]->step > 0 ? prefs::inGraph(QString::number(specs[k]->step, 'g', 8)) : QString());
+        r.step->setPlaceholderText(tx("automatico"));
+        r.step->setToolTip(tx("La distanza fra un numero e il successivo, nell'unità dell'asse. Su un asse logaritmico: quante decadi. Vuoto: automatico."));
+        grid->addWidget(r.step, k + 1, 4);
     }
     auto* bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     connect(bb, &QDialogButtonBox::accepted, this, &QDialog::accept);
@@ -231,6 +236,14 @@ void AxisRangeDialog::accept() {
     for (int k = 0; k < 3; ++k) {
         const Row& r = rows_[k];
         if (!r.automatic) continue;
+        const QString every = r.step->text().trimmed().replace(',', '.');
+        bool ok = true;
+        now[k].step = every.isEmpty() ? 0 : every.toDouble(&ok);
+        if (!ok || !std::isfinite(now[k].step) || (now[k].step <= 0 && !every.isEmpty())) {
+            QMessageBox::warning(this, windowTitle(), tx("«Un numero ogni» deve essere maggiore di zero, o vuoto."));
+            r.step->setFocus();
+            return;
+        }
         now[k].autoRange = r.automatic->isChecked();
         if (now[k].autoRange) continue;
         bool ok1 = false, ok2 = false;

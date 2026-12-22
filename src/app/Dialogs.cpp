@@ -669,8 +669,9 @@ GraphPropertiesDialog::GraphPropertiesDialog(const GraphSpec& g, int layer, cons
     grid->addWidget(new QLabel(tx("Auto")), 0, 2);
     grid->addWidget(new QLabel(tx("Min")), 0, 3);
     grid->addWidget(new QLabel(tx("Max")), 0, 4);
-    grid->addWidget(new QLabel(tx("Log")), 0, 5);
-    grid->addWidget(new QLabel(tx("Inverso")), 0, 6);
+    grid->addWidget(new QLabel(tx("Un numero ogni")), 0, 5);
+    grid->addWidget(new QLabel(tx("Log")), 0, 6);
+    grid->addWidget(new QLabel(tx("Inverso")), 0, 7);
     for (int k = 0; k < 3; ++k) {
         AxisW& a = ax_[k];
         a.title = new QLineEdit;
@@ -681,24 +682,35 @@ GraphPropertiesDialog::GraphPropertiesDialog(const GraphSpec& g, int layer, cons
         a.rev = new QCheckBox;
         a.min->setMaximumWidth(110);
         a.max->setMaximumWidth(110);
+        a.step = new QLineEdit;
+        a.step->setMaximumWidth(110);
+        a.step->setPlaceholderText(tx("automatico"));
+        a.step->setToolTip(tx("La distanza fra un numero e il successivo, nell'unità dell'asse. Su un asse logaritmico: quante decadi. Vuoto: automatico."));
+        grid->addWidget(a.step, k + 1, 5);
         grid->addWidget(new QLabel(names[k]), k + 1, 0);
         grid->addWidget(a.title, k + 1, 1);
         grid->addWidget(a.autoR, k + 1, 2);
         grid->addWidget(a.min, k + 1, 3);
         grid->addWidget(a.max, k + 1, 4);
-        grid->addWidget(a.log, k + 1, 5);
-        grid->addWidget(a.rev, k + 1, 6);
+        grid->addWidget(a.log, k + 1, 6);
+        grid->addWidget(a.rev, k + 1, 7);
         // writing an interval is enough to use it
         for (QLineEdit* e : {a.min, a.max}) connect(e, &QLineEdit::textEdited, this, [a] { a.autoR->setChecked(false); });
     }
     equal_ = new QCheckBox(tx("Stessa scala su X e Y (Nyquist)"));
     legend_ = new QCheckBox(tx("Legenda"));
     grid_ = new QCheckBox(tx("Griglia"));
+    units_ = new QComboBox;
+    for (UnitStyle s : {UnitStyle::Square, UnitStyle::Round, UnitStyle::Slash})
+        units_->addItem(titleWithUnit(tx("Grandezza"), tx("unità"), s), static_cast<int>(s));
+    units_->setToolTip(tx("Come i titoli automatici degli assi scrivono l'unità. Un titolo scritto a mano resta com'è."));
     auto* opts = new QHBoxLayout;
     opts->addWidget(equal_);
     opts->addWidget(legend_);
     opts->addWidget(grid_);
     opts->addStretch(1);
+    opts->addWidget(new QLabel(tx("Unità negli assi:")));
+    opts->addWidget(units_);
 
     auto* sbox = new QGroupBox(tx("Serie"));
     seriesList_ = new QListWidget;
@@ -851,12 +863,14 @@ void GraphPropertiesDialog::loadLayer() {
         if (plot_ && specs[k]->autoRange) plot_->shownRange(layer_, k, lo, hi);
         ax_[k].min->setText(prefs::inGraph(numText(lo)));
         ax_[k].max->setText(prefs::inGraph(numText(hi)));
+        ax_[k].step->setText(specs[k]->step > 0 ? prefs::inGraph(numText(specs[k]->step)) : QString());
         ax_[k].log->setChecked(specs[k]->log);
         ax_[k].rev->setChecked(specs[k]->reversed);
     }
     equal_->setChecked(L.equalAspect);
     legend_->setChecked(L.legend);
     grid_->setChecked(L.grid);
+    units_->setCurrentIndex(units_->findData(static_cast<int>(L.unitStyle)));
     seriesList_->clear();
     for (int i = 0; i < L.series.size(); ++i) {
         seriesList_->addItem(new QListWidgetItem);
@@ -951,12 +965,18 @@ void GraphPropertiesDialog::storeLayer() {
         double b = ax_[k].max->text().replace(',', '.').toDouble(&ok2);
         if (ok1) specs[k]->min = a;
         if (ok2) specs[k]->max = b;
+        const QString every = ax_[k].step->text().trimmed().replace(',', '.');
+        bool ok3 = false;
+        const double step = every.toDouble(&ok3);
+        if (every.isEmpty()) specs[k]->step = 0;
+        else if (ok3 && std::isfinite(step) && step > 0) specs[k]->step = step;
         specs[k]->log = ax_[k].log->isChecked();
         specs[k]->reversed = ax_[k].rev->isChecked();
     }
     L.equalAspect = equal_->isChecked();
     L.legend = legend_->isChecked();
     L.grid = grid_->isChecked();
+    L.unitStyle = static_cast<UnitStyle>(units_->currentData().toInt());
 }
 
 void GraphPropertiesDialog::loadSeries() {

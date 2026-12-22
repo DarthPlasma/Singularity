@@ -1156,6 +1156,9 @@ void testElements() {
     std::printf("Elementi e masse molari\n");
     const auto& t = sing::elements();
     CHECK(t.size() == 118);
+    for (const auto& [formula, name] : std::vector<std::pair<std::string, std::string>>{
+             {"H2SO4", "MH2SO4"}, {"H₂SO₄", "MH2SO4"}, {"Ca(OH)2", "MCa_OH_2"}, {"CuSO4.5H2O", "MCuSO4_5H2O"}, {"CuSO₄·5H₂O", "MCuSO4_5H2O"}, {"SO4^2-", "MSO4"}, {"Fe2(SO4)3", "MFe2_SO4_3"}})
+        CHECK(sing::molarMassName(formula) == name);
     std::set<std::string> symbols;
     std::set<std::pair<int, int>> places;
     int liquids = 0, gases = 0, fblock = 0;

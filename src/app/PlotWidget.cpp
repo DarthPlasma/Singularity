@@ -96,7 +96,9 @@ Label linearLabel(double v, double step, double maxAbs) {
         if (ms == "-1") return {"−10", QString::number(e)};
         return {ms.replace('-', QChar(0x2212)) + "×10", QString::number(e)};
     }
-    int dec = std::max(0, static_cast<int>(std::ceil(-std::log10(step) - 1e-9)));
+    // the decimals the step needs: 1 for 0.2, 2 for 0.25
+    int dec = 0;
+    for (double s = step; dec < 10 && std::fabs(s - std::round(s)) > 1e-4 * s; s *= 10) ++dec;
     QString s = prefs::inGraph(QString::number(v, 'f', std::min(dec, 10)));
     return {s.replace('-', QChar(0x2212)), {}};
 }
@@ -105,6 +107,7 @@ struct Tick {
     double v;
     bool major;
     Label label;
+    bool written = true;  // its number has room
 };
 
 QVector<Tick> makeTicks(const PlotWidget::Axis& ax, double pixLen) {
@@ -116,6 +119,7 @@ QVector<Tick> makeTicks(const PlotWidget::Axis& ax, double pixLen) {
         int e1 = static_cast<int>(std::ceil(std::log10(hi) - 1e-9));
         int decades = std::max(1, e1 - e0);
         int every = std::max(1, static_cast<int>(std::ceil(decades / std::max(2.0, pixLen / 45.0))));
+        if (ax.step > 0) every = static_cast<int>(std::clamp(std::round(ax.step), 1.0, 300.0));
         for (int e = e0; e <= e1; ++e) {
             double v = std::pow(10.0, e);
             if (v >= lo * (1 - 1e-9) && v <= hi * (1 + 1e-9) && (e - e0) % every == 0)
@@ -126,7 +130,7 @@ QVector<Tick> makeTicks(const PlotWidget::Axis& ax, double pixLen) {
                     if (m > lo && m < hi) t.append({m, false, {}});
                 }
         }
-        if (std::count_if(t.begin(), t.end(), [](const Tick& x) { return x.major; }) < 2) {
+        if (ax.step <= 0 && std::count_if(t.begin(), t.end(), [](const Tick& x) { return x.major; }) < 2) {
             // narrow range: label some minor ticks too
             for (Tick& x : t)
                 if (!x.major) {
@@ -139,6 +143,15 @@ QVector<Tick> makeTicks(const PlotWidget::Axis& ax, double pixLen) {
     double mant = 1;
     double step = niceStep((hi - lo) / std::max(2.0, pixLen / 75.0), &mant);
     double minor = step / (mant == 2 ? 4 : 5);
+    // the step asked, unless it would fill the axis with ticks
+    if (ax.step > 0 && (hi - lo) / ax.step <= 250) {
+        step = ax.step;
+        const double m = step / std::pow(10.0, std::floor(std::log10(step) + 1e-9));
+        int parts = 2;
+        for (const auto& [value, n] : std::initializer_list<std::pair<double, int>>{{1, 5}, {1.5, 3}, {2, 4}, {2.5, 5}, {3, 3}, {4, 4}, {5, 5}, {6, 3}, {8, 4}})
+            if (std::fabs(m - value) < 1e-6) parts = n;
+        minor = step / parts;
+    }
     double maxAbs = std::max(std::fabs(lo), std::fabs(hi));
     double first = std::ceil(lo / minor - 1e-9) * minor;
     for (int k = 0; k < 2000; ++k) {
@@ -376,6 +389,7 @@ void PlotWidget::renderLayer(QPainter& p, const QRectF& page, LayerSpec& L, Geo&
     g.hasY2 = L.hasY2();
     auto setup = [&](Axis& ax, const AxisSpec& spec, bool forX, bool y2, double pixLen) {
         ax.log = spec.log;
+        ax.step = spec.step;
         ax.reversed = spec.reversed;
         if (spec.autoRange) {
             range(forX, y2, spec.log, ax.lo, ax.hi);
@@ -389,14 +403,16 @@ void PlotWidget::renderLayer(QPainter& p, const QRectF& page, LayerSpec& L, Geo&
     };
 
     // numbers and title of each axis; the title of the graph and the legend go with the numbers of X
-    const Face xF(L.x.numbers, kNumberPt), yF(L.y.numbers, kNumberPt), y2F(L.y2.numbers, kNumberPt);
-    const Face xTF(L.x.titleStyle, kTitlePt), yTF(L.y.titleStyle, kTitlePt), y2TF(L.y2.titleStyle, kTitlePt);
+    const bool paper = graph_ && graph_->id != 0;
+    const double numberPt = paper ? kNumberPt : kScreenNumberPt, titlePt = paper ? kTitlePt : kScreenTitlePt;
+    const Face xF(L.x.numbers, numberPt), yF(L.y.numbers, numberPt), y2F(L.y2.numbers, numberPt);
+    const Face xTF(L.x.titleStyle, titlePt), yTF(L.y.titleStyle, titlePt), y2TF(L.y2.titleStyle, titlePt);
     TextStyle follow;
     follow.family = L.x.numbers.family;
-    const Face headF(follow, 11.25, true), legendF(follow, 9);
-    // big numbers need more room: fewer of them
-    const double usual = kNumberPt * kPt;
-    const double kx = std::max(1.0, xF.px() / usual), ky = std::max(1.0, yF.px() / usual), ky2 = std::max(1.0, y2F.px() / usual);
+    const Face headF(follow, paper ? 9 : 11.25, true), legendF(follow, paper ? 7 : 9);
+    // big numbers need more room: fewer of them; small ones less
+    const double usual = kScreenNumberPt * kPt;
+    const double kx = std::max(0.7, xF.px() / usual), ky = std::max(0.7, yF.px() / usual), ky2 = std::max(0.7, y2F.px() / usual);
 
     // first pass with an estimated plot box, to size the margins
     QRectF est = page.adjusted(70, 20, -20, -50);
@@ -406,9 +422,14 @@ void PlotWidget::renderLayer(QPainter& p, const QRectF& page, LayerSpec& L, Geo&
 
     // axis titles
     QString xTitle = L.x.title, yTitle = L.y.title, y2Title = L.y2.title;
+    // the labels come as "name (unit)"
+    auto styled = [&L](const QString& label, const QString& unit) {
+        const QString tail = " (" + unit + ")";
+        return unit.isEmpty() || !label.endsWith(tail) ? label : titleWithUnit(label.chopped(tail.size()), unit, L.unitStyle);
+    };
     if (xTitle.isEmpty())
         for (const S& s : ser)
-            if (!s.d.xLabel.isEmpty()) { xTitle = s.d.xLabel; break; }
+            if (!s.d.xLabel.isEmpty()) { xTitle = styled(s.d.xLabel, s.d.xUnit); break; }
     // first series' label; others only when their unit differs
     auto autoY = [&](bool y2) {
         QStringList labels, units;
@@ -418,8 +439,8 @@ void PlotWidget::renderLayer(QPainter& p, const QRectF& page, LayerSpec& L, Geo&
         };
         for (const S& s : ser)
             if (s.spec->y2 == y2 && !s.d.yLabel.isEmpty()) {
-                QString l = s.spec->negateY ? "−" + s.d.yLabel : s.d.yLabel;
-                QString u = unitOf(l);
+                QString u = unitOf(s.d.yLabel);
+                QString l = (s.spec->negateY ? "−" : "") + styled(s.d.yLabel, s.d.yUnit);
                 if (labels.contains(l) || (!labels.isEmpty() && units.contains(u))) continue;
                 labels << l;
                 units << u;
@@ -582,25 +603,49 @@ void PlotWidget::renderLayer(QPainter& p, const QRectF& page, LayerSpec& L, Geo&
     p.setBrush(Qt::NoBrush);
     p.drawRect(plot);
     p.setPen(QPen(Qt::black, 1));
+    // A step asked by hand may be too short for the numbers: one every 2, 5, 10...
+    // of them is written then, and ticks that would touch are left out.
+    auto thin = [](QVector<Tick>& ticks, const Axis& a, auto room) {
+        if (a.step <= 0) return;
+        double need = 0, apart = 0, last = NAN;
+        for (const Tick& t : ticks) {
+            if (!t.major) continue;
+            need = std::max(need, room(t));
+            const double at = a.toPix(t.v);
+            if (isFiniteValue(last)) apart = apart > 0 ? std::min(apart, std::fabs(at - last)) : std::fabs(at - last);
+            last = at;
+        }
+        if (apart <= 0) return;
+        long long every = 1;
+        for (int k = 0; every * apart < need && k < 12; ++k) every = every / (k % 3 == 1 ? 2 : 1) * (k % 3 == 1 ? 5 : 2);
+        for (Tick& t : ticks)
+            if (t.major) t.written = std::llround((a.log ? std::log10(t.v) : t.v) / a.step) % every == 0;
+        const bool crowded = apart < 4;
+        const bool noMinor = apart < 10;
+        ticks.erase(std::remove_if(ticks.begin(), ticks.end(), [&](const Tick& t) { return t.major ? crowded && !t.written : noMinor; }), ticks.end());
+    };
+    thin(xt, g.x, [&](const Tick& t) { return labelWidth(xF, t.label) + 6; });
+    thin(yt, g.y, [&](const Tick&) { return yF.height() * 0.9; });
+    thin(y2t, g.y2, [&](const Tick&) { return y2F.height() * 0.9; });
     for (const Tick& t : xt) {
         double x = g.x.toPix(t.v);
         double len = t.major ? 6 : 3;
         p.drawLine(QPointF(x, plot.bottom()), QPointF(x, plot.bottom() - len));
         p.drawLine(QPointF(x, plot.top()), QPointF(x, plot.top() + len));
-        if (t.major) drawLabel(p, xF, t.label, QPointF(x, plot.bottom() + 5), Qt::AlignHCenter | Qt::AlignTop);
+        if (t.major && t.written) drawLabel(p, xF, t.label, QPointF(x, plot.bottom() + 5), Qt::AlignHCenter | Qt::AlignTop);
     }
     for (const Tick& t : yt) {
         double y = g.y.toPix(t.v);
         double len = t.major ? 6 : 3;
         p.drawLine(QPointF(plot.left(), y), QPointF(plot.left() + len, y));
         if (!g.hasY2) p.drawLine(QPointF(plot.right(), y), QPointF(plot.right() - len, y));
-        if (t.major) drawLabel(p, yF, t.label, QPointF(plot.left() - 6, y), Qt::AlignRight | Qt::AlignVCenter);
+        if (t.major && t.written) drawLabel(p, yF, t.label, QPointF(plot.left() - 6, y), Qt::AlignRight | Qt::AlignVCenter);
     }
     for (const Tick& t : y2t) {
         double y = g.y2.toPix(t.v);
         double len = t.major ? 6 : 3;
         p.drawLine(QPointF(plot.right(), y), QPointF(plot.right() - len, y));
-        if (t.major) drawLabel(p, y2F, t.label, QPointF(plot.right() + 6, y), Qt::AlignLeft | Qt::AlignVCenter);
+        if (t.major && t.written) drawLabel(p, y2F, t.label, QPointF(plot.right() + 6, y), Qt::AlignLeft | Qt::AlignVCenter);
     }
     if (!xTitle.isEmpty()) xTF.drawCentered(p, plot.center().x(), plot.bottom() + 8 + xF.height(), xTitle);
     if (!yTitle.isEmpty()) {
@@ -964,7 +1009,7 @@ void PlotWidget::renderCursors(QPainter& p, const LayerSpec& L, const QVector<Dr
 
     TextStyle look;
     look.family = L.x.numbers.family;
-    const Face face(look, 8.5);
+    const Face face(look, 6.5);
     const double row = face.height();
     auto withUnit = [](double v, const QString& u) { return cursorNumber(v) + (u.isEmpty() ? QString() : " " + u); };
     // the marks first, no label below them

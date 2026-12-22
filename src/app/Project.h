@@ -64,6 +64,9 @@ public:
     sing::Worksheet* constantsSheet() const { return constants_.get(); }
     bool isConstants(quint64 id) const { return constants_->id == id; }
     const sing::ConstantTable& constants() const { return *table_; }
+    // A new row of it. A name already there keeps its value.
+    enum class Added { Yes, Same, Other, Refused };  // Other: there, with another value
+    Added addConstant(const QString& name, double value, const QString& unit);
     GraphSpec* graph(quint64 id) const;
     AnalysisSpec* analysis(quint64 id) const;
     const CalibrationSpec* calibration(quint64 id) const;

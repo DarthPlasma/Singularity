@@ -105,9 +105,10 @@ private:
     struct AxisW {
         QLineEdit* title;
         QCheckBox *autoR, *log, *rev;
-        QLineEdit *min, *max;
+        QLineEdit *min, *max, *step;
     } ax_[3];
     QCheckBox *equal_, *legend_, *grid_;
+    QComboBox* units_;
     QListWidget* seriesList_;
     QLineEdit* sName_;
     QComboBox *sStyle_, *sSymbol_, *sPen_;

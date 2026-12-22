@@ -102,6 +102,7 @@ protected:
 public:
     struct Axis {
         double lo = 0, hi = 1;
+        double step = 0;  // of the numbers, 0 = automatic
         bool log = false, reversed = false;
         double a = 0, b = 1;  // pixel range
         double toPix(double v) const;

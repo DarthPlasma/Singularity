@@ -41,6 +41,10 @@ struct MolarMass {
 };
 MolarMass molarMass(const std::string& formula);
 
+// The name of its constant: H2SO4 -> MH2SO4, Ca(OH)2 -> MCa_OH_2. Names have only
+// letters, digits and _; the charge is left out, the mass is the same.
+std::string molarMassName(const std::string& formula);
+
 // The formula as it is printed: H2SO4 -> H₂SO₄, SO4^2- -> SO₄²⁻, CuSO4.5H2O ->
 // CuSO₄·5H₂O. Also of an unfinished one, to be used while it is typed.
 std::string prettyFormula(const std::string& formula);

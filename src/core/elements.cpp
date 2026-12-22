@@ -330,6 +330,19 @@ MolarMass molarMass(const std::string& formula) {
     return out;
 }
 
+std::string molarMassName(const std::string& formula) {
+    const std::string f = plainFormula(formula);
+    const size_t end = std::min(chargeStart(f), f.size());
+    std::string out = "M";
+    for (size_t k = 0; k < end; ++k) {
+        const char c = f[k];
+        if (isDigit(c) || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) out += c;
+        else if (c != ' ' && out.size() > 1 && out.back() != '_') out += '_';
+    }
+    while (out.back() == '_') out.pop_back();
+    return out;
+}
+
 std::string prettyFormula(const std::string& formula) {
     static const char* const low[] = {"₀", "₁", "₂", "₃", "₄", "₅", "₆", "₇", "₈", "₉"};
     static const char* const high[] = {"⁰", "¹", "²", "³", "⁴", "⁵", "⁶", "⁷", "⁸", "⁹"};

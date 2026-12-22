@@ -6,6 +6,7 @@
 
 class QLabel;
 class QLineEdit;
+class QPushButton;
 
 class ElementGrid : public QWidget {
     Q_OBJECT
@@ -38,10 +39,15 @@ public:
     void type(const QString& t);  // in the field of the formula, at the cursor
     QString formula() const;
     QString result() const;
+    void tell(const QString& t);  // below the mass, until the formula changes
+
+signals:
+    void constantAsked(const QString& name, double mass);  // g/mol
 
 private:
     ElementGrid* grid_;
-    QLabel *info_, *mass_, *parts_;
+    QLabel *info_, *mass_, *parts_, *told_;
+    QPushButton* add_;
     QLineEdit* formula_;
     void showElement(int z);
     void showMass();
