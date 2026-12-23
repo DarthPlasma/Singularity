@@ -40,6 +40,7 @@
 #include <QTextBrowser>
 #include <QTreeWidget>
 #include <algorithm>
+#include <optional>
 #include <utility>
 
 #include "app/Analysis.h"
@@ -48,6 +49,7 @@
 #include "app/Settings.h"
 #include "app/Dialogs.h"
 #include "app/Calculator.h"
+#include "app/Batch.h"
 #include "app/GraphWindow.h"
 #include "app/ImpedanceGraph.h"
 #include "app/LayoutWindow.h"
@@ -567,6 +569,14 @@ QWidget* MainWindow::newAnalysis(const QString& kind, quint64 sheetId) {
     return openAnalysis(a->id);
 }
 
+QWidget* MainWindow::makeView(const QString& kind, quint64 sheetId) {
+    if (kind == "eis") return new EisWindow(this, sheetId);
+    if (kind == "volt") return new VoltWindow(this, sheetId);
+    if (kind == "chrom") return new ChromWindow(this, sheetId);
+    if (kind == "chromtable") return new ChromTableWindow(this);
+    return nullptr;
+}
+
 QWidget* MainWindow::openAnalysis(quint64 id) {
     if (QMdiSubWindow* w = windows_.value(id)) {
         mdi_->setActiveSubWindow(w);
@@ -576,12 +586,8 @@ QWidget* MainWindow::openAnalysis(quint64 id) {
     AnalysisSpec* a = project_->analysis(id);
     if (!a) return nullptr;
     const quint64 sheetId = a->state["sheet"].toString().toULongLong();
-    QWidget* view = nullptr;
-    if (a->kind == "eis") view = new EisWindow(this, sheetId);
-    else if (a->kind == "volt") view = new VoltWindow(this, sheetId);
-    else if (a->kind == "chrom") view = new ChromWindow(this, sheetId);
-    else if (a->kind == "chromtable") view = new ChromTableWindow(this);
-    else {
+    QWidget* view = makeView(a->kind, sheetId);
+    if (!view) {
         status(tx("Analisi di un tipo sconosciuto: serve una versione più recente di Singularity."));
         return nullptr;
     }
@@ -801,6 +807,8 @@ void MainWindow::treeMenu(const QPoint& pos) {
             else if (kind == 4) openLayout(id);
             else openNote(id);
         });
+    if (kind == 3 && project_->analysis(id) && project_->analysis(id)->kind != "chromtable")
+        m.addAction(tx("Ripeti su più fogli…"), this, [=, this] { batch::repeatAsking(*this, id); });
     if (project_->isConstants(id)) {
         m.exec(tree_->viewport()->mapToGlobal(pos));
         return;
@@ -886,7 +894,7 @@ void MainWindow::openProject() {
 
 bool MainWindow::openFile(const QString& path) {
     if (path.endsWith(".gsd", Qt::CaseInsensitive)) return presets::importFile(project_, path, this);
-    if (!path.endsWith(".sgp", Qt::CaseInsensitive)) return importFile(path);
+    if (!path.endsWith(".sgp", Qt::CaseInsensitive)) return importFiles({path}) > 0;
     mdi_->closeAllSubWindows();
     windows_.clear();  // they are deleted later: a window of the next project may have the same number
     QString err;
@@ -956,7 +964,12 @@ void MainWindow::openDropped(const QStringList& paths) {
     for (const QString& p : paths) (p.endsWith(".sgp", Qt::CaseInsensitive) ? projects : others) << p;
     if (!projects.isEmpty() && !openAsking(projects.first())) return;
     if (projects.size() > 1) status(tx("Si apre un progetto alla volta: aperto solo il primo."));
-    for (const QString& p : others) openFile(p);
+    QStringList data;
+    for (const QString& p : others) {
+        if (p.endsWith(".gsd", Qt::CaseInsensitive)) openFile(p);
+        else data << p;
+    }
+    importFiles(data);
 }
 
 // ------------------------------------------------------------ recent projects
@@ -1078,14 +1091,36 @@ void MainWindow::importData() {
                                                       tx("Testo e CSV (*.txt *.csv *.dat *.tsv *.mpt *.z *.dta);;Tutti i file (*)"));
     if (paths.isEmpty()) return;
     st.setValue("importDir", QFileInfo(paths.first()).absolutePath());
-    for (const QString& p : paths) importFile(p);
+    importFiles(paths);
 }
 
-bool MainWindow::importFile(const QString& path) {
-    ImportDialog dlg(path, this);
-    if (dlg.exec() != QDialog::Accepted) return false;
-    sing::ImportResult r = dlg.result();
-    std::vector<ColumnRole> roles = dlg.roles();
+int MainWindow::importFiles(const QStringList& paths) {
+    int made = 0, quiet = 0;
+    std::optional<ImportChoices> same;  // for the files after the one where they were made
+    for (int i = 0; i < paths.size(); ++i) {
+        QString why;
+        if (same) {
+            sing::ImportResult r;
+            std::vector<ColumnRole> roles;
+            if (ImportDialog::apply(paths[i], *same, r, roles, &why)) {
+                addImported(paths[i], r, roles);
+                ++made;
+                ++quiet;
+                continue;
+            }
+        }
+        ImportDialog dlg(paths[i], this, static_cast<int>(paths.size()) - i - 1, why);
+        if (dlg.exec() != QDialog::Accepted) continue;
+        openSheet(addImported(paths[i], dlg.result(), dlg.roles())->id);
+        ++made;
+        if (dlg.forAll()) same = dlg.choices();
+    }
+    // tens of windows would be in the way
+    if (quiet) status(QString(tx("Importati %1 fogli: si aprono dal navigatore.")).arg(made));
+    return made;
+}
+
+Worksheet* MainWindow::addImported(const QString& path, const sing::ImportResult& r, const std::vector<ColumnRole>& roles) {
     Worksheet* w = project_->addSheet(QFileInfo(path).completeBaseName());
     for (size_t k = 0; k < r.columns.size(); ++k) {
         const auto& ic = r.columns[k];
@@ -1108,10 +1143,9 @@ bool MainWindow::importFile(const QString& path) {
     w->recalc();
     project_->setModified();
     emit project_->sheetChanged(w->id);
-    openSheet(w->id);
     log(tx("Importato ") + QFileInfo(path).fileName(),
         QString(tx("%1 colonne, %2 righe nel foglio «%3».")).arg(r.columns.size()).arg(w->rowCount()).arg(qs(w->name)));
-    return true;
+    return w;
 }
 
 void MainWindow::closeEvent(QCloseEvent* e) {

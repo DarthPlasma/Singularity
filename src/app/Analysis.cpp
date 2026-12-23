@@ -1,5 +1,6 @@
 #include "app/Lang.h"
 #include "app/Analysis.h"
+#include "app/Batch.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -887,6 +888,9 @@ void buildMenus(MainWindow& mw, QMenuBar* bar) {
     ch->addAction(tx("Picchi e concentrazioni…"), m, [m] { openChrom(*m); });
     ch->addAction(tx("Modalità tabella (da aree già note)…"), m, [m] { m->newAnalysis("chromtable", 0); });
     ch->addAction(tx("Tarature…"), m, [m] { CalibrationDialog(m->project(), 0, m).exec(); });
+    an->addSeparator();
+    an->addAction(tx("Ripeti un'analisi su più fogli…"), m, [m] { batch::repeatAsking(*m); });
+    an->addAction(tx("Tabella riassuntiva delle analisi…"), m, [m] { batch::summaryAsking(*m); });
     an->addSeparator();
     an->addAction(tx("Calcolatrice scientifica…"), m, [m] { m->openCalculator(); });
     an->addAction(tx("Tavola periodica…"), m, [m] { m->openPeriodicTable(); });

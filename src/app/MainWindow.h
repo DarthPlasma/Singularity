@@ -21,6 +21,12 @@ class NoteWindow;
 class Calculator;
 class PeriodicTable;
 
+namespace sing {
+enum class ColumnRole;
+struct ImportResult;
+class Worksheet;
+}
+
 class MainWindow : public QMainWindow {
     Q_OBJECT
 public:
@@ -43,6 +49,7 @@ public:
     // An analysis of the project ("eis", "volt"): new on a sheet, or opened again.
     QWidget* newAnalysis(const QString& kind, quint64 sheetId);
     QWidget* openAnalysis(quint64 id);
+    QWidget* makeView(const QString& kind, quint64 sheetId);  // the widget of an analysis, not shown; nullptr: unknown kind
     void analysisTouched(QWidget* w);  // its window changed: into the project
 
     // A new graph with the given columns of a sheet (Y columns, X found as in Origin).
@@ -52,7 +59,7 @@ public:
     void log(const QString& title, const QString& html);
     void status(const QString& text);
     bool openFile(const QString& path);
-    bool importFile(const QString& path);
+    int importFiles(const QStringList& paths);  // asks, for all of them at once if wanted; how many sheets
     // From the recent projects, dropped files and the system: asks to save first.
     bool openAsking(const QString& path);
     void openDropped(const QStringList& paths);
@@ -105,5 +112,6 @@ private:
     void newProject();
     void openProject();
     void importData();
+    sing::Worksheet* addImported(const QString& path, const sing::ImportResult& r, const std::vector<sing::ColumnRole>& roles);
     void treeMenu(const QPoint& pos);
 };

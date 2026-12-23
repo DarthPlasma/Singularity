@@ -34,7 +34,9 @@
 #include <cstdlib>
 #include <set>
 
+#include "app/Batch.h"
 #include "app/Calculator.h"
+#include "app/ChromWindow.h"
 #include "app/Demo.h"
 #include "app/Dialogs.h"
 #include "app/EisWindow.h"
@@ -48,6 +50,7 @@
 #include "app/PlotDialogs.h"
 #include "app/Presets.h"
 #include "app/Settings.h"
+#include "app/VoltWindow.h"
 #include "app/WorksheetWindow.h"
 
 #include "eis/circuit.h"
@@ -1036,6 +1039,130 @@ void figures(MainWindow& mw, const QString& dir) {
         both->plot()->grab().save(file("85-nyquist-bode.png"));
         QString err;
         r.check(both->graph()->layers.size() == 3 && both->plot()->exportTo(file("85-nyquist-bode.pdf"), both->graph()->pageSize(), 300, &err), "tre riquadri");
+    }
+
+    {
+        Report r{"analisi su piu' fogli"};
+        // files: three alike (one in mA), one with a column more
+        QTemporaryDir tmp;
+        auto cv = [&](const QString& name, double height, const char* unit, double k, bool whole, bool extra) {
+            QFile f(tmp.filePath(name));
+            f.open(QIODevice::WriteOnly);
+            f.write(QString("E (V);I (%1)%2\n").arg(unit, extra ? ";T (K)" : "").toUtf8());
+            for (int i = 0; i <= (whole ? 400 : 60); ++i) {
+                const double e = i <= 200 ? -0.2 + 0.004 * i : 0.6 - 0.004 * (i - 200);
+                const double peak = height * std::exp(-std::pow((e - 0.2) / 0.05, 2));
+                f.write(QString("%1;%2%3\n").arg(e, 0, 'g', 10).arg((i <= 200 ? 5 + peak : -5 - peak) * k, 0, 'g', 10).arg(extra ? ";300" : "").toUtf8());
+            }
+            return tmp.filePath(name);
+        };
+        const QStringList paths{cv("CV 10 mV.csv", 10, "µA", 1, true, false), cv("CV 20 mV.csv", 20, "mA", 1e-3, true, false),
+                                cv("CV 30 mV.csv", 30, "µA", 1, true, true), cv("CV 40 mV.csv", 40, "µA", 1, false, false)};
+        int asked = 0;
+        std::function<void()> answer = [&] {
+            auto* d = qobject_cast<ImportDialog*>(QApplication::activeModalWidget());
+            if (!d) return;
+            if (++asked == 1) {
+                r.check(d->forAll(), "la spunta");
+                d->grab().save(file("86-importa-tanti.png"));
+            }
+            if (asked == 2) QTimer::singleShot(60, &mw, answer);
+            if (asked == 1) QTimer::singleShot(60, &mw, answer);
+            static_cast<QDialog*>(d)->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+        };
+        const size_t before = p->sheets.size();
+        QTimer::singleShot(60, &mw, answer);
+        const int made = mw.importFiles(paths);
+        settle();
+        // the third is asked by itself: it has three columns, and then so are the choices for the fourth
+        r.check(made == 4 && p->sheets.size() == before + 4 && asked == 3, "importati");
+        const sing::Worksheet* first = p->sheets[before].get();
+        r.check(p->sheets[before + 1]->columns[1].unit == "mA" && p->sheets[before + 1]->columns[1].data.size() == 401, "ognuno con le sue unita'");
+
+        auto* v = qobject_cast<VoltWindow*>(mw.newAnalysis("volt", first->id));
+        v->setAnchorsX({0.0, 0.4});
+        QString why;
+        r.check(v->run({}, &why), "il primo picco");
+        settle();
+        const quint64 source = p->analyses.back()->id;
+        QTimer::singleShot(60, &mw, [&] {
+            auto* d = qobject_cast<batch::RepeatDialog*>(QApplication::activeModalWidget());
+            r.check(d, "finestra");
+            if (!d) return;
+            r.check(d->source() == source && d->sheets().size() == 3, "i fogli simili gia' spuntati");
+            d->grab().save(file("87-ripeti.png"));
+            d->accept();
+        });
+        batch::repeatAsking(mw, source);
+        settle();
+        const sing::Worksheet* t = p->sheets.back().get();
+        auto col = [](const sing::Worksheet* q, const QString& n) -> const Column* {
+            for (const Column& c : q->columns)
+                if (QString::fromStdString(c.longName) == n) return &c;
+            return nullptr;
+        };
+        const Column *height = col(t, "Altezza"), *charge = col(t, "Carica"), *note = col(t, "Nota");
+        r.check(height && charge && note && t->columns[0].data == std::vector<double>{10, 20, 30, 40}, "tabella");
+        if (height && charge && note) {
+            r.check(height->unit == "µA" && std::fabs(height->data[0] - 10) < 0.05 && std::fabs(height->data[1] - 20) < 0.05 && std::fabs(height->data[2] - 30) < 0.05 && std::isnan(height->data[3]), "altezze in µA");
+            r.check(std::fabs(charge->data[1] / charge->data[0] - 2) < 0.01, "cariche");
+            r.check(note->text[0].empty() && note->text[1].empty() && note->text[2].empty() && !note->text[3].empty(), "nota sul file incompleto");
+        }
+        mw.openSheet(t->id)->grab().save(file("88-riassunto.png"));
+        // the analysis of a file is an analysis like the others
+        const auto* a2 = p->analyses[p->analyses.size() - 3].get();
+        r.check(!mw.openAnalysis(a2->id)->grab().isNull() && batch::hasResult(*p, *a2), "si apre");
+
+        // impedance: from the first cell to the third, which is in kΩ
+        quint64 eis = 0, cell = 0;
+        for (const auto& a : p->analyses)
+            if (a->name == QString::fromUtf8("25 °C")) eis = a->id;
+        for (const auto& s : p->sheets)
+            if (s->name == "Cella 3") cell = s->id;
+        for (const bool fresh : {false, true}) {
+            const auto o = batch::repeat(mw, eis, {cell}, fresh);
+            const sing::Worksheet* q = o.analyses.isEmpty() ? nullptr : batch::summary(mw, QVector<quint64>{eis} + o.analyses, o.notes);
+            r.check(q && o.notes.isEmpty(), "impedenza ripetuta");
+            const Column* R1 = q ? col(q, "R1") : nullptr;
+            r.check(R1 && std::fabs(R1->data[0] - 80) < 0.01 && std::fabs(R1->data[1] - 140) < 0.01 && col(q, QString::fromUtf8("Errore R1")), "parametri");
+            const Column* chi = q ? col(q, QString::fromUtf8("χ² ridotto")) : nullptr;
+            r.check(chi && std::isfinite(chi->data[0]) && std::isfinite(chi->data[1]), "chi quadro");
+            if (q) mw.openSheet(q->id)->grab().save(file("89-riassunto-impedenza.png"));
+        }
+
+        // chromatography: a peak known by its time, a signal twice as high, times in seconds
+        for (int k = 0; k < 3; ++k) {
+            sing::Worksheet* z = p->addSheet(QString("Iniezione %1").arg(k + 1));
+            z->addColumn(ColumnRole::X, "Tempo", k == 1 ? "s" : "min");
+            z->addColumn(ColumnRole::Y, "Segnale", "mV");
+            for (int i = 0; i <= (k == 2 ? 150 : 600); ++i) {
+                const double m = 0.01 * i;
+                z->columns[0].data.push_back(k == 1 ? 60 * m : m);
+                z->columns[1].data.push_back(1 + 50 * (k + 1) * std::exp(-std::pow((m - 3) / 0.1, 2)));
+            }
+            z->recalc();
+            emit p->sheetChanged(z->id);
+        }
+        const size_t n = p->sheets.size();
+        auto* ch = qobject_cast<ChromWindow*>(mw.newAnalysis("chrom", p->sheets[n - 3]->id));
+        ch->addZone({2.5, 3.5});
+        settle();
+        const quint64 chrom = p->analyses.back()->id;
+        const auto o = batch::repeat(mw, chrom, {p->sheets[n - 2]->id, p->sheets[n - 1]->id}, false);
+        r.check(o.analyses.size() == 2 && o.notes.size() == 1 && o.notes.contains(o.analyses.value(1)), "un cromatogramma troppo corto");
+        const sing::Worksheet* q = batch::summary(mw, QVector<quint64>{chrom} + o.analyses, o.notes);
+        const Column *area = q ? col(q, "Area picco 1") : nullptr, *time = q ? col(q, "t ritenzione picco 1") : nullptr;
+        r.check(area && time && std::fabs(area->data[1] / area->data[0] - 2) < 0.01 && std::fabs(time->data[1] - 3) < 0.01 && std::isnan(area->data[2]), "aree nella stessa unita'");
+        if (q) mw.openSheet(q->id)->grab().save(file("90-riassunto-cromatografia.png"));
+
+        // nothing of this is lost on disk
+        const QJsonObject before2 = p->analysis(o.analyses[0])->state;
+        QString err;
+        r.check(p->save(file("piu-fogli.sgp"), &err) && p->analysis(o.analyses[0])->state == before2, "salvato");
+        using V = std::vector<double>;
+        r.check(batch::numbersIn({"a 25 C", "a 50 C"}) == V{25, 50} && batch::numbersIn({"x -5 mV", "x 5 mV"}).empty() == false &&
+                    batch::numbersIn({"cella-5", "cella-6"}) == V{5, 6} && batch::numbersIn({"1 a 2", "2 a 3"}).empty() && batch::numbersIn({"uno", "due"}).empty(),
+                "numeri nei nomi");
     }
 
     {

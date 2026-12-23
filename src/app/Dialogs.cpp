@@ -363,11 +363,22 @@ const ColumnRole kImportRoles[] = {ColumnRole::X,    ColumnRole::Y,     ColumnRo
 const QColor kHeadBg(236, 241, 248), kBadBg(253, 222, 222), kOffBg(242, 242, 242), kOffFg(170, 170, 170);
 }  // namespace
 
-ImportDialog::ImportDialog(const QString& path, QWidget* parent) : QDialog(parent), path_(path) {
+namespace {
+QString textOf(const QString& path) {
+    QFile f(path);
+    return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()) : QString();
+}
+// the decimal comma: "1,5;" patterns
+bool seemsComma(const QString& text) {
+    static const QRegularExpression re("\\d,\\d+\\s*[;\\t]");
+    return re.match(text).hasMatch();
+}
+}  // namespace
+
+ImportDialog::ImportDialog(const QString& path, QWidget* parent, int others, const QString& why) : QDialog(parent), path_(path) {
     setWindowTitle(tx("Importa dati — ") + QFileInfo(path).fileName());
     resize(860, 600);
-    QFile f(path);
-    if (f.open(QIODevice::ReadOnly)) text_ = QString::fromUtf8(f.readAll());
+    text_ = textOf(path);
 
     delim_ = new QComboBox;
     delim_->addItem(tx("Automatico"), "auto");
@@ -378,9 +389,7 @@ ImportDialog::ImportDialog(const QString& path, QWidget* parent) : QDialog(paren
     decimal_ = new QComboBox;
     decimal_->addItem(tx("Punto ( . )"), ".");
     decimal_->addItem(tx("Virgola ( , )"), ",");
-    // guess the decimal comma: "1,5;" patterns
-    static const QRegularExpression commaDec("\\d,\\d+\\s*[;\\t]");
-    if (commaDec.match(text_).hasMatch()) decimal_->setCurrentIndex(1);
+    if (seemsComma(text_)) decimal_->setCurrentIndex(1);
     skip_ = new QSpinBox;
     skip_->setRange(0, 100000);
     skip_->setToolTip(tx("Righe del file da ignorare prima di cercare la tabella"));
@@ -433,6 +442,16 @@ ImportDialog::ImportDialog(const QString& path, QWidget* parent) : QDialog(paren
     lay->addWidget(hint);
     lay->addWidget(preview_, 1);
     lay->addWidget(info_);
+    all_ = new QCheckBox(QString(tx("Usa queste scelte anche per gli altri file (%1)")).arg(others));
+    all_->setToolTip(tx("Un file con altre colonne o altre unità verrà chiesto a parte."));
+    all_->setChecked(true);
+    all_->setVisible(others > 0);
+    if (!why.isEmpty()) {
+        auto* reason = new QLabel("<span style='color:#a60'>" + why.toHtmlEscaped() + "</span>");
+        reason->setWordWrap(true);
+        lay->insertWidget(0, reason);
+    }
+    lay->addWidget(all_);
     lay->addWidget(bb);
 
     connect(delim_, &QComboBox::currentIndexChanged, this, &ImportDialog::reparse);
@@ -616,6 +635,64 @@ void ImportDialog::accept() {
         return;
     }
     QDialog::accept();
+}
+
+bool ImportDialog::forAll() const { return all_->isVisibleTo(this) && all_->isChecked(); }
+
+ImportChoices ImportDialog::choices() const {
+    ImportChoices c;
+    c.options.delimiter = ss(delim_->currentData().toString());
+    c.options.decimal = decimal_->currentData().toString().at(0).toLatin1();
+    c.options.skipRows = skip_->value();
+    c.comma = seemsComma(text_);
+    c.from = from_->value();
+    c.to = to_->value() < to_->maximum() ? to_->value() : 0;
+    for (size_t k = 0; k < cols_.size(); ++k) {
+        ImportChoices::Col col;
+        col.use = cols_[k].use;
+        col.role = cols_[k].role;
+        col.found = parsed_.columns[k].unit;
+        if (cols_[k].name != qs(parsed_.columns[k].longName)) col.name = cols_[k].name;
+        if (cols_[k].unit != qs(parsed_.columns[k].unit)) col.unit = cols_[k].unit;
+        c.columns.push_back(col);
+    }
+    return c;
+}
+
+bool ImportDialog::apply(const QString& path, const ImportChoices& c, sing::ImportResult& r, std::vector<ColumnRole>& roles, QString* why) {
+    auto no = [why](const QString& t) {
+        *why = t;
+        return false;
+    };
+    const QString text = textOf(path);
+    const sing::ImportResult all = sing::parseTable(ss(text), c.options);
+    if (!all.ok) return no(qs(all.error));
+    if (all.columns.size() != c.columns.size())
+        return no(QString(tx("Questo file ha %1 colonne e non %2: controlla le scelte.")).arg(all.columns.size()).arg(c.columns.size()));
+    if (seemsComma(text) != c.comma) return no(tx("Questo file sembra avere un altro separatore decimale: controlla le scelte."));
+    r = {};
+    r.ok = true;
+    r.header = all.header;
+    r.skippedRows = all.skippedRows;
+    roles.clear();
+    for (size_t k = 0; k < c.columns.size(); ++k) {
+        const ImportChoices::Col& w = c.columns[k];
+        if (!w.use) continue;
+        sing::ImportedColumn col = all.columns[k];
+        const auto u = sing::parseUnit(col.unit), v = sing::parseUnit(w.found);
+        // another prefix is read as it is; another quantity is another column
+        if (col.unit != w.found && !(u.ok && v.ok && !col.unit.empty() && !w.found.empty() && u.unit.dim == v.unit.dim && !w.unit))
+            return no(QString(tx("In questo file la colonna %1 ha un'altra unità: controlla le scelte.")).arg(k + 1));
+        if (w.name) col.longName = ss(*w.name);
+        if (w.unit) col.unit = ss(*w.unit);
+        const size_t end = c.to > 0 ? std::min(col.data.size(), static_cast<size_t>(c.to)) : col.data.size();
+        const size_t from = static_cast<size_t>(c.from - 1);
+        if (from >= end) return no(tx("Questo file ha meno righe di quelle scelte: controlla le scelte."));
+        col.data = std::vector<double>(col.data.begin() + static_cast<long>(from), col.data.begin() + static_cast<long>(end));
+        r.columns.push_back(std::move(col));
+        roles.push_back(w.role);
+    }
+    return true;
 }
 
 sing::ImportResult ImportDialog::result() const {

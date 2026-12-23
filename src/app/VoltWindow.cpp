@@ -386,6 +386,19 @@ void VoltWindow::compute() {
     logResult();
 }
 
+bool VoltWindow::run(const std::function<bool(int, int)>&, QString* err) { return calculate(err); }
+
+QVector<AnalysisResult> VoltWindow::results() const {
+    if (!haveResult_) return {};
+    const QString xu = xUnit_->text().isEmpty() ? "V" : xUnit_->text(), yu = yUnit_->text().isEmpty() ? "A" : yUnit_->text();
+    const auto& m = res_.metrics;
+    return {{tx("Carica"), "C", res_.chargeC},
+            {tx("Area"), "V·A", res_.areaVA},
+            {tx("Altezza"), yu, m.height},
+            {tx("E picco"), xu, m.xPeak},
+            {"FWHM", xu, m.fwhm ? *m.fwhm : NAN}};
+}
+
 bool VoltWindow::calculate(QString* err) {
     double kx, ky, rate;
     auto fail = [err](const QString& m) {

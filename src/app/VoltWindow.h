@@ -30,6 +30,8 @@ public:
     ~VoltWindow() override;
     QJsonObject state() override;
     void restore(const QJsonObject& s) override;
+    bool run(const std::function<bool(int, int)>& progress, QString* err) override;
+    QVector<AnalysisResult> results() const override;
     void setSource(quint64 sheetId, int xCol = -1, int yCol = -1);
     void addAnchor(double x, double y);
     void setAnchorsX(const std::vector<double>& xs);

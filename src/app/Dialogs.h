@@ -48,10 +48,29 @@ private:
     void updateFormulaInfo();
 };
 
+// What was chosen for a file, to be used for others made in the same way.
+struct ImportChoices {
+    sing::ImportOptions options;
+    bool comma = false;     // the decimal separator that the file seemed to have
+    int from = 1, to = 0;   // rows; to 0: until the last
+    struct Col {
+        bool use = true;
+        sing::ColumnRole role = sing::ColumnRole::Y;
+        std::optional<QString> name, unit;  // only if written by hand
+        std::string found;                  // the unit in the file
+    };
+    std::vector<Col> columns;
+};
+
 class ImportDialog : public QDialog {
     Q_OBJECT
 public:
-    explicit ImportDialog(const QString& path, QWidget* parent = nullptr);
+    // others: files that come after this one; why: the reason to ask for it
+    explicit ImportDialog(const QString& path, QWidget* parent = nullptr, int others = 0, const QString& why = {});
+    ImportChoices choices() const;
+    bool forAll() const;
+    // The choices on another file; false if it is made in another way.
+    static bool apply(const QString& path, const ImportChoices& c, sing::ImportResult& r, std::vector<sing::ColumnRole>& roles, QString* why);
     // Chosen columns only, rows restricted to the chosen range, names and
     // units as edited in the preview.
     sing::ImportResult result() const;
@@ -68,6 +87,7 @@ private:
     QSpinBox *skip_, *from_, *to_;
     QTableWidget* preview_;
     QLabel* info_;
+    QCheckBox* all_;
     bool filling_ = false;
 
     // per parsed column

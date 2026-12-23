@@ -325,6 +325,7 @@ WorksheetWindow::WorksheetWindow(Project* p, quint64 id, QWidget* parent)
         if (o == Qt::Horizontal) view_->setHorizontalHeader(h);
         else view_->setVerticalHeader(h);
     }
+    view_->setTextElideMode(Qt::ElideMiddle);  // the exponent of a number stays in sight
     view_->horizontalHeader()->setDefaultSectionSize(110);
     view_->verticalHeader()->setMinimumSectionSize(18);  // the style's minimum is above 22 on macOS
     view_->verticalHeader()->setDefaultSectionSize(22);

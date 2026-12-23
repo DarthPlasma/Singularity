@@ -43,6 +43,8 @@ public:
     QString debugState() const;
     QJsonObject state() override;
     void restore(const QJsonObject& s) override;
+    bool run(const std::function<bool(int, int)>& progress, QString* err) override;
+    QVector<AnalysisResult> results() const override;
     void setSource(quint64 sheetId, int xCol = -1, int yCol = -1);
     void setMode(sing::chrom::Technique t, sing::chrom::Output o);
     void setInjected(const QString& value, const QString& unit);  // volume injected; empty: unknown
@@ -94,6 +96,7 @@ private:
     void fillColumns();
     void fillCalibrations();
     void loadData();
+    bool covered(const ZoneState& z) const;  // its points are inside the data
     void computeZone(ZoneState& z);
     void computeAll();
     void refresh();  // compounds, table and graph

@@ -89,6 +89,7 @@ Il pulsante rosso con il punto esclamativo salva nella cartella `debug`, accanto
 - Il **ruolo** dice se una colonna è X, Y, Z, un errore o un'etichetta.
 - **Nomi e unità** vengono letti dalle intestazioni come `E (V)`, `Ewe/V` o `freq_Hz`. Un doppio clic li corregge.
 - **Righe di dati da… a** importa solo una parte del file.
+- Con **più file** insieme, *Usa queste scelte anche per gli altri file* li importa senza altre domande. Un file fatto in modo diverso viene chiesto a parte.
 
 ## Colonne
 
@@ -336,6 +337,19 @@ Puoi scrivere anche una **funzione tua**, per esempio `a*exp(-x/t) + y0`: `x` è
 ## Segnale
 
 *Analisi → Segnale* offre derivata, integrale cumulativo, media mobile, Savitzky-Golay e normalizzazione. Derivata, integrale, media mobile e normalizzazione aggiungono colonne con una formula, che si aggiornano con i dati.
+
+## La stessa analisi su più fogli
+
+Quando hai molte misure uguali, fai l'analisi su una sola: un fit di impedenza, un picco di voltammetria o i picchi di un cromatogramma. Poi scegli *Analisi → Ripeti un'analisi su più fogli…*
+
+![I fogli con le colonne giuste sono già spuntati.](ripeti)
+
+- Ogni foglio ha la **sua analisi**, con lo stesso circuito, gli stessi punti della linea di base o gli stessi picchi. Si apre dal navigatore e si corregge come le altre.
+- Nell'impedenza ogni fit parte dai parametri dell'analisi scelta, oppure da una stima nuova.
+- Alla fine una **tabella** riporta i risultati, una riga per foglio, pronta per un grafico. La colonna X è il numero che cambia nei nomi dei fogli (`CV 10 mV`, `CV 20 mV`…), oppure 1, 2, 3…
+- La colonna **Nota** compare se c'è qualcosa da controllare: una scansione che manca, punti fuori dai dati, un fit che non converge.
+
+La tabella non si aggiorna da sola. Dopo una correzione, *Analisi → Tabella riassuntiva delle analisi…* ne fa una nuova.
 
 # Elettrochimica
 

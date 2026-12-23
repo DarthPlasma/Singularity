@@ -32,6 +32,8 @@ public:
     ~EisWindow() override;
     QJsonObject state() override;
     void restore(const QJsonObject& s) override;
+    bool run(const std::function<bool(int, int)>& progress, QString* err) override;
+    QVector<AnalysisResult> results() const override;
 
     void setSource(quint64 sheetId, int fCol = -1, int reCol = -1, int imCol = -1);
     void setCircuitText(const QString& t);

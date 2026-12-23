@@ -506,45 +506,28 @@ void EisWindow::simulate() {
     tabs_->setCurrentIndex(0);
 }
 
-void EisWindow::runFit() {
-    QString err;
+bool EisWindow::run(const std::function<bool(int, int)>& progress, QString* err) {
     if (!circuit_) {
-        QMessageBox::information(this, tx("Fit"), tx("Scrivi o disegna prima un circuito."));
-        return;
+        *err = tx("Scrivi o disegna prima un circuito.");
+        return false;
     }
-    if (!loadData(&err)) {
-        QMessageBox::warning(this, tx("Fit"), err);
-        return;
-    }
+    if (!loadData(err)) return false;
     readParams();
     eis::FitOptions o;
     o.weighting = static_cast<eis::Weighting>(weight_->currentIndex());
     o.target = static_cast<eis::Target>(target_->currentIndex());
     o.nStarts = starts_->value();
     o.spread = spread_->value();
-    QProgressDialog prog(tx("Fit in corso…"), tx("Interrompi"), 0, o.nStarts, this);
-    prog.setWindowModality(Qt::WindowModal);
-    prog.setMinimumDuration(400);
-    o.progress = [&prog](int i, int n) {
-        prog.setMaximum(n);
-        prog.setValue(i);
-        QApplication::processEvents();
-        return !prog.wasCanceled();
-    };
-    QApplication::setOverrideCursor(Qt::WaitCursor);
+    o.progress = progress;
     try {
         fit_ = eis::fitCircuit(*circuit_, f_, z_, o);
     } catch (const eis::FitCancelled&) {
-        QApplication::restoreOverrideCursor();
-        result_->setText(tx("Fit interrotto."));
-        return;
+        err->clear();
+        return false;
     } catch (const std::exception& e) {
-        QApplication::restoreOverrideCursor();
-        QMessageBox::warning(this, tx("Fit"), QString::fromStdString(e.what()));
-        return;
+        *err = QString::fromStdString(e.what());
+        return false;
     }
-    QApplication::restoreOverrideCursor();
-    prog.close();
     for (size_t k = 0; k < circuit_->parameters.size(); ++k) circuit_->parameters[k].value = fit_.values[k];
     haveFit_ = true;
     fillParams();
@@ -557,6 +540,44 @@ void EisWindow::runFit() {
         r += QString(tx("<br>Migliore avvio: %1 di %2")).arg(fit_.bestStart == 0 ? QString(tx("valori iniziali")) : QString::number(fit_.bestStart)).arg(fit_.nStarts);
     if (!fit_.success) r += tx("<br><span style='color:#a60'>") + QString::fromStdString(fit_.message).toHtmlEscaped() + "</span>";
     result_->setText(r);
+    if (!fit_.success) *err = QString::fromStdString(fit_.message);
+    return true;
+}
+
+QVector<AnalysisResult> EisWindow::results() const {
+    QVector<AnalysisResult> out;
+    if (!haveFit_ || !circuit_) return out;
+    for (size_t k = 0; k < circuit_->parameters.size(); ++k) {
+        const auto& p = circuit_->parameters[k];
+        out.append({qs(p.name), prettyUnit(p.unit), p.value, k < fit_.stderr_.size() ? fit_.stderr_[k] : NAN});
+    }
+    if (std::isfinite(fit_.chi2Reduced)) out.append({tx("χ² ridotto"), "", fit_.chi2Reduced});
+    return out;
+}
+
+void EisWindow::runFit() {
+    if (!circuit_) {
+        QMessageBox::information(this, tx("Fit"), tx("Scrivi o disegna prima un circuito."));
+        return;
+    }
+    QProgressDialog prog(tx("Fit in corso…"), tx("Interrompi"), 0, starts_->value(), this);
+    prog.setWindowModality(Qt::WindowModal);
+    prog.setMinimumDuration(400);
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    QString err;
+    const bool ok = run([&prog](int i, int n) {
+        prog.setMaximum(n);
+        prog.setValue(i);
+        QApplication::processEvents();
+        return !prog.wasCanceled();
+    }, &err);
+    QApplication::restoreOverrideCursor();
+    prog.close();
+    if (!ok) {
+        if (err.isEmpty()) result_->setText(tx("Fit interrotto."));
+        else QMessageBox::warning(this, tx("Fit"), err);
+        return;
+    }
     // results log
     QString html = QString(tx("Circuito <b>%1</b>, χ²<sub>rid</sub> = %2<br><table cellspacing=6>"))
                        .arg(qs(circuit_->text()), num(fit_.chi2Reduced, 4));
@@ -749,6 +770,7 @@ QJsonObject EisWindow::state() {
         QJsonArray se;
         for (double v : fit_.stderr_) se.append(std::isfinite(v) ? QJsonValue(v) : QJsonValue());
         o["stderr"] = se;
+        if (std::isfinite(fit_.chi2Reduced)) o["chi2r"] = fit_.chi2Reduced;
     }
     return o;
 }
@@ -799,6 +821,7 @@ void EisWindow::restore(const QJsonObject& o) {
     if (same && hadFit && circuit_) {
         fit_ = eis::FitResult{};
         for (const auto& v : o["stderr"].toArray()) fit_.stderr_.push_back(v.toDouble(NAN));
+        fit_.chi2Reduced = o["chi2r"].toDouble(NAN);  // not kept before 0.6.0
         haveFit_ = true;
     }
     if (same && hadKK) {
