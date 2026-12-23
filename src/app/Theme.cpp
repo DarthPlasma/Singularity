@@ -267,7 +267,7 @@ QString changed(const QString& text, bool toDark) {
         o += now.name();
         from = m.capturedEnd(3);
     }
-    return from ? o + QStringView(text).mid(from) : text;
+    return from ? o + text.mid(from) : text;
 }
 }  // namespace
 
