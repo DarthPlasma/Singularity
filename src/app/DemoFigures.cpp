@@ -40,6 +40,7 @@
 #include "app/Demo.h"
 #include "app/Dialogs.h"
 #include "app/EisWindow.h"
+#include "app/Fits.h"
 #include "app/GraphWindow.h"
 #include "app/ImpedanceGraph.h"
 #include "app/Lang.h"
@@ -908,7 +909,7 @@ void figures(MainWindow& mw, const QString& dir) {
         double worst = 0;
         if (fit->columns.size() > 3)
             for (double v : fit->columns[3].data) worst = std::max(worst, std::fabs(v));
-        r.check(fit->id != sid && fit->columns.size() == 6 && fit->columns[1].data.size() == 18 && worst < 1e-9, "il fit li ignora");
+        r.check(fit->id != sid && fit->columns.size() == 6 + (analysis::bands() == analysis::Bands::None ? 0 : analysis::bands() == analysis::Bands::Both ? 4 : 2) && fit->columns[1].data.size() == 18 && worst < 1e-9, "il fit li ignora");
         // undone from the graph, saved and read
         r.check(p->undoGraph(id) && Y().masked == std::set<size_t>{7} && p->undoGraph(id) && Y().masked.empty(), "annulla dal grafico");
         r.check(p->redoGraph(id) && Y().masked == std::set<size_t>{7}, "ripeti");

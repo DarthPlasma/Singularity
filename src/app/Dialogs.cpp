@@ -1,7 +1,9 @@
 #include "app/Lang.h"
 #include "app/Dialogs.h"
+#include "app/Workbook.h"
 #include "app/Settings.h"
 
+#include <QApplication>
 #include <QCheckBox>
 #include <QColorDialog>
 #include <QComboBox>
@@ -373,12 +375,40 @@ bool seemsComma(const QString& text) {
     static const QRegularExpression re("\\d,\\d+\\s*[;\\t]");
     return re.match(text).hasMatch();
 }
+bool comma(const QString& text, Workbook* book, int sheet) {
+    return book ? sing::seemsDecimalComma(book->cells(sheet)) : seemsComma(text);
+}
+sing::ImportResult parse(const QString& text, Workbook* book, int sheet, const sing::ImportOptions& o) {
+    return book ? sing::tableFromCells(book->cells(sheet), o.decimal, o.skipRows) : sing::parseTable(ss(text), o);
+}
+// The sheet in the name, when there are others.
+QString sheetName(const Workbook* book, int sheet) { return book && book->sheets().size() > 1 ? book->sheets().value(sheet) : QString(); }
 }  // namespace
 
-ImportDialog::ImportDialog(const QString& path, QWidget* parent, int others, const QString& why) : QDialog(parent), path_(path) {
+ImportDialog::~ImportDialog() = default;
+
+ImportDialog::ImportDialog(const QString& path, QWidget* parent, int others, const QString& why, int sheet) : QDialog(parent), path_(path) {
     setWindowTitle(tx("Importa dati — ") + QFileInfo(path).fileName());
     resize(860, 600);
-    text_ = textOf(path);
+    sheet_ = new QComboBox;
+    allSheets_ = new QCheckBox(tx("Importa anche gli altri fogli del file, con le stesse scelte"));
+    allSheets_->hide();
+    const bool excel = Workbook::is(path);
+    if (excel) {
+        QApplication::setOverrideCursor(Qt::WaitCursor);
+        book_ = Workbook::open(path, &bookError_);
+        if (book_) {
+            sheet_->addItems(book_->sheets());
+            // the first with a table, if none is asked for
+            for (int i = 0; sheet < 0 && i < sheet_->count(); ++i)
+                if (sing::tableFromCells(book_->cells(i), '.', 0).ok) sheet = i;
+            sheet_->setCurrentIndex(std::max(0, sheet));
+            allSheets_->setVisible(sheet_->count() > 1 && others >= 0);
+        }
+        QApplication::restoreOverrideCursor();
+    } else {
+        text_ = textOf(path);
+    }
 
     delim_ = new QComboBox;
     delim_->addItem(tx("Automatico"), "auto");
@@ -389,7 +419,7 @@ ImportDialog::ImportDialog(const QString& path, QWidget* parent, int others, con
     decimal_ = new QComboBox;
     decimal_->addItem(tx("Punto ( . )"), ".");
     decimal_->addItem(tx("Virgola ( , )"), ",");
-    if (seemsComma(text_)) decimal_->setCurrentIndex(1);
+    if (comma(text_, book_.get(), sheet_->currentIndex())) decimal_->setCurrentIndex(1);
     skip_ = new QSpinBox;
     skip_->setRange(0, 100000);
     skip_->setToolTip(tx("Righe del file da ignorare prima di cercare la tabella"));
@@ -405,8 +435,14 @@ ImportDialog::ImportDialog(const QString& path, QWidget* parent, int others, con
     info_->setWordWrap(true);
 
     auto* top = new QHBoxLayout;
-    top->addWidget(new QLabel(tx("Separatore:")));
-    top->addWidget(delim_);
+    if (excel) {
+        top->addWidget(new QLabel(tx("Foglio del file:")));
+        top->addWidget(sheet_);
+        delim_->hide();
+    } else {
+        top->addWidget(new QLabel(tx("Separatore:")));
+        top->addWidget(delim_);
+    }
     top->addSpacing(12);
     top->addWidget(new QLabel(tx("Decimale:")));
     top->addWidget(decimal_);
@@ -451,10 +487,19 @@ ImportDialog::ImportDialog(const QString& path, QWidget* parent, int others, con
         reason->setWordWrap(true);
         lay->insertWidget(0, reason);
     }
+    lay->addWidget(allSheets_);
     lay->addWidget(all_);
     lay->addWidget(bb);
 
     connect(delim_, &QComboBox::currentIndexChanged, this, &ImportDialog::reparse);
+    connect(sheet_, &QComboBox::currentIndexChanged, this, [this](int i) {
+        cols_.clear();  // of another table
+        QApplication::setOverrideCursor(Qt::WaitCursor);
+        const QSignalBlocker quiet(decimal_);
+        decimal_->setCurrentIndex(comma(text_, book_.get(), i) ? 1 : 0);
+        reparse();
+        QApplication::restoreOverrideCursor();
+    });
     connect(decimal_, &QComboBox::currentIndexChanged, this, &ImportDialog::reparse);
     connect(skip_, &QSpinBox::valueChanged, this, &ImportDialog::reparse);
     auto range = [this] {
@@ -493,19 +538,38 @@ ImportDialog::ImportDialog(const QString& path, QWidget* parent, int others, con
     reparse();
 }
 
+bool ImportDialog::choose(const QString& sheet, const QString& decimal, int skip, QString* err) {
+    if (!sheet.isEmpty() && book_) {
+        const int i = sheet_->findText(sheet, Qt::MatchFixedString);
+        if (i < 0) {
+            *err = QString(tx("Nel file non c'è il foglio «%1».")).arg(sheet);
+            return false;
+        }
+        sheet_->setCurrentIndex(i);
+    }
+    if (!decimal.isEmpty()) decimal_->setCurrentIndex(decimal == "," ? 1 : 0);
+    if (skip > 0) skip_->setValue(skip);
+    *err = qs(parsed_.error);
+    return parsed_.ok;
+}
+
 void ImportDialog::reparse() {
     sing::ImportOptions o;
     o.delimiter = ss(delim_->currentData().toString());
     o.decimal = decimal_->currentData().toString().at(0).toLatin1();
     o.skipRows = skip_->value();
-    parsed_ = sing::parseTable(ss(text_), o);
+    if (bookError_.isEmpty()) parsed_ = parse(text_, book_.get(), sheet_->currentIndex(), o);
+    else parsed_.error = ss(bookError_);
     // keep the choices when the number of columns does not change
     if (!parsed_.ok || parsed_.columns.size() != cols_.size()) {
         cols_.clear();
+        bool hasX = false;
         if (parsed_.ok)
             for (size_t k = 0; k < parsed_.columns.size(); ++k) {
                 ColState c;
-                c.role = k == 0 ? ColumnRole::X : ColumnRole::Y;
+                const bool words = !parsed_.columns[k].text.empty();
+                c.role = words ? ColumnRole::Label : hasX ? ColumnRole::Y : ColumnRole::X;
+                hasX = hasX || !words;
                 cols_.push_back(c);
             }
     }
@@ -562,9 +626,11 @@ void ImportDialog::fillPreview() {
         preview_->setItem(kRowUnit, c, new QTableWidgetItem(st.unit));
         const auto& col = parsed_.columns[static_cast<size_t>(c)];
         for (int r = 0; r < nr; ++r) {
-            auto* it = new QTableWidgetItem(QString::number(col.data[static_cast<size_t>(r)], 'g', 10));
+            const double v = col.data[static_cast<size_t>(r)];
+            const bool words = !col.text.empty();
+            auto* it = new QTableWidgetItem(words ? qs(col.text[static_cast<size_t>(r)]) : std::isnan(v) ? QString() : QString::number(v, 'g', 10));
             it->setFlags(it->flags() & ~Qt::ItemIsEditable);
-            it->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
+            it->setTextAlignment((words ? Qt::AlignLeft : Qt::AlignRight) | Qt::AlignVCenter);
             preview_->setItem(r + kHead, c, it);
         }
     }
@@ -614,10 +680,14 @@ void ImportDialog::updateInfo() {
         }
     int r0 = from_->value(), r1 = to_->value();
     QString s = QString(tx("Nel file: %1 colonne, %2 righe di dati")).arg(nc).arg(total);
-    if (parsed_.skippedRows) s += QString(tx(" (%1 righe con un numero diverso di colonne scartate)")).arg(parsed_.skippedRows);
+    if (parsed_.skippedRows) s += QString(book_ ? tx(" (%1 righe senza numeri scartate)") : tx(" (%1 righe con un numero diverso di colonne scartate)")).arg(parsed_.skippedRows);
     if (!parsed_.header.empty()) s += QString(tx(", %1 righe di intestazione")).arg(parsed_.header.size());
     s += QString(tx(".<br><b>Si importano %1 colonne, righe %2–%3 (%4 righe).</b>")).arg(used).arg(r0).arg(r1).arg(std::max(0, r1 - r0 + 1));
     if (total > 200) s += tx(" L'anteprima mostra le prime 200 righe.");
+    for (const auto& c : parsed_.columns)
+        if (!c.note.empty()) s += "<br>" + QString(tx("Le date diventano secondi, contati dalla prima: %1.")).arg(qs(c.note));
+    if (book_ && book_->cells(sheet_->currentIndex()).formulasWithoutValue)
+        s += tx("<br><span style='color:#a60'>Alcune formule non hanno il loro valore nel file: aprilo in Excel, salvalo e riprova.</span>");
     if (r0 > r1) s += tx("<br><span style='color:#b00'>La prima riga è dopo l'ultima.</span>");
     if (used == 0) s += tx("<br><span style='color:#b00'>Nessuna colonna scelta.</span>");
     else if (xs == 0) s += tx("<br><span style='color:#a60'>Nessuna colonna X: i grafici useranno il numero di riga.</span>");
@@ -644,7 +714,12 @@ ImportChoices ImportDialog::choices() const {
     c.options.delimiter = ss(delim_->currentData().toString());
     c.options.decimal = decimal_->currentData().toString().at(0).toLatin1();
     c.options.skipRows = skip_->value();
-    c.comma = seemsComma(text_);
+    c.comma = comma(text_, book_.get(), sheet_->currentIndex());
+    c.workbook = book_ != nullptr;
+    c.sheet = sheet_->currentText();
+    c.sheetIndex = std::max(0, sheet_->currentIndex());
+    c.sheetCount = sheet_->count();
+    c.allSheets = allSheets_->isVisibleTo(this) && allSheets_->isChecked();
     c.from = from_->value();
     c.to = to_->value() < to_->maximum() ? to_->value() : 0;
     for (size_t k = 0; k < cols_.size(); ++k) {
@@ -659,17 +734,35 @@ ImportChoices ImportDialog::choices() const {
     return c;
 }
 
-bool ImportDialog::apply(const QString& path, const ImportChoices& c, sing::ImportResult& r, std::vector<ColumnRole>& roles, QString* why) {
+ImportedFile ImportDialog::imported() const { return {result(), roles(), sheetName(book_.get(), sheet_->currentIndex()), std::max(0, sheet_->currentIndex())}; }
+
+bool ImportDialog::apply(const QString& path, const ImportChoices& c, ImportedFile& out, QString* why, int sheet) {
+    sing::ImportResult& r = out.table;
+    std::vector<ColumnRole>& roles = out.roles;
     auto no = [why](const QString& t) {
         *why = t;
         return false;
     };
-    const QString text = textOf(path);
-    const sing::ImportResult all = sing::parseTable(ss(text), c.options);
+    if (Workbook::is(path) != c.workbook) return no(tx("Questo file è di un altro tipo: controlla le scelte."));
+    std::shared_ptr<Workbook> book;
+    QString text;
+    if (c.workbook) {
+        book = Workbook::open(path, why);
+        if (!book) return false;
+        if (sheet < 0) sheet = static_cast<int>(book->sheets().indexOf(c.sheet));
+        // some programs name the sheet after the file
+        if (sheet < 0 && book->sheets().size() == c.sheetCount) sheet = c.sheetIndex;
+        if (sheet < 0) return no(QString(tx("Questo file non ha il foglio «%1»: controlla le scelte.")).arg(c.sheet));
+    } else {
+        text = textOf(path);
+    }
+    out.sheet = sheetName(book.get(), sheet);
+    out.sheetIndex = std::max(0, sheet);
+    const sing::ImportResult all = parse(text, book.get(), sheet, c.options);
     if (!all.ok) return no(qs(all.error));
     if (all.columns.size() != c.columns.size())
         return no(QString(tx("Questo file ha %1 colonne e non %2: controlla le scelte.")).arg(all.columns.size()).arg(c.columns.size()));
-    if (seemsComma(text) != c.comma) return no(tx("Questo file sembra avere un altro separatore decimale: controlla le scelte."));
+    if (comma(text, book.get(), sheet) != c.comma) return no(tx("Questo file sembra avere un altro separatore decimale: controlla le scelte."));
     r = {};
     r.ok = true;
     r.header = all.header;
@@ -687,6 +780,7 @@ bool ImportDialog::apply(const QString& path, const ImportChoices& c, sing::Impo
         if (w.unit) col.unit = ss(*w.unit);
         const size_t end = c.to > 0 ? std::min(col.data.size(), static_cast<size_t>(c.to)) : col.data.size();
         const size_t from = static_cast<size_t>(c.from - 1);
+        if (!col.text.empty() && from < end) col.text = std::vector<std::string>(col.text.begin() + static_cast<long>(from), col.text.begin() + static_cast<long>(end));
         if (from >= end) return no(tx("Questo file ha meno righe di quelle scelte: controlla le scelte."));
         col.data = std::vector<double>(col.data.begin() + static_cast<long>(from), col.data.begin() + static_cast<long>(end));
         r.columns.push_back(std::move(col));
@@ -711,6 +805,9 @@ sing::ImportResult ImportDialog::result() const {
         const auto& d = parsed_.columns[k].data;
         size_t e = std::min(r1, d.size());
         if (r0 < e) c.data.assign(d.begin() + static_cast<long>(r0), d.begin() + static_cast<long>(e));
+        if (const auto& t = parsed_.columns[k].text; r0 < std::min(r1, t.size()))
+            c.text.assign(t.begin() + static_cast<long>(r0), t.begin() + static_cast<long>(std::min(r1, t.size())));
+        c.note = parsed_.columns[k].note;
         r.columns.push_back(std::move(c));
     }
     return r;

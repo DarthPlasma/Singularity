@@ -71,6 +71,7 @@ public:
     void insertRow();
     void sortBy(bool ascending);
     void exportText();
+    static bool writeText(const sing::Worksheet& w, const QString& path, QString* err);  // .csv: semicolons, else tabs
 
 signals:
     void plotRequested(int style);  // SeriesStyle

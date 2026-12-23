@@ -2,7 +2,7 @@
 
 Singularity serve ad analizzare, calcolare e disegnare dati di laboratorio. I dati stanno in fogli a colonne, come in Origin, ma ogni colonna conosce la propria **unità di misura**: se moltiplichi una corrente per un tempo ottieni una carica, e se sommi volt e ampere il programma segnala l'errore.
 
-Accanto ai fogli ci sono i grafici per le pubblicazioni, la statistica, i fit e le analisi elettrochimiche e cromatografiche: impedenza, voltammetria, Tafel, Butler-Volmer, picchi e tarature.
+Accanto ai fogli ci sono i grafici per le pubblicazioni, la statistica, i fit e le analisi elettrochimiche e cromatografiche: impedenza, voltammetria, cicli di batteria, Tafel, Butler-Volmer, picchi e tarature.
 
 Questo manuale descrive la versione **{{version}}** per macOS, Windows e Linux.
 
@@ -81,7 +81,7 @@ Il pulsante rosso con il punto esclamativo salva nella cartella `debug`, accanto
 
 ## Importare dati
 
-*File → Importa dati…* legge file di testo (TXT, CSV, DAT). Separatore e decimale si riconoscono da soli e si possono correggere.
+*File → Importa dati…* legge file di testo (TXT, CSV, DAT) ed Excel (XLSX). Separatore e decimale si riconoscono da soli e si possono correggere.
 
 ![L'importazione: si scelgono colonne, ruoli e righe. La colonna non spuntata e le righe fuori dall'intervallo sono in grigio.](importa)
 
@@ -90,6 +90,19 @@ Il pulsante rosso con il punto esclamativo salva nella cartella `debug`, accanto
 - **Nomi e unità** vengono letti dalle intestazioni come `E (V)`, `Ewe/V` o `freq_Hz`. Un doppio clic li corregge.
 - **Righe di dati da… a** importa solo una parte del file.
 - Con **più file** insieme, *Usa queste scelte anche per gli altri file* li importa senza altre domande. Un file fatto in modo diverso viene chiesto a parte.
+
+### File Excel
+
+Per un file `.xlsx` scegli il **foglio del file**; con una spunta importi anche gli altri. La tabella si trova da sola, anche se sopra ci sono titoli e note.
+
+![Un foglio Excel con le unità sotto i nomi, celle vuote e una colonna di parole.](excel)
+
+- Le **unità** si leggono accanto ai nomi, come `E (V)`, oppure nella riga sotto.
+- Le **celle vuote** restano al loro posto e le colonne di parole diventano etichette.
+- Le **formule** portano il loro valore, non la formula.
+- **Date e ore** diventano secondi. Le date si contano dalla prima, che resta scritta nel commento della colonna.
+
+I vecchi `.xls` e i file con password vanno prima salvati in Excel come `.xlsx`.
 
 ## Colonne
 
@@ -334,6 +347,35 @@ Puoi scrivere anche una **funzione tua**, per esempio `a*exp(-x/t) + y0`: `x` è
 
 > Nel modello di Arrhenius la temperatura deve essere in kelvin.
 
+### Bande intorno alla curva
+
+Ogni fit disegna una fascia intorno alla curva e ne scrive i bordi nel foglio dei risultati. In *Analisi → Fit → Bande intorno alla curva* scegli quali e a che livello (90, 95 o 99%). La scelta vale per i fit successivi.
+
+- **Confidenza:** dove può stare la curva. Si stringe se aggiungi punti.
+- **Previsione:** dove può cadere un nuovo punto. È più larga, perché conta anche la dispersione dei dati.
+
+![Una retta con la sua banda di confidenza.](banda)
+
+### Confronto tra modelli
+
+Seleziona la colonna Y e scegli *Analisi → Fit → Confronto tra modelli…* Spunta i modelli da provare e, se vuoi, aggiungi le tue formule con i valori iniziali: `a*exp(-x/t); a=1, t=10`.
+
+La tabella li ordina per **AICc**, che premia la vicinanza ai dati e penalizza i parametri in più. Vince il valore più basso.
+
+- **ΔAICc** è la distanza dal migliore: sotto 2 i due modelli sono quasi equivalenti.
+- Il **peso di Akaike** è la probabilità che il modello sia il migliore fra quelli provati, non che sia vero.
+- **p del test F** compare quando un modello ne contiene uno più semplice. Sotto 0,05 i parametri in più servono.
+
+![I modelli migliori sugli stessi punti.](confronto)
+
+### Fit globale su più curve
+
+*Analisi → Fit → Fit globale su più curve…* adatta una formula a più curve insieme. Un parametro **comune** ha lo stesso valore in tutte; gli altri ne hanno uno per curva. Per esempio, più decadimenti con la stessa costante di tempo e ampiezze diverse.
+
+Nella formula **p** è il numero scritto accanto a ogni curva, come una temperatura o una concentrazione: `k*p*exp(-x/t)`.
+
+![Quattro decadimenti con la stessa costante di tempo.](globale)
+
 ## Segnale
 
 *Analisi → Segnale* offre derivata, integrale cumulativo, media mobile, Savitzky-Golay e normalizzazione. Derivata, integrale, media mobile e normalizzazione aggiungono colonne con una formula, che si aggiornano con i dati.
@@ -419,6 +461,60 @@ Seleziona la colonna della corrente; la X deve essere un potenziale.
 **Fit di Butler-Volmer** ricava la corrente di scambio, αa e αc e, se vuoi, il potenziale di equilibrio.
 
 ![Il fit di Butler-Volmer, in scala lineare e di Tafel.](butler)
+
+## Correzione della caduta ohmica (iR)
+
+*Analisi → Elettrochimica → Correzione della caduta ohmica (iR)…* aggiunge accanto alla corrente il potenziale corretto, E − compensazione · R · i, e una copia della corrente. Un grafico delle due colonne è la curva corretta.
+
+La resistenza si scrive, oppure si prende da un fit di impedenza del progetto. Sono formule: se cambi i dati si aggiornano. Con una densità di corrente serve anche l'area.
+
+## Cicli di batteria
+
+*Analisi → Elettrochimica → Cicli di batteria…* parte dalle colonne di tempo e corrente. Con il potenziale calcola anche le energie, le curve e il dQ/dV. Se manca la colonna del ciclo, i cicli si trovano dal verso della corrente.
+
+> Il tempo deve essere quello totale della prova, non quello che riparte da zero a ogni passo.
+
+Con la **massa attiva** le capacità sono in mAh/g. Il foglio *Cicli* contiene, per ogni ciclo:
+
+| Colonna | Significato |
+|---|---|
+| Capacità in carica e in scarica | integrale della corrente nel tempo |
+| Efficienza coulombica | scarica / carica, o il contrario per un anodo contro litio o sodio |
+| Ritenzione | capacità rispetto al ciclo di riferimento |
+| Energia ed efficienza energetica | integrale della potenza |
+| Potenziali medi e isteresi | energia / capacità, e differenza fra carica e scarica |
+
+![Capacità ed efficienza coulombica ciclo per ciclo.](batteria)
+
+In *Curve dei cicli* scrivi quali disegnare: `1, 2, 5-7, ultimo`. Il **dQ/dV** è calcolato a passi uguali di potenziale. Se è rumoroso, aumenta il passo o la lisciatura.
+
+![Il dQ/dV: carica sopra, scarica sotto.](dqdv)
+
+## Analisi su più curve
+
+Randles-Ševčík, doppio strato e Koutecký-Levich usano più curve insieme. La finestra elenca quelle del progetto: spunta quelle giuste e controlla il **numero accanto a ognuna** (velocità di scansione o rotazione), letto dal commento, dal nome della colonna o dal nome del foglio. Un clic lo cambia.
+
+![Le curve con la loro velocità di scansione.](finestra-randles)
+
+### Randles-Ševčík
+
+Trova il picco anodico e il catodico di ogni voltammetria e ne disegna l'altezza contro la radice della velocità. Dà il **coefficiente di diffusione**, ΔEp, E½ e il rapporto fra i picchi. L'altezza si misura da una linea di base fatta passare fra due potenziali.
+
+L'**esponente di v** deve essere vicino a 0,5. Vicino a 1 la specie è sulla superficie e D non ha significato.
+
+### Capacità di doppio strato (ECSA)
+
+Legge la corrente di andata e di ritorno a un potenziale senza reazioni. La pendenza di metà differenza contro la velocità è la capacità; divisa per la **capacità specifica** (di solito 40 µF/cm²) dà l'area attiva. Quel valore cambia da materiale a materiale e l'area ne dipende direttamente.
+
+### Koutecký-Levich
+
+Da curve a più velocità di rotazione ricava, a ogni potenziale scritto, il numero di elettroni **n** e la corrente cinetica **jk**. Per la riduzione dell'ossigeno in KOH e HClO₄ 0,1 M i dati dell'elettrolita sono pronti.
+
+![Le rette di Koutecký-Levich a tre potenziali.](koutecky)
+
+## Mott-Schottky
+
+Disegna 1/C² contro il potenziale e ricava il tipo di semiconduttore, la **densità dei portatori** e il **potenziale di banda piatta**. Parte da una colonna di capacità, oppure da Z'' e dalla frequenza. Limita l'intervallo di potenziale al tratto dritto, e metti la costante dielettrica del tuo materiale.
 
 ## Elettrodi di riferimento
 
@@ -516,6 +612,44 @@ Nel campo in basso scrivi una formula: `CuSO4.5H2O` diventa CuSO₄·5H₂O, con
 **Aggiungi alle costanti** mette la massa molare nel foglio Costanti, con il nome M seguito dalla formula. Per esempio `98.072[g]/$MH2SO4` dà 1 mol. Parentesi e punti diventano `_`: Ca(OH)₂ è `$MCa_OH_2`.
 
 > Le masse tra parentesi quadre sono di elementi senza massa standard: conta l'isotopo più stabile.
+
+# Claude al lavoro nel progetto (MCP)
+
+Singularity può farsi guidare da **Claude**: gli chiedi a parole di importare dati, creare fogli e grafici, fare un fit o un'analisi, e lui lavora nel progetto aperto nella finestra. Il collegamento usa MCP, il protocollo con cui Claude parla con gli altri programmi.
+
+## Collegare Claude
+
+1. *MCP → Attiva il server MCP*. La prima volta è spento; poi il programma ricorda la scelta.
+2. *MCP → Crea il file JSON per Claude…* prepara la configurazione, con il percorso di Singularity già scritto.
+3. Scegli per quale programma e premi **Crea il file…**:
+   - **Claude Code:** indica la cartella in cui lo apri; lì nasce il file `.mcp.json`.
+   - **Claude Desktop:** viene proposta la sua cartella; il file è `claude_desktop_config.json`. Poi chiudi e riapri Claude Desktop.
+
+![La configurazione per Claude, pronta da creare o da copiare.](mcp-json)
+
+Se il file c'è già, gli altri server restano al loro posto e la versione di prima è conservata con estensione `.bak`. **Copia il testo** serve per incollare la configurazione a mano.
+
+> Se sposti Singularity in un'altra cartella, crea di nuovo il file: contiene il percorso del programma.
+
+## Che cosa può fare senza chiedere
+
+Il menù *MCP* ha tre livelli. Leggere il progetto non chiede mai niente.
+
+| Livello | Modifiche al progetto | Salvare ed esportare file |
+|---|---|---|
+| Approva tutto | passano | passano |
+| Chiedi solo per scrivere su disco | passano | si approvano ogni volta |
+| Approva un passo per volta | si approvano ogni volta | si approvano ogni volta |
+
+Il livello iniziale è l'ultimo. La richiesta mostra che cosa sta per succedere e avvisa se un file verrà sostituito. Mentre è aperta puoi continuare a usare il programma.
+
+![Una richiesta di Claude, da approvare o rifiutare.](mcp-consenso)
+
+- Ogni operazione che cambia qualcosa è scritta nel riquadro **Risultati**.
+- Le modifiche ai fogli e ai grafici si annullano come quelle fatte a mano. Le **eliminazioni** di fogli, grafici, analisi e note no.
+- Se in Singularity è aperta una finestra di dialogo, Claude aspetta che tu la chiuda.
+
+> Quello che Claude legge dal progetto viene inviato al servizio di Claude, come il testo che gli scrivi.
 
 # Progetti di esempio
 

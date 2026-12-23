@@ -9,5 +9,7 @@ APP=build-qt/Singularity.app/Contents/MacOS/Singularity
 export QT_SCALE_FACTOR=2 QT_QPA_PLATFORM=offscreen
 $APP --demo-shots $RAW "$PWD/tests/data" >/dev/null 2>&1 &
 $APP --demo-figures $RAW >/dev/null 2>&1 &
+$APP --demo-mcp $RAW >/dev/null 2>&1 &
+$APP --demo-methods $RAW >/dev/null 2>&1 &
 wait
 ls $RAW/*.png | wc -l

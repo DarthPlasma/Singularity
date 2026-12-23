@@ -285,6 +285,9 @@ LinearFit linearRegression(const std::vector<double>& x0, const std::vector<doub
         double e = y[i] - (f.intercept + f.slope * x[i]);
         f.rss += w[i] * e * e;
     }
+    f.xMean = xm;
+    f.sxx = sxx;
+    f.sw = sw;
     f.dof = f.n - p;
     double s2 = f.dof > 0 ? f.rss / f.dof : NaN;
     f.sigma = std::sqrt(s2);
@@ -301,6 +304,21 @@ LinearFit linearRegression(const std::vector<double>& x0, const std::vector<doub
     f.r = (f.slope >= 0 ? 1 : -1) * std::sqrt(std::max(f.r2, 0.0));
     f.pSlope = f.dof > 0 && f.seSlope > 0 ? studentTTwoSidedP(f.slope / f.seSlope, f.dof) : NaN;
     return f;
+}
+
+double LinearFit::seMean(double x) const {
+    if (throughOrigin) return std::fabs(x) * seSlope;
+    return sigma * std::sqrt(1 / sw + (x - xMean) * (x - xMean) / sxx);
+}
+
+double PolyFit::seMean(double x) const {
+    std::vector<double> g(static_cast<size_t>(cov.rows));
+    double pw = 1;
+    for (double& v : g) v = pw, pw *= (x - centre) / scale;
+    const std::vector<double> cg = cov * g;
+    double s = 0;
+    for (size_t k = 0; k < g.size(); ++k) s += g[k] * cg[k];
+    return std::sqrt(std::max(s, 0.0));
 }
 
 double PolyFit::eval(double x) const {
@@ -358,6 +376,10 @@ PolyFit polynomialRegression(const std::vector<double>& x0, const std::vector<do
             T(k, j) = binom * std::pow(-c, j - k) / std::pow(s, j);
         }
     }
+    f.centre = c;
+    f.scale = s;
+    f.cov = cov;
+    for (double& v : f.cov.a) v *= s2;
     f.coeffs.assign(static_cast<size_t>(p), 0.0);
     for (int k = 0; k < p; ++k)
         for (int j = 0; j < p; ++j) f.coeffs[static_cast<size_t>(k)] += T(k, j) * cu[static_cast<size_t>(j)];
@@ -501,9 +523,167 @@ UserFitResult fitUserFunction(const std::string& formula, const std::vector<std:
     for (size_t j = 0; j < freeIdx.size(); ++j)
         out.stderr_[static_cast<size_t>(freeIdx[j])] =
             std::sqrt(std::max(cov(static_cast<int>(j), static_cast<int>(j)) * out.chi2Reduced, 0.0));
+    out.cov = Mat(static_cast<int>(names.size()), static_cast<int>(names.size()));
+    for (size_t a = 0; a < freeIdx.size(); ++a)
+        for (size_t b = 0; b < freeIdx.size(); ++b)
+            out.cov(freeIdx[a], freeIdx[b]) = cov(static_cast<int>(a), static_cast<int>(b)) * out.chi2Reduced;
     out.success = lr.success;
     out.message = lr.message;
     out.warnings = warnings;
+    return out;
+}
+
+std::vector<double> seMean(const std::string& formula, const UserFitResult& r, const std::vector<double>& x) {
+    const size_t n = r.names.size();
+    std::vector<std::vector<double>> g(n);  // d y / d parameter
+    for (size_t k = 0; k < n; ++k) {
+        const double var = r.cov(static_cast<int>(k), static_cast<int>(k));
+        if (!(var > 0)) continue;
+        // a small part of its error, or of itself if the error is enormous
+        double h = 1e-3 * std::sqrt(var);
+        if (r.values[k] != 0) h = std::clamp(h, 1e-7 * std::fabs(r.values[k]), 1e-4 * std::fabs(r.values[k]));
+        std::vector<double> a = r.values, b = r.values;
+        a[k] -= h;
+        b[k] += h;
+        const auto ya = evalUserFunction(formula, r.names, a, x), yb = evalUserFunction(formula, r.names, b, x);
+        g[k].resize(x.size());
+        for (size_t i = 0; i < x.size(); ++i) g[k][i] = (yb[i] - ya[i]) / (2 * h);
+    }
+    std::vector<double> out(x.size());
+    for (size_t i = 0; i < x.size(); ++i) {
+        double s = 0;
+        for (size_t a = 0; a < n; ++a)
+            for (size_t b = 0; b < n; ++b)
+                if (!g[a].empty() && !g[b].empty()) s += g[a][i] * r.cov(static_cast<int>(a), static_cast<int>(b)) * g[b][i];
+        out[i] = std::sqrt(std::max(s, 0.0));
+    }
+    return out;
+}
+
+Criteria criteria(double rss, int n, int k) {
+    Criteria c;
+    // the variance is a parameter too; a perfect fit has no logarithm
+    const double kk = k + 1, base = n * std::log(std::max(rss, 1e-300) / n);
+    c.aic = base + 2 * kk;
+    c.aicc = n - kk - 1 > 0 ? c.aic + 2 * kk * (kk + 1) / (n - kk - 1) : NaN;
+    c.bic = base + kk * std::log(static_cast<double>(n));
+    return c;
+}
+
+double fTestNested(double rssSimple, int kSimple, double rssFull, int kFull, int n, double* F) {
+    const double d1 = kFull - kSimple, d2 = n - kFull;
+    if (d1 <= 0 || d2 <= 0 || !(rssFull > 0)) return NaN;
+    const double f = std::max(0.0, (rssSimple - rssFull) / d1) / (rssFull / d2);
+    if (F) *F = f;
+    return fSurvival(f, d1, d2);
+}
+
+GlobalFit fitGlobal(const std::string& formula, const std::vector<std::string>& names, const std::vector<std::vector<double>>& init,
+                    const std::vector<bool>& shared, const std::vector<bool>& fixed, const std::vector<GlobalCurve>& given, bool evenly) {
+    Expression e;
+    std::string err;
+    if (!e.parse(formula, err)) throw std::invalid_argument(loc("Formula non valida: ") + err);
+    const size_t np = names.size(), nc = given.size();
+    if (nc < 2) throw std::invalid_argument(loc("Servono almeno due curve."));
+    if (init.size() != nc || shared.size() != np || fixed.size() != np) throw std::invalid_argument(loc("Numero di valori iniziali diverso dai parametri"));
+    std::vector<GlobalCurve> curves(nc);
+    std::vector<double> weight(nc, 1.0);
+    size_t total = 0;
+    for (size_t c = 0; c < nc; ++c) {
+        std::vector<double> w;
+        pairs(given[c].x, given[c].y, curves[c].x, curves[c].y, nullptr, &w);
+        curves[c].p = given[c].p;
+        if (curves[c].x.empty()) throw std::invalid_argument(loc("Una delle curve non ha punti."));
+        total += curves[c].x.size();
+        if (evenly) {
+            const auto [lo, hi] = std::minmax_element(curves[c].y.begin(), curves[c].y.end());
+            if (*hi > *lo) weight[c] = 1 / (*hi - *lo);
+        }
+    }
+    // where each parameter of each curve is among the free ones
+    std::vector<std::vector<int>> where(nc, std::vector<int>(np, -1));
+    std::vector<double> p0;
+    for (size_t k = 0; k < np; ++k) {
+        if (fixed[k]) continue;
+        for (size_t c = 0; c < nc; ++c) {
+            if (shared[k] && c > 0) {
+                where[c][k] = where[0][k];
+                continue;
+            }
+            where[c][k] = static_cast<int>(p0.size());
+            p0.push_back(init[c][k]);
+        }
+    }
+    if (p0.empty()) throw std::invalid_argument(loc("Tutti i parametri sono fissati"));
+    if (total <= p0.size()) throw std::invalid_argument(loc("Servono più punti che parametri liberi"));
+    std::vector<std::string> known = names;
+    known.push_back("p");
+    auto valuesOf = [&](const std::vector<double>& p, size_t c) {
+        std::vector<double> v = init[c];
+        for (size_t k = 0; k < np; ++k)
+            if (where[c][k] >= 0) v[k] = p[static_cast<size_t>(where[c][k])];
+        v.push_back(curves[c].p);
+        return v;
+    };
+    // the unweighted residuals of a curve; throws EvalError
+    auto residuals = [&](const std::vector<double>& p, size_t c) {
+        const std::vector<double> v = valuesOf(p, c);
+        FitContext ctx(known, v, curves[c].x);
+        const Value val = e.evaluate(ctx);
+        std::vector<double> r(curves[c].x.size());
+        for (size_t i = 0; i < r.size(); ++i) r[i] = val.at(i) - curves[c].y[i];
+        return r;
+    };
+    try {
+        for (size_t c = 0; c < nc; ++c) residuals(p0, c);
+    } catch (const EvalError& ex) {
+        throw std::invalid_argument(ex.what());
+    }
+    ResidualFn fn = [&](const std::vector<double>& p, std::vector<double>& r) {
+        r.assign(total, 1e10);
+        size_t at = 0;
+        for (size_t c = 0; c < nc; ++c) {
+            try {
+                const std::vector<double> one = residuals(p, c);
+                for (size_t i = 0; i < one.size(); ++i) r[at + i] = std::isfinite(one[i]) ? one[i] * weight[c] : 1e10;
+            } catch (const EvalError&) {
+            }
+            at += curves[c].x.size();
+        }
+    };
+    LsqOptions opt;
+    opt.maxNfev = 20000;
+    const LsqResult lr = leastSquares(fn, p0, std::vector<double>(p0.size(), -HUGE_VAL), std::vector<double>(p0.size(), HUGE_VAL), opt);
+    GlobalFit out;
+    out.names = names;
+    out.n = static_cast<int>(total);
+    out.freeCount = static_cast<int>(p0.size());
+    out.dof = out.n - out.freeCount;
+    for (double r : lr.fun) out.chi2 += r * r;
+    out.chi2Reduced = out.chi2 / std::max(out.dof, 1);
+    const Mat cov = pinv(lr.jac.transposed() * lr.jac);
+    double sstAll = 0;
+    for (size_t c = 0; c < nc; ++c) {
+        std::vector<double> v = valuesOf(lr.x, c), se(np, NaN);
+        v.pop_back();
+        for (size_t k = 0; k < np; ++k)
+            if (const int j = where[c][k]; j >= 0) se[k] = std::sqrt(std::max(cov(j, j) * out.chi2Reduced, 0.0));
+        out.values.push_back(v);
+        out.stderr_.push_back(se);
+        double rss = 0, sst = 0;
+        const double m = meanOf(curves[c].y);
+        try {
+            for (double r : residuals(lr.x, c)) rss += r * r;
+        } catch (const EvalError&) {
+            rss = NaN;
+        }
+        for (double y : curves[c].y) sst += (y - m) * (y - m);
+        out.r2.push_back(sst > 0 ? 1 - rss / sst : NaN);
+        sstAll += sst * weight[c] * weight[c];
+    }
+    out.r2All = sstAll > 0 ? 1 - out.chi2 / sstAll : NaN;
+    out.success = lr.success;
+    out.message = lr.message;
     return out;
 }
 

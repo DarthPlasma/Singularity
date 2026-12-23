@@ -15,10 +15,12 @@ Analisi, calcolo e grafici per dati di laboratorio, in fogli a colonne che conos
 - **Fogli con unità:** prefissi, conversioni e unità derivate nei calcoli. Le colonne con una formula si ricalcolano da sole.
 - **Formule:** oltre 100 funzioni, costanti fondamentali, costanti del progetto, numeri complessi e precisione fino a 128 bit.
 - **Grafici per articoli:** singola e doppia colonna, caratteri degli assi, cursori su massimi e minimi, preset, più grafici in un layout. Esporta in PNG, JPEG, SVG e PDF.
-- **Elettrochimica:** fit di impedenza con circuiti equivalenti, verifica di Kramers-Kronig, picchi di voltammetria, Tafel, Butler-Volmer, elettrodi di riferimento con pH e temperatura.
+- **Elettrochimica:** fit di impedenza con circuiti equivalenti, verifica di Kramers-Kronig, picchi di voltammetria, Tafel, Butler-Volmer, correzione iR, Randles-Ševčík, Koutecký-Levich, Mott-Schottky, area attiva da doppio strato, elettrodi di riferimento con pH e temperatura.
+- **Batterie:** capacità, efficienza coulombica, ritenzione ed energia per ciclo, curve di carica e scarica, dQ/dV.
 - **Cromatografia:** GC e LC, picchi sovrapposti, tarature, concentrazioni, frazioni molari e volumi.
-- **Statistica e fit:** test t, ANOVA, correlazione, istogrammi, regressioni e funzioni scritte da te.
+- **Statistica e fit:** test t, ANOVA, correlazione, istogrammi, regressioni e funzioni scritte da te, bande di confidenza, confronto tra modelli e fit globale su più curve.
 - **Strumenti:** calcolatrice scientifica con unità, tavola periodica e masse molari da formula.
+- **Claude nel progetto (MCP):** Claude può leggere e modificare il progetto aperto, con tre livelli di consenso. È spento finché non lo attivi.
 
 L'interfaccia è in italiano e in inglese.
 
@@ -46,7 +48,7 @@ I programmi non sono firmati, quindi il sistema può avvisare al primo avvio:
 ## Per cominciare
 
 1. Scarica un progetto dalla cartella [examples](examples/) e aprilo con *File → Apri progetto…*. La nota «Leggimi» spiega i dati e propone qualche prova.
-2. Per i tuoi dati usa *File → Importa dati…*, che legge file TXT, CSV e DAT.
+2. Per i tuoi dati usa *File → Importa dati…*, che legge file TXT, CSV, DAT ed Excel (XLSX).
 3. Il [manuale](docs/Manuale-Singularity.pdf) descrive tutto il resto.
 
 ## Compilare dal codice
@@ -69,4 +71,4 @@ La struttura del codice è descritta in [docs/ARCHITECTURE.md](docs/ARCHITECTURE
 
 ## In English
 
-Singularity is a column-based program for analysing and plotting lab data, with units of measurement carried through every calculation. It includes impedance fitting, voltammetry, Tafel and Butler-Volmer analysis, chromatography, statistics and publication-ready graphs. The interface is available in English (*Impostazioni → Lingua*); the manual is in Italian for now.
+Singularity is a column-based program for analysing and plotting lab data, with units of measurement carried through every calculation. It includes impedance fitting, voltammetry, battery cycling, Tafel, Butler-Volmer, Koutecký-Levich and Mott-Schottky analysis, chromatography, statistics and publication-ready graphs. The interface is available in English (*Impostazioni → Lingua*); the manual is in Italian for now.

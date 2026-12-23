@@ -1,6 +1,9 @@
 #include "app/Lang.h"
 #include "app/Analysis.h"
 #include "app/Batch.h"
+#include "app/Electro.h"
+#include "app/Fits.h"
+#include "app/Results.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -40,8 +43,6 @@ namespace st = sing::stats;
 
 namespace analysis {
 namespace {
-
-QString num(double v, int p = 5) { return std::isfinite(v) ? QString::number(v, 'g', p) : QString("—"); }
 
 struct Sel {
     WorksheetWindow* win = nullptr;
@@ -91,61 +92,6 @@ std::vector<double> finiteOf(const Column& c) {
     for (double x : c.kept())
         if (std::isfinite(x)) v.push_back(x);
     return v;
-}
-
-Column& addCol(Worksheet* w, ColumnRole role, const QString& name, const std::string& unit, const std::vector<double>& data) {
-    Column& c = w->addColumn(role, ss(name), unit);
-    c.unitAuto = false;
-    c.data = data;
-    return c;
-}
-
-Column& addText(Worksheet* w, const QString& name, const QStringList& t) {
-    Column& c = w->addColumn(ColumnRole::Label, ss(name));
-    c.kind = ColumnKind::Text;
-    for (const QString& s : t) c.text.push_back(ss(s));
-    return c;
-}
-
-void finish(MainWindow& mw, Worksheet* w) {
-    w->recalc();
-    mw.project()->setModified();
-    emit mw.project()->sheetChanged(w->id);
-    mw.openSheet(w->id);
-}
-
-QString table(const QList<QStringList>& rows) {
-    QString h = tx("<table cellspacing=4>");
-    for (const QStringList& r : rows) {
-        h += "<tr>";
-        for (int k = 0; k < r.size(); ++k) h += (k == 0 ? "<td>" : tx("<td align=right>")) + r[k] + "</td>";
-        h += "</tr>";
-    }
-    return h + "</table>";
-}
-
-// graph with series bound to columns: style per series
-GraphWindow* graphOf(MainWindow& mw, Worksheet* w, const QString& title,
-                     const QList<std::tuple<int, int, SeriesStyle>>& series, bool logY = false) {
-    GraphSpec* g = mw.project()->addGraph(title);
-    LayerSpec& L = g->layers[0];
-    L.title = title;
-    L.y.log = logY;
-    int k = 0;
-    for (const auto& [xc, yc, style] : series) {
-        SeriesSpec s;
-        s.sheet = w->id;
-        s.xCol = xc >= 0 ? w->columns[static_cast<size_t>(xc)].id : 0;
-        s.yCol = w->columns[static_cast<size_t>(yc)].id;
-        s.style = style;
-        s.color = k == 0 ? QColor(31, 119, 180) : seriesColor(k + 2);
-        s.width = 2;
-        L.series.append(s);
-        ++k;
-    }
-    L.legend = series.size() > 1;
-    mw.project()->notifyGraph(g->id);
-    return mw.openGraph(g->id);
 }
 
 // ================================================================ statistics
@@ -280,7 +226,7 @@ void anova(MainWindow& mw) {
 // ================================================================== fits
 
 void fitResult(MainWindow& mw, const Sel& s, int yc, const QString& title, const std::vector<double>& x,
-               const std::vector<double>& y, const std::function<double(double)>& model, const QString& htmlParams) {
+               const std::vector<double>& y, const std::function<double(double)>& model, const QString& htmlParams, const Spread& spread = {}) {
     int xc = s.w->xFor(yc);
     const Column& Y = col(s, yc);
     std::string xu = xc >= 0 ? s.w->columns[static_cast<size_t>(xc)].unit : "";
@@ -304,16 +250,27 @@ void fitResult(MainWindow& mw, const Sel& s, int yc, const QString& title, const
     addCol(out, ColumnRole::Y, tx("Residuo"), Y.unit, res);
     addCol(out, ColumnRole::X, xn + " (curva)", xu, cx);
     addCol(out, ColumnRole::Y, tx("Curva del modello"), Y.unit, cy);
+    const int band = addBands(out, cx, cy, spread, Y.unit);
     finish(mw, out);
     GraphWindow* g = graphOf(mw, out, title, {{0, 1, SeriesStyle::Scatter}, {4, 5, SeriesStyle::Line}});
     if (g && g->graph()) {
-        g->graph()->layers[0].series[1].color = QColor(214, 39, 40);
-        mw.project()->notifyGraph(g->graph()->id);
+        redrawn(mw, g, [&](LayerSpec& L) {
+            L.series[1].color = QColor(214, 39, 40);
+            drawBands(L, *out, 4, band);
+        });
     }
     std::set<size_t> left = Y.masked;
     if (xc >= 0) left.insert(s.w->columns[static_cast<size_t>(xc)].masked.begin(), s.w->columns[static_cast<size_t>(xc)].masked.end());
     mw.log(title + " — " + qs(Y.displayName()),
            htmlParams + (left.empty() ? QString() : "<br>" + QString(tx("Punti esclusi: %1")).arg(left.size())));
+}
+
+std::function<std::vector<double>(const std::vector<double>&)> each(const std::function<double(double)>& f) {
+    return [f](const std::vector<double>& x) {
+        std::vector<double> y;
+        for (double v : x) y.push_back(f(v));
+        return y;
+    };
 }
 
 void linearFit(MainWindow& mw) {
@@ -333,7 +290,7 @@ void linearFit(MainWindow& mw) {
                               {tx("R² corretto"), num(f.adjR2, 6)},
                               {tx("p (pendenza)"), num(f.pSlope, 3)},
                               {"N", QString::number(f.n)}});
-        fitResult(mw, s, yc, tx("Regressione lineare"), x, y, [f](double v) { return f.intercept + f.slope * v; }, html);
+        fitResult(mw, s, yc, tx("Regressione lineare"), x, y, [f](double v) { return f.intercept + f.slope * v; }, html, {each([f](double v) { return f.seMean(v); }), f.sigma, f.dof});
     }
 }
 
@@ -353,7 +310,7 @@ void polyFit(MainWindow& mw) {
         for (size_t k = 0; k < f.coeffs.size(); ++k)
             rows << QStringList{QString(tx("c%1 (x<sup>%1</sup>)")).arg(k), num(f.coeffs[k], 6) + " ± " + num(f.se[k], 3)};
         rows << QStringList{"R²", num(f.r2, 6)} << QStringList{tx("R² corretto"), num(f.adjR2, 6)};
-        fitResult(mw, s, yc, QString(tx("Polinomio di grado %1")).arg(order), x, y, [f](double v) { return f.eval(v); }, table(rows));
+        fitResult(mw, s, yc, QString(tx("Polinomio di grado %1")).arg(order), x, y, [f](double v) { return f.eval(v); }, table(rows), {each([f](double v) { return f.seMean(v); }), std::sqrt(f.rss / f.dof), f.dof});
     }
 }
 
@@ -478,7 +435,7 @@ void nonlinearFit(MainWindow& mw) {
                       return std::nan("");
                   }
               },
-              html);
+              html, {[formula, r](const std::vector<double>& v) { return st::seMean(formula, r, v); }, std::sqrt(r.chi2Reduced), r.dof});
 }
 
 // ================================================================ signals
@@ -869,6 +826,10 @@ void buildMenus(MainWindow& mw, QMenuBar* bar) {
     fit->addAction(tx("Regressione lineare"), m, [m] { linearFit(*m); });
     fit->addAction(tx("Regressione polinomiale…"), m, [m] { polyFit(*m); });
     fit->addAction(tx("Fit non lineare…"), m, [m] { nonlinearFit(*m); });
+    fit->addSeparator();
+    fit->addAction(tx("Confronto tra modelli…"), m, [m] { compareAsking(*m); });
+    fit->addAction(tx("Fit globale su più curve…"), m, [m] { globalFitAsking(*m); });
+    bandMenu(fit);
     QMenu* sig = an->addMenu(tx("Segnale"));
     sig->addAction(tx("Derivata"), m, [m] { formulaColumn(*m, "deriv"); });
     sig->addAction(tx("Integrale cumulativo"), m, [m] { formulaColumn(*m, "integ"); });
@@ -884,6 +845,14 @@ void buildMenus(MainWindow& mw, QMenuBar* bar) {
     el->addSeparator();
     el->addAction(tx("Analisi di Tafel…"), m, [m] { tafelAnalysis(*m); });
     el->addAction(tx("Fit di Butler-Volmer…"), m, [m] { butlerVolmerFit(*m); });
+    el->addAction(tx("Correzione della caduta ohmica (iR)…"), m, [m] { ohmicDropAsking(*m); });
+    el->addSeparator();
+    el->addAction("Randles-Ševčík…", m, [m] { randlesAsking(*m); });
+    el->addAction(tx("Capacità di doppio strato (ECSA)…"), m, [m] { doubleLayerAsking(*m); });
+    el->addAction(tx("Koutecký-Levich…"), m, [m] { kouteckyAsking(*m); });
+    el->addAction("Mott-Schottky…", m, [m] { mottSchottkyAsking(*m); });
+    el->addSeparator();
+    el->addAction(tx("Cicli di batteria…"), m, [m] { batteryAsking(*m); });
     QMenu* ch = an->addMenu(tx("Cromatografia"));
     ch->addAction(tx("Picchi e concentrazioni…"), m, [m] { openChrom(*m); });
     ch->addAction(tx("Modalità tabella (da aree già note)…"), m, [m] { m->newAnalysis("chromtable", 0); });
@@ -902,6 +871,14 @@ void run(MainWindow& mw, const char* action) {
     else if (a == "bv") butlerVolmerFit(mw);
     else if (a == "describe") descriptive(mw);
     else if (a == "linear") linearFit(mw);
+    else if (a == "battery") batteryAsking(mw);
+    else if (a == "ohmic") ohmicDropAsking(mw);
+    else if (a == "koutecky") kouteckyAsking(mw);
+    else if (a == "mott") mottSchottkyAsking(mw);
+    else if (a == "layer") doubleLayerAsking(mw);
+    else if (a == "randles") randlesAsking(mw);
+    else if (a == "compare") compareAsking(mw);
+    else if (a == "global") globalFitAsking(mw);
 }
 
 }  // namespace analysis

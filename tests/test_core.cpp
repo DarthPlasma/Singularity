@@ -15,6 +15,10 @@
 #include "core/spline.h"
 #include "core/textio.h"
 #include "core/units.h"
+#include "core/cells.h"
+#include "core/zip.h"
+#include <fstream>
+#include <iterator>
 #include "core/worksheet.h"
 #include "eis/eisfit.h"
 #include "stats/stats.h"
@@ -284,6 +288,73 @@ static void testImport() {
     NEAR(r2.columns[1].data[1], 3.5, 1e-12);
 }
 
+static void testZip() {
+    // the three kinds of block: made with zlib
+    auto bytes = [](std::initializer_list<int> l) { std::vector<uint8_t> v; for (int i : l) v.push_back(static_cast<uint8_t>(i)); return v; };
+    std::string out;
+    const auto fixed = bytes({0xcb, 0x48, 0xcd, 0xc9, 0xc9, 0x57, 0xc8, 0x40, 0x27, 0x01});
+    CHECK(inflateRaw(fixed.data(), fixed.size(), out, 1000) && out == "hello hello hello hello");
+    CHECK(!inflateRaw(fixed.data(), fixed.size(), out, 10));
+    for (size_t n = 0; n < fixed.size() - 1; ++n) CHECK(!inflateRaw(fixed.data(), n, out, 1000));
+    const auto stored = bytes({1, 3, 0, 0xfc, 0xff, 'a', 'b', 'c'});
+    CHECK(inflateRaw(stored.data(), stored.size(), out, 1000) && out == "abc");
+    const auto bad = bytes({7, 0, 0, 0, 0});
+    CHECK(!inflateRaw(bad.data(), bad.size(), out, 1000));
+
+    std::ifstream f(SING_TEST_DATA "/misure.xlsx", std::ios::binary);
+    const std::string all((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    ZipReader z;
+    CHECK(z.open(all) && z.has("xl/workbook.xml") && !z.has("manca"));
+    CHECK(z.read("xl/workbook.xml", out) && out.find("Polarizzazione") != std::string::npos);
+    CHECK(z.read("xl/worksheets/sheet2.xml", out) && out.find("</worksheet>") != std::string::npos);
+    CHECK(!z.read("manca", out));
+    CHECK(!z.open("PK") && !z.open(std::string(100, 'x')) && !z.open(all.substr(0, all.size() / 2)));
+    // any damage: refused or read, never a crash
+    unsigned seed = 1;
+    for (int k = 0; k < 300; ++k) {
+        std::string hurt = all;
+        for (int j = 0; j < 4; ++j) {
+            seed = seed * 1103515245u + 12345u;
+            hurt[(seed >> 8) % hurt.size()] ^= static_cast<char>(1 + (seed >> 5) % 255);
+        }
+        if (z.open(hurt)) z.read("xl/worksheets/sheet2.xml", out);
+    }
+    CHECK(true);
+}
+
+static CellTable cellsOf(const std::vector<std::vector<std::string>>& rows) {
+    CellTable t;  // "" empty, "#1.5" a number, anything else a text
+    for (const auto& r : rows) {
+        t.rows.emplace_back();
+        for (const std::string& s : r) {
+            Cell c;
+            if (!s.empty() && s[0] == '#') c.kind = Cell::Kind::Number, c.number = std::stod(s.substr(1));
+            else if (!s.empty()) c.kind = Cell::Kind::Text, c.text = static_cast<int>(t.strings.size()), t.strings.push_back(s);
+            t.rows.back().push_back(c);
+        }
+    }
+    return t;
+}
+
+static void testCellTable() {
+    // a gap stays in its column; the first row may have one too
+    ImportResult r = tableFromCells(cellsOf({{"E (V)", "I (mA)", "T"}, {"#1", "", "#3"}, {"#2", "#5", "#4"}, {"#3", "#6", "#5"}}), '.', 0);
+    CHECK(r.ok && r.columns.size() == 3 && r.columns[0].longName == "E" && r.columns[1].unit == "mA" && r.columns[2].longName == "T");
+    CHECK(r.columns[0].data == (std::vector<double>{1, 2, 3}) && std::isnan(r.columns[1].data[0]) && r.columns[1].data[2] == 6);
+    // details above, a row of units, words, an empty column, a note below
+    r = tableFromCells(cellsOf({{"Area", "#1.5"}, {}, {"Nome", "E", "", "I"}, {"", "V", "", "(µA)"}, {"a", "#1", "", "#2"}, {"b", "#3", "", "#4"}, {"fine"}}), '.', 0);
+    CHECK(r.ok && r.columns.size() == 3 && r.columns[0].text == (std::vector<std::string>{"a", "b"}) && r.columns[0].longName == "Nome");
+    CHECK(r.columns[2].longName == "I" && r.columns[2].unit == "µA" && r.columns[2].data == (std::vector<double>{2, 4}) && r.skippedRows == 1);
+    // numbers as names, and numbers written as text
+    r = tableFromCells(cellsOf({{"t (s)", "#25", "#50"}, {"#0", "1,5", "#2"}, {"#1", "2,5", "#3"}}), ',', 0);
+    CHECK(r.ok && r.columns[1].longName == "25" && r.columns[1].data == (std::vector<double>{1.5, 2.5}));
+    CHECK(seemsDecimalComma(cellsOf({{"1,5"}})) && !seemsDecimalComma(cellsOf({{"a, b"}, {"1.5"}})));
+    // no names, rows left out, nothing
+    r = tableFromCells(cellsOf({{"#1", "#2"}, {"#3", "#4"}}), '.', 1);
+    CHECK(r.ok && r.columns[0].data == (std::vector<double>{3}) && r.columns[0].longName.empty());
+    CHECK(!tableFromCells(cellsOf({{"solo", "parole"}}), '.', 0).ok && !tableFromCells({}, '.', 0).ok);
+}
+
 static void testSpline() {
     CubicSpline cs;
     CHECK(cs.build({0, 1, 3}, {1, 2, 0}));
@@ -428,7 +499,9 @@ static void testStats() {
 }
 
 
+#include "electro/battery.h"
 #include "electro/kinetics.h"
+#include "electro/methods.h"
 static void testKinetics() {
     namespace k = sing::kin;
     std::vector<double> E, I;
@@ -1270,7 +1343,151 @@ void testElements() {
     for (const char* bad : {"", "Xx2", "h2o", "Ca(OH", "CaOH)2", "H2O·", "(NH4]2", "5", "H-O"}) CHECK(!sing::molarMass(bad).ok && !sing::molarMass(bad).error.empty());
 }
 
+static void testBattery() {
+    namespace b = sing::battery;
+    // two cycles at 1 A: charge 100 s then 95 s of discharge, 90 and 81; rests between; 3.5 / 3.0 V
+    std::vector<double> t, i, v, n;
+    double now = 0;
+    auto step = [&](double amps, double volts, double s, int cycle) {
+        for (int k = 0; k <= 20; ++k) t.push_back(now + s * k / 20), i.push_back(amps), v.push_back(volts), n.push_back(cycle);
+        now += s;
+    };
+    step(1, 3.5, 60, 1), step(0, 3.4, 30, 1), step(1, 3.5, 40, 1), step(0, 3.4, 10, 1), step(-1, 3, 95, 1), step(0, 3, 10, 1);
+    step(1, 3.5, 90, 2), step(-1, 3, 81, 2);
+    for (int cycles = 0; cycles < 2; ++cycles) {
+        const auto r = b::analyse(t, i, v, cycles ? n : std::vector<double>(), {});
+        CHECK(r.cycles.size() == 2 && r.halves.size() == 4);
+        NEAR(r.cycles[0].qCharge, 100, 1e-12);
+        NEAR(r.cycles[0].coulombic, 0.95, 1e-12);
+        NEAR(r.cycles[1].coulombic, 0.9, 1e-12);
+        NEAR(r.cycles[1].retention, 81.0 / 95, 1e-12);
+        NEAR(r.cycles[0].eDischarge, 285, 1e-12);
+        NEAR(r.cycles[0].vCharge, 3.5, 1e-12);
+        NEAR(r.cycles[0].energetic, 285.0 / 350, 1e-12);
+    }
+    b::Options o;
+    o.chargePositive = false;
+    o.halfCell = true;
+    auto r = b::analyse(t, i, {}, {}, o);
+    NEAR(r.cycles[0].coulombic, 0.95, 1e-12);  // discharged first, 95 given back
+    CHECK(std::isnan(r.cycles[0].eCharge));
+    bool refused = false;
+    std::vector<double> back = t;
+    back[50] = 0;
+    try { b::analyse(back, i, v, {}, {}); } catch (const std::invalid_argument&) { refused = true; }
+    CHECK(refused);
+    // a sloping curve with a plateau: the area is the capacity, the plateau a peak
+    b::Half h;
+    for (int k = 0; k <= 1000; ++k) h.q.push_back(k * 0.01), h.v.push_back(k < 400 ? 3 + k * 0.001 : k < 700 ? 3.4 : 3.4 + (k - 700) * 0.001);
+    const auto d = b::differential(h, 0.01);
+    double area = 0, top = 0, at = 0;
+    for (size_t k = 0; k < d.v.size(); ++k) {
+        area += d.dqdv[k] * 0.01;
+        if (d.dqdv[k] > top) top = d.dqdv[k], at = d.v[k];
+    }
+    NEAR(area, 10, 1e-9);
+    NEAR(at, 3.405, 0.004);
+    NEAR(d.dqdv[10], 10, 1e-6);
+}
+
+static void testMethods() {
+    namespace m = sing::echem;
+    const double pi = 3.14159265358979323846, F = 96485.33212;
+    // Koutecky-Levich: n = 3.7, jk = -50 A/m2 at 0.7 V
+    const m::Electrolyte el;
+    const double B = 0.62 * 3.7 * F * std::pow(el.D, 2.0 / 3) * std::pow(el.nu, -1.0 / 6) * el.C;
+    std::vector<m::Curve> c;
+    for (double rpm : {400.0, 900.0, 1600.0, 2500.0}) {
+        m::Curve k;
+        k.value = rpm;
+        const double j = -1 / (1 / 50.0 + 1 / (B * std::sqrt(2 * pi * rpm / 60)));
+        for (int s = 0; s <= 100; ++s) k.E.push_back(1 - s * 0.01), k.i.push_back(j * (s * 0.01 / 0.3));
+        c.push_back(k);
+    }
+    const auto kl = m::koutecky(c, {0.7, 5.0}, el);
+    CHECK(kl[0].ok && !kl[1].ok);
+    NEAR(kl[0].n, 3.7, 1e-9);
+    NEAR(kl[0].jk, -50, 1e-9);
+    // Mott-Schottky: n and p type, 1e25 1/m3, eps 100, flat band 0.2 V
+    const double slope = 2 / (100 * 8.8541878128e-12 * 1.602176634e-19 * 1e25), kT = 1.380649e-23 * 298.15 / 1.602176634e-19;
+    for (int sign : {1, -1}) {
+        std::vector<double> E, y;
+        for (int k = 0; k < 20; ++k) E.push_back(0.2 + sign * (0.2 + k * 0.05)), y.push_back(slope * (sign * (E.back() - 0.2) - kT));
+        const auto r = m::mottSchottky(E, y, 0, 0, 100, 298.15);
+        CHECK(r.nType == (sign > 0));
+        NEAR(r.carriers, 1e25, 1e-9);
+        NEAR(r.flatBand, 0.2, 1e-9);
+    }
+    // double layer 1 mF with a faradaic slope that cancels out; peaks with D = 7e-10
+    std::vector<m::Curve> cv, pk;
+    std::vector<double> rate, height;
+    const double k0 = 0.4463 * F * 1e-4 * 1.0 * std::sqrt(F / (8.314462618 * 298.15) * 7e-10);
+    for (double r : {0.01, 0.02, 0.05, 0.1}) {
+        m::Curve a, p;
+        a.value = p.value = r;
+        for (int s = 0; s <= 400; ++s) {
+            const bool up = s <= 200;
+            const double E = up ? s * 0.005 : (400 - s) * 0.005;
+            a.E.push_back(E), a.i.push_back((up ? 1 : -1) * 1e-3 * r + 2e-6 * E);
+            const double base = 1e-6 + 2e-6 * E, h = k0 * std::sqrt(r) * std::exp(-std::pow((E - (up ? 0.55 : 0.5)) / 0.05, 2));
+            p.E.push_back(E), p.i.push_back(up ? base + h : -base - h);
+        }
+        cv.push_back(a), pk.push_back(p);
+        const auto f = m::findPeak(p, true, {0.05, 0.3, 0, 0}), g = m::findPeak(p, false, {0.95, 0.75, 0, 0});
+        CHECK(f.ok && g.ok);
+        NEAR(f.E, 0.55, 1e-9);
+        NEAR(g.height, -f.height, 1e-4);
+        rate.push_back(r), height.push_back(f.height);
+        CHECK(!m::findPeak(a, true, {}).ok);  // grows to the end
+    }
+    NEAR(m::doubleLayer(cv, 0.5).line.slope, 1e-3, 1e-9);
+    const auto rs = m::randles(rate, height, 1, 1e-4, 1.0, 298.15);
+    NEAR(rs.D, 7e-10, 1e-3);
+    NEAR(rs.exponent, 0.5, 1e-3);
+}
+
+static void testModels() {
+    namespace s = sing::stats;
+    std::vector<double> x, y;
+    unsigned seed = 7;
+    auto noise = [&seed] { seed = seed * 1103515245u + 12345u; return ((seed >> 16) % 1000) / 1000.0 - 0.5; };
+    for (int k = 0; k < 40; ++k) x.push_back(k * 0.25), y.push_back(3 + 2 * x.back() + 0.4 * noise());
+    // the band of the same line, by three ways
+    const auto l = s::linearRegression(x, y);
+    const auto p = s::polynomialRegression(x, y, 1);
+    const auto u = s::fitUserFunction("a+b*x", {"a", "b"}, {1, 1}, x, y);
+    const std::vector<double> at{-1, 3, 12};
+    const auto su = s::seMean("a+b*x", u, at);
+    for (size_t k = 0; k < at.size(); ++k) {
+        NEAR(p.seMean(at[k]), l.seMean(at[k]), 1e-9);
+        NEAR(su[k], l.seMean(at[k]), 1e-4);
+    }
+    NEAR(l.seMean(0), l.seIntercept, 1e-12);
+    // the line is enough: the parabola does not pay; on a parabola it does
+    const auto q = s::polynomialRegression(x, y, 2);
+    CHECK(s::criteria(l.rss, 40, 2).bic < s::criteria(q.rss, 40, 3).bic + 1);
+    NEAR(s::fTestNested(l.rss, 2, q.rss, 3, 40), 2 * (1 - s::studentTCdf(std::fabs(q.coeffs[2] / q.se[2]), 37)), 1e-6);  // F = t²
+    NEAR(s::criteria(10, 20, 2).aicc, 20 * std::log(0.5) + 6 + 24.0 / 16, 1e-12);
+    // global: the same t for three curves, p a number of each
+    std::vector<s::GlobalCurve> c;
+    for (int k = 1; k <= 3; ++k) {
+        s::GlobalCurve g;
+        g.p = k;
+        for (int j = 0; j < 30; ++j) g.x.push_back(j * 0.2), g.y.push_back(5 * k * std::exp(-g.x.back() / 1.7) + 0.3 * k * k);
+        c.push_back(g);
+    }
+    const auto g = s::fitGlobal("A*exp(-x/t)+c*p^2", {"A", "t", "c"}, std::vector<std::vector<double>>(3, {1, 1, 0}), {false, true, true}, {false, false, false}, c);
+    CHECK(g.freeCount == 5);
+    NEAR(g.values[2][0], 15, 1e-5);
+    NEAR(g.values[0][1], 1.7, 1e-5);
+    NEAR(g.values[1][2], 0.3, 1e-5);
+    NEAR(g.r2All, 1, 1e-9);
+}
+
 int main() {
+    testBattery();
+    testMethods();
+    testModels();
     std::printf("Unità\n");
     testUnits();
     std::printf("Formule\n");
@@ -1279,6 +1496,8 @@ int main() {
     testWorksheet();
     std::printf("Importazione\n");
     testImport();
+    testZip();
+    testCellTable();
     std::printf("Spline\n");
     testSpline();
     std::printf("EIS\n");

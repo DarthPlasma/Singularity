@@ -1,5 +1,6 @@
 #include <QApplication>
 #include <clocale>
+#include <cstring>
 #include <QFileOpenEvent>
 #include <QIcon>
 #include <QImage>
@@ -11,6 +12,7 @@
 #include "app/Lang.h"
 #include "app/Report.h"
 #include "app/MainWindow.h"
+#include "app/Mcp.h"
 
 namespace {
 class App : public QApplication {
@@ -30,6 +32,8 @@ protected:
 }  // namespace
 
 int main(int argc, char** argv) {
+    // started by Claude: passes its requests to the window that is open, no window here
+    if (argc > 1 && std::strcmp(argv[1], "--mcp") == 0) return mcp::bridge(argc, argv);
     App app(argc, argv);
     // numbers in files and formulas always use the decimal point
     std::setlocale(LC_NUMERIC, "C");
@@ -62,6 +66,8 @@ int main(int argc, char** argv) {
         return 0;
     }
     if (int at = args.indexOf("--make-examples"); at > 0 && at + 1 < args.size()) return demo::examples(w, args[at + 1]) ? 0 : 1;
+    if (int at = args.indexOf("--demo-mcp"); at > 0 && at + 1 < args.size()) return demo::mcp(w, args[at + 1]) ? 0 : 1;
+    if (int at = args.indexOf("--demo-methods"); at > 0 && at + 1 < args.size()) return demo::methods(w, args[at + 1]) ? 0 : 1;
     int demoAt = args.indexOf("--demo-shots");
     if (demoAt > 0 && demoAt + 1 < args.size()) {
         demo::run(w, args[demoAt + 1], demoAt + 2 < args.size() ? args[demoAt + 2] : QString());
@@ -70,6 +76,7 @@ int main(int argc, char** argv) {
     // a program that dies without saving, for the check of the recovery
     if (int at = args.indexOf("--demo-crash"); at > 0 && at + 1 < args.size()) demo::crash(w, args[at + 1]);
     w.startSession(Recovery::defaultFolder(), "recentProjects");
+    w.mcp()->restore();
     for (int i = 1; i < args.size(); ++i) w.openFile(args[i]);
     QTimer::singleShot(0, &w, &MainWindow::offerRecovery);
     return app.exec();

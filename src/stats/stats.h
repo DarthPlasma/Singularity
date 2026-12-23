@@ -6,6 +6,8 @@
 #include <string>
 #include <vector>
 
+#include "core/linalg.h"
+
 namespace sing::stats {
 
 // ---------------------------------------------------------- distributions
@@ -42,6 +44,8 @@ struct LinearFit {
     double r = 0, r2 = 0, adjR2 = 0, rss = 0, sigma = 0, pSlope = 0;
     int n = 0, dof = 0;
     bool throughOrigin = false;
+    double xMean = 0, sxx = 0, sw = 0;  // for the band
+    double seMean(double x) const;      // standard error of the line at x
 };
 // weights w_i (e.g. 1/sigma_i^2) optional; NaN pairs skipped
 LinearFit linearRegression(const std::vector<double>& x, const std::vector<double>& y,
@@ -52,6 +56,9 @@ struct PolyFit {
     double r2 = 0, adjR2 = 0, rss = 0;
     int n = 0, dof = 0;
     double eval(double x) const;
+    double seMean(double x) const;
+    double centre = 0, scale = 1;  // cov is of the powers of (x - centre)/scale
+    Mat cov;
 };
 PolyFit polynomialRegression(const std::vector<double>& x, const std::vector<double>& y, int order,
                              const std::vector<double>* w = nullptr);
@@ -65,7 +72,39 @@ struct UserFitResult {
     bool success = false;
     std::string message;
     std::vector<std::string> warnings;
+    Mat cov;  // of the parameters, chi2Reduced included; zero where fixed
 };
+// Standard error of the curve of a fit at each x.
+std::vector<double> seMean(const std::string& formula, const UserFitResult& r, const std::vector<double>& x);
+
+// ------------------------------------------------------------- comparison
+// Of models fitted to the same n points by least squares, k parameters each.
+struct Criteria {
+    double aic = 0, aicc = 0, bic = 0;
+};
+Criteria criteria(double rss, int n, int k);
+// F test of a model against a simpler one that it contains: the probability
+// that the improvement comes by chance.
+double fTestNested(double rssSimple, int kSimple, double rssFull, int kFull, int n, double* F = nullptr);
+
+// ------------------------------------------------------------- global fit
+// One formula on many curves: some parameters are the same for all of them.
+struct GlobalCurve {
+    std::vector<double> x, y;
+    double p = 0;  // a number of the curve, "p" in the formula
+};
+struct GlobalFit {
+    std::vector<std::string> names;
+    std::vector<std::vector<double>> values, stderr_;  // by curve, then by parameter; NaN error: fixed
+    std::vector<double> r2;                            // by curve
+    double chi2 = 0, chi2Reduced = 0, r2All = 0;
+    int n = 0, dof = 0, freeCount = 0;
+    bool success = false;
+    std::string message;
+};
+// init: by curve, then by parameter. evenly: each curve weighs by its own range.
+GlobalFit fitGlobal(const std::string& formula, const std::vector<std::string>& names, const std::vector<std::vector<double>>& init,
+                    const std::vector<bool>& shared, const std::vector<bool>& fixed, const std::vector<GlobalCurve>& curves, bool evenly = false);
 
 // Parameters of a formula in x: every free name except x and the constants.
 std::vector<std::string> formulaParameters(const std::string& formula, std::string* err = nullptr);

@@ -249,7 +249,8 @@ void autoExtent(double& lo, double& hi, bool log, double pixLen) {
         if (hi <= lo) hi = lo * 10;
         return;
     }
-    if (hi <= lo) {
+    // equal but for the rounding of a calculation: flat, not a scale of its noise
+    if (hi - lo <= 1e-12 * std::max(std::fabs(lo), std::fabs(hi))) {
         double d = lo == 0 ? 1 : std::fabs(lo) * 0.1;
         lo -= d;
         hi += d;
@@ -495,6 +496,9 @@ QVector<PlotWidget::Drawn> PlotWidget::collect(const LayerSpec& L) const {
 
 void PlotWidget::renderLayer(QPainter& p, const QRectF& page, LayerSpec& L, Geo& g, bool screen) {
     using S = Drawn;
+    // the series are looked at, never changed: a plain L.series[k] would make a
+    // copy of its own when an image shares them, and the pointers in ser miss it
+    const QVector<SeriesSpec>& series = std::as_const(L.series);
     const QVector<S> ser = collect(L);
 
     // ---- data ranges
@@ -677,7 +681,7 @@ void PlotWidget::renderLayer(QPainter& p, const QRectF& page, LayerSpec& L, Geo&
         } else {
             int target = -1;
             for (int j = 0; j < ser.size(); ++j)
-                if (ser[j].spec == &L.series[std::clamp(s.spec->fillTo, 0, static_cast<int>(L.series.size()) - 1)]) target = j;
+                if (ser[j].spec == &series[std::clamp(s.spec->fillTo, 0, static_cast<int>(series.size()) - 1)]) target = j;
             if (target < 0) continue;
             QVector<QPointF> b = pts(ser[target]);
             for (int i = b.size() - 1; i >= 0; --i)

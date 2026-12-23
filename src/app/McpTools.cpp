@@ -1,0 +1,1052 @@
+// The tools an assistant has: what they are and what they do.
+#include <QApplication>
+#include <QDir>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <algorithm>
+#include <cmath>
+#include <stdexcept>
+
+#include "app/AnalysisView.h"
+#include "app/Batch.h"
+#include "app/Dialogs.h"
+#include "app/EisWindow.h"
+#include "app/Electro.h"
+#include "app/Fits.h"
+#include "app/GraphWindow.h"
+#include "app/ImpedanceGraph.h"
+#include "app/CircuitEditor.h"
+#include "app/Lang.h"
+#include "app/LayoutWindow.h"
+#include "app/MainWindow.h"
+#include "app/Mcp.h"
+#include "app/WorksheetWindow.h"
+#include "core/expr.h"
+#include "core/textio.h"
+#include "eis/circuit.h"
+#include "stats/stats.h"
+
+using sing::Column;
+using sing::ColumnKind;
+using sing::ColumnRole;
+using sing::Worksheet;
+
+namespace mcp {
+
+const QList<Tool>& tools() {
+    static const QList<Tool> all = {
+        {"progetto", Effect::Read,
+         "Elenca tutto ciò che c'è nel progetto aperto: fogli con le loro colonne (nome, unità, formula, righe), grafici con le serie, analisi con i risultati, costanti, note. Da chiamare per primo.",
+         R"J({"properties":{}})J"},
+        {"leggi_foglio", Effect::Read, "I valori di un foglio, al massimo 2000 righe per volta. Le celle vuote sono null.",
+         R"J({"properties":{"foglio":{"type":"string"},"colonne":{"type":"array","items":{"type":"string"},"description":"nomi brevi o lunghi; senza: tutte"},"da_riga":{"type":"integer","description":"da 1"},"a_riga":{"type":"integer"}},"required":["foglio"]})J"},
+        {"statistica", Effect::Read, "Statistica descrittiva di una colonna: n, media, deviazione standard, minimo, mediana, massimo…",
+         R"J({"properties":{"foglio":{"type":"string"},"colonna":{"type":"string"}},"required":["foglio","colonna"]})J"},
+        {"immagine", Effect::Read, "L'immagine di un grafico, di un'analisi o di un layout, per vedere com'è venuto.",
+         R"J({"properties":{"nome":{"type":"string"}},"required":["nome"]})J"},
+        {"leggi_nota", Effect::Read, "Il testo di una nota del progetto.", R"J({"properties":{"nota":{"type":"string"}},"required":["nota"]})J"},
+        {"riferimento", Effect::Read, "Gli elenchi utili per scrivere formule: funzioni, costanti fondamentali, modelli pronti per i fit, circuiti per l'impedenza.",
+         R"J({"properties":{"argomento":{"type":"string","enum":["funzioni","costanti","fit","circuiti"]}},"required":["argomento"]})J"},
+        {"fit", Effect::Read,
+         "Fit di una colonna Y contro X, senza cambiare il progetto. modello: 'lineare', 'polinomio' (con grado), il nome di un modello pronto (vedi riferimento fit) o una formula in x, per esempio 'a*exp(-x/t)+y0'. Per una formula libera servono i valori iniziali.",
+         R"J({"properties":{"foglio":{"type":"string"},"y":{"type":"string"},"x":{"type":"string","description":"senza: la colonna X di y"},"modello":{"type":"string"},"grado":{"type":"integer"},"iniziali":{"type":"object","additionalProperties":{"type":"number"}},"per_origine":{"type":"boolean"}},"required":["foglio","y","modello"]})J"},
+        {"crea_foglio", Effect::Change,
+         "Crea un foglio con le colonne date. Una colonna ha valori (numeri, testi o null) oppure una formula che usa i nomi brevi delle altre (A, B, C… nell'ordine), per esempio 'A*2' o 'ln(B)'. Le unità si combinano da sole nelle formule.",
+         R"J({"properties":{"nome":{"type":"string"},"colonne":{"type":"array","items":{"type":"object","properties":{"nome":{"type":"string"},"unita":{"type":"string"},"commento":{"type":"string","description":"va nella legenda dei grafici"},"ruolo":{"type":"string","enum":["X","Y","Z","errore_x","errore_y","etichetta"]},"valori":{"type":"array","items":{"type":["number","string","null"]}},"formula":{"type":"string"}}}}},"required":["nome","colonne"]})J"},
+        {"aggiungi_colonne", Effect::Change, "Aggiunge colonne in fondo a un foglio; le colonne si scrivono come in crea_foglio.",
+         R"J({"properties":{"foglio":{"type":"string"},"colonne":{"type":"array","items":{"type":"object"}}},"required":["foglio","colonne"]})J"},
+        {"modifica_colonna", Effect::Change, "Cambia una colonna: solo i campi dati. Con da_riga i valori sostituiscono da quella riga in poi; senza, sostituiscono tutta la colonna.",
+         R"J({"properties":{"foglio":{"type":"string"},"colonna":{"type":"string"},"nome":{"type":"string"},"unita":{"type":"string"},"commento":{"type":"string"},"ruolo":{"type":"string","enum":["X","Y","Z","errore_x","errore_y","etichetta"]},"formula":{"type":"string","description":"vuota: toglie la formula"},"valori":{"type":"array","items":{"type":["number","string","null"]}},"da_riga":{"type":"integer"}},"required":["foglio","colonna"]})J"},
+        {"elimina_colonne", Effect::Change, "Elimina colonne di un foglio.",
+         R"J({"properties":{"foglio":{"type":"string"},"colonne":{"type":"array","items":{"type":"string"}}},"required":["foglio","colonne"]})J"},
+        {"crea_grafico", Effect::Change,
+         "Crea un grafico con le serie date (colonne dei fogli). I titoli degli assi vuoti vengono da nomi e unità delle colonne. Nei testi: /d pedice /d, /u apice /u.",
+         R"J({"properties":{"nome":{"type":"string"},"serie":{"type":"array","items":{"type":"object","properties":{"foglio":{"type":"string"},"x":{"type":"string"},"y":{"type":"string"},"errore":{"type":"string"},"nome":{"type":"string"},"stile":{"type":"string","enum":["linea","simboli","linea_simboli","colonne"]},"colore":{"type":"string","description":"#rrggbb"},"spessore":{"type":"number"},"simbolo":{"type":"string","enum":["cerchio","quadrato","triangolo","rombo","croce","piu","cerchio_vuoto","quadrato_vuoto","triangolo_vuoto","rombo_vuoto"]},"grandezza_simbolo":{"type":"number"},"asse_destro":{"type":"boolean"},"in_legenda":{"type":"boolean"}},"required":["foglio","y"]}},"titolo":{"type":"string"},"x":{"type":"object","description":"titolo, min, max, automatico, passo, log, invertito"},"y":{"type":"object"},"y_destro":{"type":"object"},"legenda":{"type":"boolean"},"griglia":{"type":"boolean"},"stessa_scala":{"type":"boolean","description":"per i Nyquist"},"dimensione":{"type":"string","enum":["singola","doppia"],"description":"colonna di un articolo"},"circuito":{"type":"string","description":"circuito equivalente in un riquadro, R0-p(R1,CPE1)"}},"required":["serie"]})J"},
+        {"modifica_grafico", Effect::Change,
+         "Cambia un grafico: solo i campi dati, scritti come in crea_grafico. serie: con 'indice' (da 1) cambia quella serie, senza ne aggiunge una. togli_serie: indici da togliere. riquadro: quale, se il grafico ne ha più d'uno (da 1).",
+         R"J({"properties":{"grafico":{"type":"string"},"riquadro":{"type":"integer"},"serie":{"type":"array","items":{"type":"object"}},"togli_serie":{"type":"array","items":{"type":"integer"}},"titolo":{"type":"string"},"x":{"type":"object"},"y":{"type":"object"},"y_destro":{"type":"object"},"legenda":{"type":"boolean"},"griglia":{"type":"boolean"},"stessa_scala":{"type":"boolean"},"dimensione":{"type":"string","enum":["singola","doppia"]},"circuito":{"type":"string"}},"required":["grafico"]})J"},
+        {"analisi_impedenza", Effect::Change,
+         "Fit di uno spettro con un circuito equivalente. Circuito: '-' in serie, p(…,…) in parallelo; elementi R, C, L, CPE, W, Wo, Ws, G, per esempio 'R0-p(R1,CPE1)'. Resta nel progetto come analisi.",
+         R"J({"properties":{"foglio":{"type":"string"},"frequenza":{"type":"string"},"z_reale":{"type":"string"},"z_immaginaria":{"type":"string"},"circuito":{"type":"string"},"iniziali":{"type":"object","additionalProperties":{"type":"number"},"description":"senza: stimati dai dati"},"fissi":{"type":"array","items":{"type":"string"}},"avvii":{"type":"integer","description":"fit ripetuti da valori casuali"}},"required":["foglio","frequenza","z_reale","z_immaginaria","circuito"]})J"},
+        {"analisi_voltammetria", Effect::Change,
+         "Integra un picco voltammetrico sopra una linea di base: carica, area, altezza, FWHM. punti_base sono potenziali, nell'unità della colonna: 2 per una retta, 3-6 per una spline.",
+         R"J({"properties":{"foglio":{"type":"string"},"potenziale":{"type":"string"},"corrente":{"type":"string"},"velocita":{"type":"number"},"unita_velocita":{"type":"string","description":"mV/s se manca"},"scansione":{"type":"integer","description":"da 1"},"scansione_di_fondo":{"type":"integer"},"punti_base":{"type":"array","items":{"type":"number"}}},"required":["foglio","potenziale","corrente","velocita","punti_base"]})J"},
+        {"analisi_cromatografia", Effect::Change, "Picchi di un cromatogramma: per ognuno inizio e fine della base ed eventuali cime sovrapposte, nell'unità della colonna del tempo.",
+         R"J({"properties":{"foglio":{"type":"string"},"tempo":{"type":"string"},"segnale":{"type":"string"},"picchi":{"type":"array","items":{"type":"object","properties":{"base":{"type":"array","items":{"type":"number"}},"cime":{"type":"array","items":{"type":"number"}}},"required":["base"]}},"metodo":{"type":"string","enum":["integrazione","gaussiane","emg"]},"taratura":{"type":"string","description":"nome di una taratura del progetto"}},"required":["foglio","tempo","segnale","picchi"]})J"},
+        {"batteria", Effect::Change, "Cicli di carica e scarica: capacità, efficienza coulombica, ritenzione, energie per ciclo, curve potenziale-capacità e dQ/dV. Il tempo deve essere quello totale della prova.",
+         R"J({"properties":{"foglio":{"type":"string"},"tempo":{"type":"string"},"corrente":{"type":"string"},"potenziale":{"type":"string"},"ciclo":{"type":"string","description":"colonna con il numero del ciclo; senza: si trova dalla corrente"},"massa_mg":{"type":"number","description":"massa attiva, se la corrente non è già divisa"},"carica_negativa":{"type":"boolean","description":"la corrente di carica è negativa"},"anodo":{"type":"boolean","description":"semicella anodica: efficienza carica/scarica"},"ciclo_riferimento":{"type":"integer"},"cicli":{"type":"string","description":"da disegnare: 1, 2, 5-7, ultimo"},"passo_mV":{"type":"number","description":"per dQ/dV, 5 se manca; 0: non calcolare"},"lisciatura":{"type":"integer"}},"required":["foglio","tempo","corrente"]})J"},
+        {"correggi_ir", Effect::Change, "Aggiunge accanto alla corrente il potenziale corretto per la caduta ohmica, come formula.",
+         R"J({"properties":{"foglio":{"type":"string"},"corrente":{"type":"string","description":"la sua X è il potenziale"},"resistenza":{"type":"number","description":"Ω"},"percentuale":{"type":"number","description":"85 se manca"},"area_cm2":{"type":"number","description":"serve con una densità di corrente"}},"required":["foglio","corrente","resistenza"]})J"},
+        {"koutecky_levich", Effect::Change, "Analisi di Koutecký-Levich su curve a più velocità di rotazione: n e jk a ogni potenziale. Senza i dati dell'elettrolita vale O2 in KOH 0,1 M.",
+         R"J({"properties":{"curve":{"type":"array","items":{"type":"object","properties":{"foglio":{"type":"string"},"y":{"type":"string"},"valore":{"type":"number","description":"giri al minuto"}},"required":["foglio","y"]}},"potenziali":{"type":"array","items":{"type":"number"},"description":"V"},"area_cm2":{"type":"number","description":"se è una corrente"},"D_cm2_s":{"type":"number"},"viscosita_cm2_s":{"type":"number"},"concentrazione_mM":{"type":"number"}},"required":["curve","potenziali"]})J"},
+        {"mott_schottky", Effect::Change, "1/C² contro il potenziale: densità dei portatori, tipo n o p, potenziale di banda piatta. La colonna è una capacità o, con la frequenza, Z''.",
+         R"J({"properties":{"foglio":{"type":"string"},"potenziale":{"type":"string"},"colonna":{"type":"string"},"frequenza_Hz":{"type":"number","description":"solo per Z''"},"area_cm2":{"type":"number","description":"se la colonna non è già per area"},"epsilon":{"type":"number","description":"costante dielettrica relativa"},"temperatura_C":{"type":"number"},"da_V":{"type":"number","description":"inizio del tratto dritto"},"a_V":{"type":"number"}},"required":["foglio","potenziale","colonna","epsilon"]})J"},
+        {"doppio_strato", Effect::Change, "Capacità di doppio strato e area attiva (ECSA) da voltammetrie a più velocità di scansione.",
+         R"J({"properties":{"curve":{"type":"array","items":{"type":"object","properties":{"foglio":{"type":"string"},"y":{"type":"string"},"valore":{"type":"number","description":"velocità di scansione, mV/s"}},"required":["foglio","y"]}},"potenziale_V":{"type":"number"},"capacita_specifica":{"type":"number","description":"µF/cm², 40 se manca"},"area_cm2":{"type":"number","description":"geometrica"}},"required":["curve","potenziale_V"]})J"},
+        {"randles_sevcik", Effect::Change, "Trova i picchi di voltammetrie a più velocità di scansione e ricava il coefficiente di diffusione, ΔEp ed E½.",
+         R"J({"properties":{"curve":{"type":"array","items":{"type":"object","properties":{"foglio":{"type":"string"},"y":{"type":"string"},"valore":{"type":"number","description":"velocità di scansione, mV/s"}},"required":["foglio","y"]}},"n":{"type":"number"},"area_cm2":{"type":"number","description":"se è una corrente"},"concentrazione_mM":{"type":"number"},"temperatura_C":{"type":"number"},"irreversibile":{"type":"boolean"},"alfa":{"type":"number"},"base_anodica":{"type":"array","items":{"type":"number"},"description":"due potenziali in V fra cui passa la linea di base; senza: zero"},"base_catodica":{"type":"array","items":{"type":"number"}},"cerca_fra":{"type":"array","items":{"type":"number"}}},"required":["curve","concentrazione_mM"]})J"},
+        {"confronta_modelli", Effect::Change, "Prova più modelli sugli stessi punti e li ordina per AICc. Modelli: 'lineare', 'polinomio 3', un modello pronto (riferimento fit) o una formula con i valori iniziali: 'a*exp(-x/t); a=1, t=10'.",
+         R"J({"properties":{"foglio":{"type":"string"},"y":{"type":"string"},"modelli":{"type":"array","items":{"type":"string"}}},"required":["foglio","y","modelli"]})J"},
+        {"fit_globale", Effect::Change, "Una formula su più curve, con alcuni parametri comuni a tutte. Nella formula p è il valore della curva.",
+         R"J({"properties":{"curve":{"type":"array","items":{"type":"object","properties":{"foglio":{"type":"string"},"y":{"type":"string"},"valore":{"type":"number","description":"il numero p della curva"}},"required":["foglio","y"]}},"formula":{"type":"string","description":"in x, o il nome di un modello pronto"},"iniziali":{"type":"object","additionalProperties":{"type":"number"}},"comuni":{"type":"array","items":{"type":"string"}},"fissi":{"type":"array","items":{"type":"string"}},"peso_uguale":{"type":"boolean"}},"required":["curve","formula"]})J"},
+        {"ripeti_analisi", Effect::Change, "Ripete un'analisi già fatta su altri fogli con le stesse scelte e crea una tabella riassuntiva.",
+         R"J({"properties":{"analisi":{"type":"string"},"fogli":{"type":"array","items":{"type":"string"}},"stima_da_capo":{"type":"boolean"}},"required":["analisi","fogli"]})J"},
+        {"tabella_riassuntiva", Effect::Change, "Un foglio con una riga per ogni analisi, tutte dello stesso tipo.",
+         R"J({"properties":{"analisi":{"type":"array","items":{"type":"string"}}},"required":["analisi"]})J"},
+        {"grafico_impedenza", Effect::Change, "Sovrappone gli spettri delle analisi di impedenza (e dei fogli con Hz e Ω) in un Nyquist, un Bode o entrambi.",
+         R"J({"properties":{"spettri":{"type":"array","items":{"type":"string"},"description":"nomi di analisi o fogli; senza: tutte le analisi"},"tipo":{"type":"string","enum":["nyquist","bode","entrambi"]},"curve_dei_fit":{"type":"boolean"},"circuito":{"type":"string"}}})J"},
+        {"costante", Effect::Change, "Aggiunge una costante al foglio Costanti; nelle formule si usa come $nome.",
+         R"J({"properties":{"nome":{"type":"string"},"valore":{"type":"number"},"unita":{"type":"string"}},"required":["nome","valore"]})J"},
+        {"scrivi_nota", Effect::Change, "Crea una nota di testo o sostituisce il testo di una che c'è già.",
+         R"J({"properties":{"nota":{"type":"string"},"testo":{"type":"string"}},"required":["nota","testo"]})J"},
+        {"rinomina", Effect::Change, "Cambia il nome di un foglio, un grafico, un'analisi, un layout o una nota.",
+         R"J({"properties":{"nome":{"type":"string"},"nuovo_nome":{"type":"string"}},"required":["nome","nuovo_nome"]})J"},
+        {"elimina", Effect::Change, "Elimina un foglio, un grafico, un'analisi, un layout o una nota. Non si può annullare: fallo solo se l'utente lo ha chiesto.",
+         R"J({"properties":{"nome":{"type":"string"}},"required":["nome"]})J"},
+        {"annulla", Effect::Change, "Annulla l'ultima modifica di un foglio o di un grafico.", R"J({"properties":{"nome":{"type":"string"}},"required":["nome"]})J"},
+        {"importa_dati", Effect::Change, "Importa un file di testo, CSV o Excel (.xlsx) in un foglio nuovo.",
+         R"J({"properties":{"percorso":{"type":"string","description":"assoluto"},"foglio_del_file":{"type":"string","description":"per Excel; senza: il primo con numeri"},"decimale":{"type":"string","enum":[".",","]},"salta_righe":{"type":"integer"}},"required":["percorso"]})J"},
+        {"salva_progetto", Effect::Disk, "Salva il progetto (.sgp). Senza percorso: nel suo file.", R"J({"properties":{"percorso":{"type":"string","description":"assoluto, .sgp"}}})J"},
+        {"esporta_grafico", Effect::Disk, "Esporta un grafico o un layout in un'immagine: .png, .jpg, .svg o .pdf.",
+         R"J({"properties":{"nome":{"type":"string"},"percorso":{"type":"string","description":"assoluto"},"dpi":{"type":"number","description":"per png e jpg, 300 se manca"}},"required":["nome","percorso"]})J"},
+        {"esporta_foglio", Effect::Disk, "Esporta un foglio in un file di testo: .txt con tabulazioni o .csv con punto e virgola.",
+         R"J({"properties":{"foglio":{"type":"string"},"percorso":{"type":"string","description":"assoluto"}},"required":["foglio","percorso"]})J"},
+    };
+    return all;
+}
+
+const Tool* tool(const QString& name) {
+    for (const Tool& t : tools())
+        if (name == QLatin1String(t.name)) return &t;
+    return nullptr;
+}
+
+QString title(const QString& name) {
+    static const QHash<QString, QString> all = {
+        {"progetto", tx("Leggere il progetto")},
+        {"leggi_foglio", tx("Leggere un foglio")},
+        {"statistica", tx("Statistica di una colonna")},
+        {"immagine", tx("Guardare un grafico")},
+        {"leggi_nota", tx("Leggere una nota")},
+        {"riferimento", tx("Consultare gli elenchi")},
+        {"fit", tx("Calcolare un fit")},
+        {"crea_foglio", tx("Creare un foglio")},
+        {"aggiungi_colonne", tx("Aggiungere colonne")},
+        {"modifica_colonna", tx("Modificare una colonna")},
+        {"elimina_colonne", tx("Eliminare colonne")},
+        {"crea_grafico", tx("Creare un grafico")},
+        {"modifica_grafico", tx("Modificare un grafico")},
+        {"analisi_impedenza", tx("Analisi di impedenza")},
+        {"analisi_voltammetria", tx("Analisi di voltammetria")},
+        {"analisi_cromatografia", tx("Analisi di cromatografia")},
+        {"batteria", tx("Analizzare i cicli di una batteria")},
+        {"correggi_ir", tx("Correggere la caduta ohmica")},
+        {"koutecky_levich", tx("Analisi di Koutecký-Levich")},
+        {"mott_schottky", tx("Analisi di Mott-Schottky")},
+        {"doppio_strato", tx("Calcolare la capacità di doppio strato")},
+        {"randles_sevcik", tx("Analisi di Randles-Ševčík")},
+        {"confronta_modelli", tx("Confrontare modelli")},
+        {"fit_globale", tx("Fare un fit globale")},
+        {"ripeti_analisi", tx("Ripetere un'analisi su più fogli")},
+        {"tabella_riassuntiva", tx("Creare una tabella riassuntiva")},
+        {"grafico_impedenza", tx("Creare un grafico di impedenza")},
+        {"costante", tx("Aggiungere una costante")},
+        {"scrivi_nota", tx("Scrivere una nota")},
+        {"rinomina", tx("Rinominare")},
+        {"elimina", tx("Eliminare")},
+        {"annulla", tx("Annullare l'ultima modifica")},
+        {"importa_dati", tx("Importare un file")},
+        {"salva_progetto", tx("Salvare il progetto")},
+        {"esporta_grafico", tx("Esportare un'immagine")},
+        {"esporta_foglio", tx("Esportare un foglio")},
+    };
+    const auto it = all.find(name);
+    return it == all.end() ? name : *it;
+}
+
+namespace {
+
+struct Refused {
+    QString why;
+};
+[[noreturn]] void refuse(const QString& why) { throw Refused{why}; }
+
+QJsonValue numberJson(double v) { return std::isfinite(v) ? QJsonValue(v) : QJsonValue(); }
+
+class Runner {
+public:
+    Runner(MainWindow& mw, const QJsonObject& args) : mw_(mw), p_(mw.project()), a_(args) {}
+    Reply run(const QString& name);
+
+private:
+    MainWindow& mw_;
+    Project* p_;
+    const QJsonObject& a_;
+
+    // ---- finding things by name
+    QString text(const char* key) const { return a_[key].toString(); }
+    Worksheet* sheet(const QString& name, bool toWrite = false) const {
+        for (const auto& s : p_->sheets)
+            if (qs(s->name) == name) return s.get();
+        for (const auto& s : p_->sheets)
+            if (qs(s->name).compare(name, Qt::CaseInsensitive) == 0) return s.get();
+        if (qs(p_->constantsSheet()->name).compare(name, Qt::CaseInsensitive) == 0) {
+            if (toWrite) refuse("Il foglio delle costanti si cambia con lo strumento `costante`.");
+            return p_->constantsSheet();
+        }
+        refuse("Non c'è un foglio «" + name + "».");
+    }
+    static int column(const Worksheet& w, const QString& name) {
+        for (size_t k = 0; k < w.columns.size(); ++k)
+            if (qs(w.columns[k].name) == name) return static_cast<int>(k);
+        for (size_t k = 0; k < w.columns.size(); ++k)
+            if (qs(w.columns[k].longName).compare(name, Qt::CaseInsensitive) == 0 || qs(w.columns[k].name).compare(name, Qt::CaseInsensitive) == 0) return static_cast<int>(k);
+        QStringList all;
+        for (const Column& c : w.columns) all << qs(c.name) + (c.longName.empty() ? QString() : " (" + qs(c.longName) + ")");
+        refuse("Nel foglio «" + qs(w.name) + "» non c'è la colonna «" + name + "». Ci sono: " + all.join(", ") + ".");
+    }
+    GraphSpec* graph(const QString& name) const {
+        for (const auto& g : p_->graphs)
+            if (g->name == name) return g.get();
+        refuse("Non c'è un grafico «" + name + "».");
+    }
+    AnalysisSpec* analysis(const QString& name) const {
+        for (const auto& x : p_->analyses)
+            if (x->name == name) return x.get();
+        refuse("Non c'è un'analisi «" + name + "».");
+    }
+    // Any item of the navigator: 1 sheet, 2 graph, 3 analysis, 4 layout, 5 note.
+    std::pair<int, quint64> item(const QString& name) const {
+        for (const auto& x : p_->sheets)
+            if (qs(x->name) == name) return {1, x->id};
+        for (const auto& x : p_->graphs)
+            if (x->name == name) return {2, x->id};
+        for (const auto& x : p_->analyses)
+            if (x->name == name) return {3, x->id};
+        for (const auto& x : p_->layouts)
+            if (x->name == name) return {4, x->id};
+        for (const auto& x : p_->notes)
+            if (x->name == name) return {5, x->id};
+        refuse("Nel progetto non c'è «" + name + "».");
+    }
+    // Where a file may be written: a full path, in a folder that exists, of a kind this program writes.
+    QString outPath(const QStringList& kinds) const {
+        const QString path = text("percorso");
+        const QFileInfo f(path);
+        if (path.isEmpty() || !f.isAbsolute()) refuse("Serve un percorso assoluto.");
+        if (!kinds.contains(f.suffix().toLower())) refuse("L'estensione deve essere: " + kinds.join(", ") + ".");
+        if (!f.absoluteDir().exists()) refuse("La cartella non c'è: " + f.absolutePath());
+        if (f.isDir()) refuse("È una cartella: " + path);
+        return f.absoluteFilePath();
+    }
+
+    // ---- columns
+    static ColumnRole role(const QString& r) {
+        static const QHash<QString, ColumnRole> all = {{"X", ColumnRole::X}, {"Y", ColumnRole::Y}, {"Z", ColumnRole::Z}, {"errore_x", ColumnRole::XErr},
+                                                       {"errore_y", ColumnRole::YErr}, {"etichetta", ColumnRole::Label}};
+        if (!all.contains(r)) refuse("Ruolo sconosciuto: " + r);
+        return all[r];
+    }
+    // whole: the column is these values; else they go over those from that row on
+    static void values(Column& c, const QJsonArray& v, size_t from, bool whole) {
+        bool words = false;
+        for (const auto& x : v) {
+            double d;
+            words = words || (x.isString() && !x.toString().isEmpty() && !sing::parseNumber(ss(x.toString()), '.', d));
+        }
+        if (whole) {
+            c.data.clear();
+            c.text.clear();
+            c.lo.clear();
+            c.cx.clear();
+            c.masked.clear();
+            c.kind = words ? ColumnKind::Text : ColumnKind::Number;
+        } else if (words && c.kind == ColumnKind::Number) {
+            refuse("Testi in una colonna di numeri.");
+        }
+        for (qsizetype i = 0; i < v.size(); ++i) {
+            const size_t r = from + static_cast<size_t>(i);
+            if (c.kind == ColumnKind::Text) c.setText(r, ss(v[i].isDouble() ? QString::number(v[i].toDouble(), 'g', 12) : v[i].toString()));
+            else if (v[i].isDouble()) c.setValue(r, v[i].toDouble());
+            else if (v[i].isString()) {
+                double d = NAN;
+                if (!sing::parseNumber(ss(v[i].toString()), '.', d)) d = NAN;
+                c.setValue(r, d);
+            } else c.setValue(r, NAN);
+        }
+    }
+    static void apply(Column& c, const QJsonObject& o, size_t from = 0, bool whole = true) {
+        if (o.contains("nome")) c.longName = ss(o["nome"].toString());
+        if (o.contains("unita")) {
+            c.unit = ss(o["unita"].toString());
+            c.unitAuto = false;
+        }
+        if (o.contains("commento")) c.comment = ss(o["commento"].toString());
+        if (o.contains("ruolo")) c.role = role(o["ruolo"].toString());
+        if (o.contains("formula")) {
+            c.formula = ss(o["formula"].toString());
+            if (!c.formula.empty() && !o.contains("unita")) c.unitAuto = true;
+        }
+        if (o.contains("valori")) {
+            if (!c.formula.empty()) refuse("Una colonna ha una formula o dei valori, non entrambi.");
+            values(c, o["valori"].toArray(), from, whole);
+        }
+    }
+    static void append(Worksheet& w, const QJsonArray& columns) {
+        for (const auto& v : columns) {
+            const QJsonObject o = v.toObject();
+            Column& c = w.addColumn(w.columns.empty() ? ColumnRole::X : ColumnRole::Y);
+            c.unitAuto = o.contains("formula") && !o.contains("unita");
+            apply(c, o);
+            if (c.kind == ColumnKind::Text && !o.contains("ruolo")) c.role = ColumnRole::Label;
+        }
+    }
+    static QJsonObject described(const Column& c) {
+        QJsonObject o{{"colonna", qs(c.name)}, {"ruolo", sing::roleTag(c.role)}, {"righe", static_cast<int>(c.size())}};
+        if (!c.longName.empty()) o["nome"] = qs(c.longName);
+        if (!c.unit.empty()) o["unita"] = qs(c.unit);
+        if (!c.unit.empty() && !sing::parseUnit(c.unit).ok) o["attenzione"] = "unità non riconosciuta: resta come etichetta e non entra nei calcoli";
+        if (!c.comment.empty()) o["commento"] = qs(c.comment);
+        if (!c.formula.empty()) o["formula"] = qs(c.formula);
+        if (!c.formulaError.empty()) o["errore_formula"] = qs(c.formulaError);
+        if (!c.masked.empty()) o["punti_esclusi"] = static_cast<int>(c.masked.size());
+        if (c.kind == ColumnKind::Text) o["testo"] = true;
+        return o;
+    }
+    static QJsonObject described(const Worksheet& w) {
+        QJsonArray cols;
+        for (const Column& c : w.columns) cols.append(described(c));
+        return {{"foglio", qs(w.name)}, {"righe", static_cast<int>(w.rowCount())}, {"colonne", cols}};
+    }
+
+    // ---- graphs
+    static void axis(AxisSpec& x, const QJsonObject& o) {
+        if (o.contains("titolo")) x.title = o["titolo"].toString();
+        if (o.contains("log")) x.log = o["log"].toBool();
+        if (o.contains("invertito")) x.reversed = o["invertito"].toBool();
+        if (o.contains("passo")) x.step = std::max(0.0, o["passo"].toDouble());
+        if (o.contains("min") != o.contains("max")) refuse("Per un asse servono min e max insieme.");
+        if (o.contains("min")) {
+            const double lo = o["min"].toDouble(NAN), hi = o["max"].toDouble(NAN);
+            if (!(hi > lo) || (x.log && lo <= 0)) refuse("Intervallo dell'asse non valido.");
+            x.min = lo;
+            x.max = hi;
+            x.autoRange = false;
+        }
+        if (o["automatico"].toBool()) x.autoRange = true;
+    }
+    void series(LayerSpec& L, const QJsonObject& o) const {
+        const bool isNew = !o.contains("indice");
+        SeriesSpec made;
+        if (!isNew && (o["indice"].toInt() < 1 || o["indice"].toInt() > L.series.size())) refuse("Non c'è la serie " + QString::number(o["indice"].toInt()) + ".");
+        SeriesSpec& s = isNew ? made : L.series[o["indice"].toInt() - 1];
+        if (isNew) {
+            if (!o.contains("foglio") || !o.contains("y")) refuse("Una serie nuova ha bisogno di foglio e y.");
+            // the first colour that no other series has
+            for (int k = 0; k < 10; ++k) {
+                s.color = seriesColor(k);
+                if (std::none_of(L.series.begin(), L.series.end(), [&](const SeriesSpec& x) { return x.color == s.color; })) break;
+            }
+        }
+        if (o.contains("foglio") || o.contains("x") || o.contains("y") || o.contains("errore")) {
+            const Worksheet* w = o.contains("foglio") ? sheet(o["foglio"].toString()) : p_->sheet(s.sheet);
+            if (!w) refuse("Il foglio della serie non c'è più: indicane uno.");
+            auto id = [&](const QString& n) { return w->columns[static_cast<size_t>(column(*w, n))].id; };
+            if (o.contains("foglio") && w->id != s.sheet && !o.contains("y")) refuse("Con un altro foglio serve anche y.");
+            s.sheet = w->id;
+            if (o.contains("y")) {
+                s.yCol = id(o["y"].toString());
+                const int x = w->xFor(w->indexOf(s.yCol));
+                if (!o.contains("x")) s.xCol = x >= 0 ? w->columns[static_cast<size_t>(x)].id : 0;
+            }
+            if (o.contains("x")) s.xCol = o["x"].toString().isEmpty() ? 0 : id(o["x"].toString());
+            if (o.contains("errore")) s.errCol = o["errore"].toString().isEmpty() ? 0 : id(o["errore"].toString());
+        }
+        auto pick = [](const QJsonValue& v, const QStringList& all, const char* what) {
+            const auto k = all.indexOf(v.toString());
+            if (k < 0) refuse(QString::fromUtf8(what) + " sconosciuto: " + v.toString());
+            return static_cast<int>(k);
+        };
+        if (o.contains("nome")) s.name = o["nome"].toString();
+        if (o.contains("stile")) s.style = static_cast<SeriesStyle>(pick(o["stile"], {"linea", "simboli", "linea_simboli", "colonne"}, "Stile"));
+        if (o.contains("simbolo"))
+            s.symbol = static_cast<SymbolShape>(pick(o["simbolo"], {"cerchio", "quadrato", "triangolo", "rombo", "croce", "piu", "cerchio_vuoto", "quadrato_vuoto", "triangolo_vuoto", "rombo_vuoto"}, "Simbolo"));
+        if (o.contains("colore")) {
+            const QColor c = QColor::fromString(o["colore"].toString());
+            if (!c.isValid()) refuse("Colore non valido: " + o["colore"].toString());
+            s.color = c;
+        }
+        if (o.contains("spessore")) s.width = std::clamp(o["spessore"].toDouble(), 0.1, 20.0);
+        if (o.contains("grandezza_simbolo")) s.symbolSize = std::clamp(o["grandezza_simbolo"].toDouble(), 1.0, 40.0);
+        if (o.contains("asse_destro")) s.y2 = o["asse_destro"].toBool();
+        if (o.contains("in_legenda")) s.inLegend = o["in_legenda"].toBool();
+        if (isNew) L.series.append(made);
+    }
+    void look(GraphSpec& g, LayerSpec& L) const {
+        // the last first: the numbers of the others do not change
+        QList<int> gone;
+        for (const auto& v : a_["togli_serie"].toArray()) gone << v.toInt();
+        for (const auto& v : a_["serie"].toArray())
+            if (v.toObject().contains("indice")) series(L, v.toObject());
+        std::sort(gone.begin(), gone.end(), std::greater<int>());
+        gone.erase(std::unique(gone.begin(), gone.end()), gone.end());
+        for (int k : gone) {
+            if (k < 1 || k > L.series.size()) refuse("Non c'è la serie " + QString::number(k) + ".");
+            L.removeSeries(k - 1);
+        }
+        for (const auto& v : a_["serie"].toArray())
+            if (!v.toObject().contains("indice")) series(L, v.toObject());
+        if (a_.contains("titolo")) L.title = text("titolo");
+        axis(L.x, a_["x"].toObject());
+        axis(L.y, a_["y"].toObject());
+        axis(L.y2, a_["y_destro"].toObject());
+        if (a_.contains("legenda")) L.legend = a_["legenda"].toBool();
+        if (a_.contains("griglia")) L.grid = a_["griglia"].toBool();
+        if (a_.contains("stessa_scala")) L.equalAspect = a_["stessa_scala"].toBool();
+        if (a_.contains("circuito")) {
+            if (!text("circuito").isEmpty() && !circuitSize(text("circuito")).isValid()) refuse("Il circuito non è scritto bene: " + text("circuito"));
+            L.circuit = text("circuito");
+        }
+        if (a_.contains("dimensione")) {
+            g.sizeMode = text("dimensione") == "doppia" ? GraphSize::DoubleColumn : GraphSize::SingleColumn;
+            g.size = presetSize(g.sizeMode);
+        }
+    }
+    static QJsonObject described(const Project& p, const GraphSpec& g) {
+        QJsonArray layers;
+        static const char* styles[] = {"linea", "simboli", "linea_simboli", "colonne"};
+        for (const LayerSpec& L : g.layers) {
+            QJsonArray all;
+            for (int k = 0; k < L.series.size(); ++k) {
+                const SeriesSpec& s = L.series[k];
+                QJsonObject o{{"indice", k + 1}, {"stile", styles[static_cast<int>(s.style)]}, {"colore", s.color.name()}};
+                if (!s.name.isEmpty()) o["nome"] = s.name;
+                if (const Worksheet* w = p.sheet(s.sheet)) {
+                    o["foglio"] = qs(w->name);
+                    if (const Column* c = w->byId(s.xCol)) o["x"] = qs(c->name);
+                    if (const Column* c = w->byId(s.yCol)) o["y"] = qs(c->name);
+                }
+                if (s.y2) o["asse_destro"] = true;
+                all.append(o);
+            }
+            QJsonObject l{{"serie", all}};
+            if (!L.title.isEmpty()) l["titolo"] = L.title;
+            for (int k = 0; k < 3; ++k) {
+                if (k == 2 && !L.hasY2()) break;
+                const AxisSpec* x = k == 0 ? &L.x : k == 1 ? &L.y : &L.y2;
+                QJsonObject o;
+                if (!x->title.isEmpty()) o["titolo"] = x->title;
+                if (x->log) o["log"] = true;
+                if (!x->autoRange) o["min"] = x->min, o["max"] = x->max;
+                if (!o.isEmpty()) l[k == 0 ? "x" : k == 1 ? "y" : "y_destro"] = o;
+            }
+            if (!L.circuit.isEmpty()) l["circuito"] = L.circuit;
+            layers.append(l);
+        }
+        QJsonObject o{{"grafico", g.name}, {"riquadri", layers}};
+        if (const QStringList mixed = p.mixedUnits(g); !mixed.isEmpty()) o["attenzione"] = mixed.join("; ");
+        return o;
+    }
+
+    // ---- analyses
+    QJsonObject described(const AnalysisSpec& s) const {
+        QJsonObject o{{"analisi", s.name}, {"tipo", s.kind == "eis" ? "impedenza" : s.kind == "volt" ? "voltammetria" : s.kind == "chrom" ? "cromatografia" : "tabella cromatografia"}};
+        if (const Worksheet* w = p_->sheet(s.state["sheet"].toString().toULongLong())) o["foglio"] = qs(w->name);
+        if (s.kind == "eis" && !s.state["circuit"].toString().isEmpty()) o["circuito"] = s.state["circuit"].toString();
+        if (!batch::hasResult(*p_, s)) return o;
+        std::unique_ptr<QWidget> widget(mw_.makeView(s.kind, s.state["sheet"].toString().toULongLong()));
+        if (auto* view = dynamic_cast<AnalysisView*>(widget.get())) {
+            view->restore(s.state);
+            QJsonArray all;
+            for (const AnalysisResult& r : view->results()) {
+                QJsonObject x{{"nome", r.name}, {"valore", numberJson(r.value)}};
+                if (!r.unit.isEmpty()) x["unita"] = r.unit;
+                if (std::isfinite(r.error)) x["errore"] = r.error;
+                all.append(x);
+            }
+            o["risultati"] = all;
+        }
+        return o;
+    }
+    // A new analysis, calculated; if it cannot be, nothing is left in the project.
+    Reply analyse(const QString& kind, const QString& base, const Worksheet& w, const std::function<void(QJsonObject&)>& choose, bool guess = false) {
+        std::unique_ptr<QWidget> widget(mw_.makeView(kind, w.id));
+        auto* view = dynamic_cast<AnalysisView*>(widget.get());
+        QJsonObject o = view->state();
+        choose(o);
+        if (guess) {
+            // the circuit first: its parameters are guessed on the data, then come those given
+            if (auto* e = qobject_cast<EisWindow*>(widget.get())) {
+                view->restore(o);
+                e->guess();
+                QJsonObject g = view->state();
+                QJsonArray ps;
+                for (const auto& v : g["parameters"].toArray()) {
+                    QJsonObject q = v.toObject();
+                    const QString n = q["name"].toString();
+                    if (const QJsonObject given = a_["iniziali"].toObject(); given.contains(n)) q["value"] = given[n];
+                    q["fixed"] = a_["fissi"].toArray().contains(n);
+                    ps.append(q);
+                }
+                g["parameters"] = ps;
+                o = g;
+            }
+        }
+        view->restore(o);
+        QString err;
+        if (!view->run([](int, int) {
+                QApplication::processEvents(QEventLoop::ExcludeUserInputEvents);  // the window stays alive
+                return true;
+            }, &err)) refuse(err.isEmpty() ? QString("Analisi non riuscita.") : err);
+        AnalysisSpec* made = p_->addAnalysis(kind, base + " " + qs(w.name));
+        made->state = view->state();
+        const quint64 id = made->id;
+        widget.reset();
+        mw_.openAnalysis(id);
+        QJsonObject out = described(*p_->analysis(id));
+        if (!err.isEmpty()) out["attenzione"] = err;
+        return json(out);
+    }
+
+    static Reply json(const QJsonObject& o) { return {QString::fromUtf8(QJsonDocument(o).toJson(QJsonDocument::Compact)), {}, false}; }
+    QStringList list(const char* key) const {
+        QStringList out;
+        for (const auto& v : a_[key].toArray()) out << v.toString();
+        return out;
+    }
+    static QString idOf(const Worksheet& w, const QString& name) { return QString::number(w.columns[static_cast<size_t>(column(w, name))].id); }
+
+    double real(const char* key, double otherwise) const { return a_[key].toDouble(otherwise); }
+    // column by name, -1 if the argument is missing
+    int optional(const Worksheet& w, const char* key) const { return text(key).isEmpty() ? -1 : column(w, text(key)); }
+    QVector<analysis::CurveRef> curves(bool needValue) const {
+        QVector<analysis::CurveRef> out;
+        for (const auto& v : a_["curve"].toArray()) {
+            const QJsonObject o = v.toObject();
+            const Worksheet* w = sheet(o["foglio"].toString());
+            const int y = column(*w, o["y"].toString()), x = w->xFor(y);
+            const Column& c = w->columns[static_cast<size_t>(y)];
+            if (x < 0 || x == y) refuse("«" + qs(c.displayName()) + "» non ha una colonna X.");
+            if (needValue && o["valore"].toDouble() <= 0) refuse("Manca il valore di «" + qs(c.displayName()) + "».");
+            out.append({w->id, x, y, o["valore"].toDouble(), qs(c.comment.empty() ? c.displayName() : c.comment)});
+        }
+        return out;
+    }
+    void range(const char* key, double& lo, double& hi) const {
+        if (!a_.contains(key)) return;
+        const QJsonArray v = a_[key].toArray();
+        if (v.size() != 2) refuse(QString(key) + ": servono due potenziali.");
+        lo = std::min(v[0].toDouble(), v[1].toDouble());
+        hi = std::max(v[0].toDouble(), v[1].toDouble());
+    }
+    Reply done(const analysis::Done& d) const {
+        QJsonArray values, sheets, graphs;
+        for (const AnalysisResult& r : d.values) {
+            QJsonObject x{{"nome", r.name}, {"valore", numberJson(r.value)}};
+            if (!r.unit.isEmpty()) x["unita"] = r.unit;
+            if (std::isfinite(r.error)) x["errore"] = r.error;
+            values.append(x);
+        }
+        for (quint64 id : d.sheets) sheets.append(described(*p_->sheet(id)));
+        for (quint64 id : d.graphs) graphs.append(p_->graph(id)->name);
+        QJsonObject o{{"risultati", values}, {"fogli", sheets}, {"grafici", graphs}};
+        if (!d.notes.isEmpty()) o["note"] = d.notes.join("\n");
+        return json(o);
+    }
+
+    Reply project() const;
+    Reply readSheet() const;
+    Reply picture() const;
+    Reply reference() const;
+    Reply fit() const;
+    Reply import();
+};
+
+Reply Runner::project() const {
+    QJsonArray sheets, graphs, analyses, constants, notes, layouts;
+    for (const auto& s : p_->sheets) sheets.append(described(*s));
+    for (const auto& g : p_->graphs) graphs.append(described(*p_, *g));
+    for (const auto& x : p_->analyses) analyses.append(described(*x));
+    for (const auto& c : p_->constants())
+        if (!c.name.empty()) constants.append(QJsonObject{{"nome", "$" + qs(c.name)}, {"valore", qs(c.text)}, {"unita", qs(c.unit)}});
+    for (const auto& n : p_->notes) notes.append(n->name);
+    for (const auto& l : p_->layouts) layouts.append(l->name);
+    return json({{"file", p_->filePath.isEmpty() ? QJsonValue() : QJsonValue(p_->filePath)},
+                 {"da_salvare", p_->isModified()},
+                 {"fogli", sheets},
+                 {"grafici", graphs},
+                 {"analisi", analyses},
+                 {"costanti", constants},
+                 {"note", notes},
+                 {"layout", layouts}});
+}
+
+Reply Runner::readSheet() const {
+    const Worksheet& w = *sheet(text("foglio"));
+    QList<int> cols;
+    for (const QString& n : list("colonne")) cols << column(w, n);
+    if (cols.isEmpty())
+        for (int k = 0; k < static_cast<int>(w.columns.size()); ++k) cols << k;
+    const int rows = static_cast<int>(w.rowCount()), from = std::max(1, a_["da_riga"].toInt(1));
+    const int to = std::min({rows, a_["a_riga"].toInt(rows), from + 1999});
+    QJsonArray out;
+    for (int k : cols) {
+        const Column& c = w.columns[static_cast<size_t>(k)];
+        QJsonObject o = described(c);
+        QJsonArray v;
+        for (int r = from - 1; r < to; ++r) {
+            const size_t i = static_cast<size_t>(r);
+            if (c.kind == ColumnKind::Text) v.append(qs(c.textAt(i)));
+            else if (const double d = c.value(i); std::isfinite(d)) v.append(d);
+            else if (const QString t = qs(c.numberText(i, false)); !t.isEmpty()) v.append(t);  // complex, DIV/0
+            else v.append(QJsonValue());
+        }
+        o["valori"] = v;
+        if (!c.masked.empty()) {
+            QJsonArray m;
+            for (size_t r : c.masked) m.append(static_cast<int>(r) + 1);
+            o["righe_escluse"] = m;
+        }
+        out.append(o);
+    }
+    return json({{"foglio", qs(w.name)}, {"righe_totali", rows}, {"da_riga", from}, {"a_riga", to}, {"colonne", out}});
+}
+
+Reply Runner::picture() const {
+    const auto [kind, id] = item(text("nome"));
+    if (kind == 2) {
+        const GraphWindow* g = mw_.openGraph(id);
+        return {"", g->plot()->toImage(g->graph()->pageSize(), 1.5), false};
+    }
+    if (kind == 3) {
+        QWidget* w = mw_.openAnalysis(id);
+        if (!w) refuse("L'analisi non si apre.");
+        QApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+        QImage img = w->grab().toImage();
+        if (img.width() > 1400) img = img.scaledToWidth(1400, Qt::SmoothTransformation);
+        return {"", img, false};
+    }
+    if (kind == 4) {
+        LayoutView* v = mw_.openLayout(id)->view();
+        return {"", v->toImage(v->pictureSize(), 1.5), false};
+    }
+    refuse("Un'immagine si può avere di un grafico, di un'analisi o di un layout.");
+}
+
+Reply Runner::reference() const {
+    const QString what = text("argomento");
+    QStringList out;
+    if (what == "funzioni")
+        for (const auto& f : sing::functionList()) out << QString("%1: %2").arg(f.signature, f.description);
+    else if (what == "costanti")
+        for (const auto& c : sing::constantList()) out << QString("%1 = %2 %3: %4").arg(c.name, QString::number(c.value, 'g', 12), c.unit, c.description);
+    else if (what == "fit")
+        for (const auto& f : sing::stats::fitPresets()) out << QString("%1: %2").arg(f.name, f.formula);
+    else if (what == "circuiti")
+        for (const auto& c : sing::eis::presets()) out << QString("%1: %2").arg(c.name, c.circuit);
+    else refuse("Argomento sconosciuto: " + what);
+    return {out.join("\n"), {}, false};
+}
+
+Reply Runner::fit() const {
+    namespace st = sing::stats;
+    const Worksheet& w = *sheet(text("foglio"));
+    const int yc = column(w, text("y")), xc = a_.contains("x") ? column(w, text("x")) : w.xFor(yc);
+    const std::vector<double> ys = w.columns[static_cast<size_t>(yc)].kept(), xs = xc >= 0 ? w.columns[static_cast<size_t>(xc)].kept() : std::vector<double>();
+    std::vector<double> x, y;
+    for (size_t i = 0; i < ys.size(); ++i) {
+        const double v = xc < 0 ? static_cast<double>(i + 1) : i < xs.size() ? xs[i] : NAN;
+        if (std::isfinite(v) && std::isfinite(ys[i])) x.push_back(v), y.push_back(ys[i]);
+    }
+    const QString model = text("modello");
+    QJsonArray ps;
+    auto add = [&ps](const QString& n, double v, double e) { ps.append(QJsonObject{{"nome", n}, {"valore", numberJson(v)}, {"errore", numberJson(e)}}); };
+    QJsonObject out{{"x", xc >= 0 ? qs(w.columns[static_cast<size_t>(xc)].axisLabel()) : QString("riga")}, {"y", qs(w.columns[static_cast<size_t>(yc)].axisLabel())}, {"punti", static_cast<int>(x.size())}};
+    if (model == "lineare") {
+        const auto r = st::linearRegression(x, y, nullptr, a_["per_origine"].toBool());
+        out["formula"] = "y = pendenza*x + intercetta";
+        add("pendenza", r.slope, r.seSlope);
+        add("intercetta", r.intercept, r.seIntercept);
+        out["r2"] = numberJson(r.r2);
+    } else if (model == "polinomio") {
+        const auto r = st::polynomialRegression(x, y, std::clamp(a_["grado"].toInt(2), 1, 12));
+        for (size_t k = 0; k < r.coeffs.size(); ++k) add("c" + QString::number(k), r.coeffs[k], r.se[k]);
+        out["formula"] = "y = c0 + c1*x + c2*x^2 …";
+        out["r2"] = numberJson(r.r2);
+    } else {
+        std::string formula = ss(model);
+        std::vector<double> init;
+        for (const auto& f : st::fitPresets())
+            if (model.compare(QString::fromUtf8(f.name), Qt::CaseInsensitive) == 0) {
+                formula = f.formula;
+                init = f.guess(x, y);
+            }
+        std::string err;
+        const auto names = st::formulaParameters(formula, &err);
+        if (!err.empty()) refuse(qs(err));
+        const QJsonObject given = a_["iniziali"].toObject();
+        const bool guessed = init.size() == names.size();
+        init.resize(names.size(), 1);
+        for (size_t k = 0; k < names.size(); ++k) {
+            if (given.contains(qs(names[k]))) init[k] = given[qs(names[k])].toDouble();
+            else if (!guessed) refuse("Manca il valore iniziale di " + qs(names[k]) + ".");
+        }
+        const auto r = st::fitUserFunction(formula, names, init, x, y);
+        out["formula"] = "y = " + qs(formula);
+        for (size_t k = 0; k < r.names.size(); ++k) add(qs(r.names[k]), r.values[k], r.stderr_[k]);
+        out["r2"] = numberJson(r.r2);
+        out["chi2_ridotto"] = numberJson(r.chi2Reduced);
+        if (!r.success) out["attenzione"] = qs(r.message);
+    }
+    out["parametri"] = ps;
+    return json(out);
+}
+
+Reply Runner::import() {
+    const QFileInfo f(text("percorso"));
+    if (!f.isAbsolute() || !f.isFile()) refuse("Il file non c'è, o il percorso non è assoluto: " + text("percorso"));
+    ImportDialog dlg(f.absoluteFilePath());  // never shown: its automatic choices
+    QString err;
+    if (!dlg.choose(text("foglio_del_file"), text("decimale"), a_["salta_righe"].toInt(), &err)) refuse(err);
+    Worksheet* w = mw_.addImported(f.absoluteFilePath(), dlg.imported());
+    mw_.openSheet(w->id);
+    return json(described(*w));
+}
+
+Reply Runner::run(const QString& name) {
+    emit p_->aboutToWrite();  // the open analyses put their state in the project
+    if (name == "progetto") return project();
+    if (name == "leggi_foglio") return readSheet();
+    if (name == "immagine") return picture();
+    if (name == "riferimento") return reference();
+    if (name == "fit") return fit();
+    if (name == "importa_dati") return import();
+    if (name == "leggi_nota") {
+        const auto [kind, id] = item(text("nota"));
+        if (kind != 5) refuse("Non è una nota.");
+        return {p_->note(id)->text, {}, false};
+    }
+    if (name == "statistica") {
+        const Worksheet& w = *sheet(text("foglio"));
+        const Column& c = w.columns[static_cast<size_t>(column(w, text("colonna")))];
+        const auto d = sing::stats::describe(c.kept());
+        return json({{"colonna", qs(c.axisLabel())}, {"n", d.n}, {"mancanti", d.missing}, {"media", numberJson(d.mean)}, {"deviazione_standard", numberJson(d.sd)},
+                     {"errore_standard", numberJson(d.sem)}, {"minimo", numberJson(d.min)}, {"q1", numberJson(d.q1)}, {"mediana", numberJson(d.median)},
+                     {"q3", numberJson(d.q3)}, {"massimo", numberJson(d.max)}, {"somma", numberJson(d.sum)}});
+    }
+
+    // ---------------------------------------------------------------- sheets
+    if (name == "crea_foglio") {
+        Worksheet made;
+        append(made, a_["colonne"].toArray());  // an error leaves nothing behind
+        Worksheet* w = p_->addSheet(text("nome"));
+        p_->beginEdit(w->id);
+        w->columns = made.columns;
+        p_->endEdit(w->id);
+        mw_.openSheet(w->id);
+        return json(described(*w));
+    }
+    if (name == "aggiungi_colonne" || name == "modifica_colonna" || name == "elimina_colonne") {
+        Worksheet* w = sheet(text("foglio"), true);
+        Worksheet copy = *w;
+        if (name == "aggiungi_colonne") append(copy, a_["colonne"].toArray());
+        else if (name == "modifica_colonna") {
+            const int from = a_["da_riga"].toInt(1);
+            if (from < 1 || from > static_cast<int>(copy.rowCount()) + 1) refuse("da_riga è fuori dal foglio.");
+            apply(copy.columns[static_cast<size_t>(column(copy, text("colonna")))], a_, static_cast<size_t>(from - 1), !a_.contains("da_riga"));
+        } else {
+            std::set<int, std::greater<int>> gone;
+            for (const QString& n : list("colonne")) gone.insert(column(copy, n));
+            for (int k : gone) copy.columns.erase(copy.columns.begin() + k);
+        }
+        p_->beginEdit(w->id);
+        w->columns = copy.columns;
+        p_->endEdit(w->id);
+        return json(described(*w));
+    }
+    if (name == "costante") {
+        switch (p_->addConstant(text("nome"), a_["valore"].toDouble(), text("unita"))) {
+            case Project::Added::Yes: return {"Aggiunta: $" + text("nome"), {}, false};
+            case Project::Added::Same: return {"C'era già, con lo stesso valore.", {}, false};
+            case Project::Added::Other: refuse("C'è già una costante con questo nome e un altro valore: non l'ho cambiata.");
+            case Project::Added::Refused: refuse("Nome non accettato: è già usato da una colonna, una funzione o una costante fondamentale.");
+        }
+    }
+
+    // ---------------------------------------------------------------- graphs
+    if (name == "crea_grafico") {
+        GraphSpec made;
+        look(made, made.layers[0]);
+        if (made.layers[0].series.isEmpty()) refuse("Serve almeno una serie.");
+        GraphSpec* g = p_->addGraph(text("nome").isEmpty() ? tx("Grafico") : text("nome"));
+        made.id = g->id;
+        made.name = g->name;
+        *g = made;
+        p_->notifyGraph(g->id);
+        mw_.openGraph(g->id);
+        return json(described(*p_, *g));
+    }
+    if (name == "modifica_grafico") {
+        GraphSpec* g = graph(text("grafico"));
+        GraphSpec copy = *g;
+        const int k = a_["riquadro"].toInt(1);
+        if (k < 1 || k > copy.layers.size()) refuse("Il grafico non ha il riquadro " + QString::number(k) + ".");
+        look(copy, copy.layers[k - 1]);
+        p_->trackGraph(g->id);
+        *g = copy;
+        p_->notifyGraph(g->id);
+        return json(described(*p_, *g));
+    }
+    if (name == "grafico_impedenza") {
+        const auto all = impedance::spectra(*p_);
+        const QStringList names = list("spettri");
+        QVector<impedance::Spectrum> chosen;
+        for (const auto& s : all)
+            if (names.isEmpty() ? s.analysis : names.contains(s.name) || names.contains(s.from.section(':', 0, 0))) chosen << s;
+        if (chosen.isEmpty()) {
+            QStringList there;
+            for (const auto& s : all) there << s.name;
+            refuse("Nessuno spettro trovato. Ci sono: " + (there.isEmpty() ? QString("nessuno") : there.join(", ")) + ".");
+        }
+        if (!text("circuito").isEmpty() && !circuitSize(text("circuito")).isValid()) refuse("Il circuito non è scritto bene: " + text("circuito"));
+        const QString kind = text("tipo");
+        const GraphWindow* w = impedance::draw(mw_, chosen, kind == "bode" ? impedance::Kind::Bode : kind == "entrambi" ? impedance::Kind::Both : impedance::Kind::Nyquist,
+                                               a_["curve_dei_fit"].toBool(true), text("circuito"));
+        return json(described(*p_, *w->graph()));
+    }
+
+    // -------------------------------------------------------------- analyses
+    if (name == "analisi_impedenza") {
+        const Worksheet& w = *sheet(text("foglio"));
+        const int f = column(w, text("frequenza")), re = column(w, text("z_reale")), im = column(w, text("z_immaginaria"));
+        if (const auto d = impedance::read(w, f, re, im, 0); !d.error.isEmpty()) refuse(d.error);
+        if (!circuitSize(text("circuito")).isValid()) refuse("Il circuito non è scritto bene: " + text("circuito"));
+        return analyse("eis", tx("Impedenza"), w, [&](QJsonObject& o) {
+            o["f"] = QString::number(w.columns[static_cast<size_t>(f)].id);
+            o["re"] = QString::number(w.columns[static_cast<size_t>(re)].id);
+            o["im"] = QString::number(w.columns[static_cast<size_t>(im)].id);
+            o["circuit"] = text("circuito");
+            o["starts"] = std::clamp(a_["avvii"].toInt(1), 1, 200);
+            for (const char* k : {"stderr", "chi2r", "kk", "result", "data", "parameters"}) o.remove(k);
+        }, true);
+    }
+    if (name == "analisi_voltammetria") {
+        const Worksheet& w = *sheet(text("foglio"));
+        const QString x = idOf(w, text("potenziale")), y = idOf(w, text("corrente"));
+        const QJsonArray points = a_["punti_base"].toArray();
+        if (points.size() < 2 || points.size() > 6) refuse("I punti della linea di base devono essere da 2 a 6.");
+        return analyse("volt", tx("Voltammetria"), w, [&](QJsonObject& o) {
+            o["x"] = x;
+            o["y"] = y;
+            const Column &cx = w.columns[static_cast<size_t>(column(w, text("potenziale")))], &cy = w.columns[static_cast<size_t>(column(w, text("corrente")))];
+            o["xUnit"] = qs(cx.unit);
+            o["yUnit"] = qs(cy.unit);
+            o["rate"] = a_["velocita"];
+            o["rateUnit"] = text("unita_velocita").isEmpty() ? QString("mV/s") : text("unita_velocita");
+            o["work"] = std::max(1, a_["scansione"].toInt(1)) - 1;
+            o["background"] = std::max(0, a_["scansione_di_fondo"].toInt());
+            o["spline"] = points.size() > 2;
+            o["anchors"] = points;
+            o["computed"] = false;
+        });
+    }
+    if (name == "analisi_cromatografia") {
+        const Worksheet& w = *sheet(text("foglio"));
+        const QString x = idOf(w, text("tempo")), y = idOf(w, text("segnale"));
+        QJsonArray zones;
+        for (const auto& v : a_["picchi"].toArray()) {
+            const QJsonArray base = v.toObject()["base"].toArray();
+            if (base.size() < 2 || base.size() > 6) refuse("La base di un picco ha da 2 a 6 punti.");
+            zones.append(QJsonObject{{"base", base}, {"tops", v.toObject()["cime"].toArray()}});
+        }
+        if (zones.isEmpty()) refuse("Serve almeno un picco.");
+        quint64 calibration = 0;
+        for (const auto& c : p_->calibrations)
+            if (c.name == text("taratura")) calibration = c.id;
+        if (!text("taratura").isEmpty() && !calibration) refuse("Non c'è la taratura «" + text("taratura") + "».");
+        return analyse("chrom", tx("Cromatografia"), w, [&](QJsonObject& o) {
+            o["x"] = x;
+            o["y"] = y;
+            o["xUnit"] = qs(w.columns[static_cast<size_t>(column(w, text("tempo")))].unit);
+            o["yUnit"] = qs(w.columns[static_cast<size_t>(column(w, text("segnale")))].unit);
+            o["zones"] = zones;
+            o["method"] = std::max(0, static_cast<int>(QStringList{"integrazione", "gaussiane", "emg"}.indexOf(text("metodo"))));
+            o["calibration"] = QString::number(calibration);
+        });
+    }
+    if (name == "batteria") {
+        const Worksheet& w = *sheet(text("foglio"));
+        analysis::BatteryChoices c;
+        c.sheet = w.id;
+        c.t = column(w, text("tempo"));
+        c.i = column(w, text("corrente"));
+        c.v = optional(w, "potenziale");
+        c.cycle = optional(w, "ciclo");
+        c.mass = real("massa_mg", 0) * 1e-3;
+        c.options.chargePositive = !a_["carica_negativa"].toBool();
+        c.options.halfCell = a_["anodo"].toBool();
+        c.options.reference = a_["ciclo_riferimento"].toInt(1);
+        c.curves = a_.contains("cicli") ? text("cicli") : QString("1, 2, ultimo");
+        c.step = real("passo_mV", 5);
+        c.smooth = std::clamp(a_["lisciatura"].toInt(1), 1, 101);
+        return done(analysis::battery(mw_, c));
+    }
+    if (name == "correggi_ir") {
+        const Worksheet& w = *sheet(text("foglio"), true);
+        return done(analysis::ohmicDrop(mw_, {w.id, column(w, text("corrente")), real("resistenza", 0), std::clamp(real("percentuale", 85), 0.0, 100.0), real("area_cm2", 0)}));
+    }
+    if (name == "koutecky_levich") {
+        std::vector<double> at;
+        for (const auto& v : a_["potenziali"].toArray()) at.push_back(v.toDouble());
+        return done(analysis::koutecky(mw_, {curves(true), at, real("area_cm2", 0), {real("D_cm2_s", 1.9e-5) * 1e-4, real("viscosita_cm2_s", 0.01) * 1e-4, real("concentrazione_mM", 1.2)}}));
+    }
+    if (name == "mott_schottky") {
+        const Worksheet& w = *sheet(text("foglio"));
+        const int y = column(w, text("colonna"));
+        const bool z = a_.contains("frequenza_Hz");
+        return done(analysis::mottSchottky(mw_, {w.id, column(w, text("potenziale")), y, z, real("frequenza_Hz", 0), real("area_cm2", 0), real("epsilon", 0), real("temperatura_C", 25), real("da_V", 0), real("a_V", 0)}));
+    }
+    if (name == "doppio_strato") return done(analysis::doubleLayer(mw_, {curves(true), real("potenziale_V", 0), real("capacita_specifica", 40), real("area_cm2", 0)}));
+    if (name == "randles_sevcik") {
+        analysis::RandlesChoices c;
+        c.curves = curves(true);
+        c.n = real("n", 1);
+        c.area = real("area_cm2", 0);
+        c.conc = real("concentrazione_mM", 0);
+        c.celsius = real("temperatura_C", 25);
+        c.reversible = !a_["irreversibile"].toBool();
+        c.alpha = real("alfa", 0.5);
+        range("base_anodica", c.anodic.baseLo, c.anodic.baseHi);
+        range("base_catodica", c.cathodic.baseLo, c.cathodic.baseHi);
+        range("cerca_fra", c.anodic.lo, c.anodic.hi);
+        range("cerca_fra", c.cathodic.lo, c.cathodic.hi);
+        return done(analysis::randles(mw_, c));
+    }
+    if (name == "confronta_modelli") {
+        const Worksheet& w = *sheet(text("foglio"));
+        return done(analysis::compare(mw_, {w.id, column(w, text("y")), list("modelli")}));
+    }
+    if (name == "fit_globale") {
+        analysis::GlobalChoices c;
+        c.curves = curves(false);
+        c.formula = text("formula");
+        const QJsonObject init = a_["iniziali"].toObject();
+        for (auto it = init.begin(); it != init.end(); ++it) c.init[it.key()] = it->toDouble();
+        c.shared = list("comuni");
+        c.fixed = list("fissi");
+        c.guess = init.isEmpty();
+        c.evenly = a_["peso_uguale"].toBool();
+        return done(analysis::globalFit(mw_, c));
+    }
+    if (name == "ripeti_analisi") {
+        const AnalysisSpec* s = analysis(text("analisi"));
+        if (!batch::hasResult(*p_, *s)) refuse("L'analisi non ha ancora un risultato.");
+        QVector<quint64> sheets;
+        for (const QString& n : list("fogli")) {
+            const Worksheet* w = sheet(n);
+            const auto m = batch::match(*p_, *s, *w);
+            if (!m.ok) refuse("«" + n + "»: " + m.why);
+            sheets << w->id;
+        }
+        const quint64 id = s->id;
+        const auto o = batch::repeat(mw_, id, sheets, a_["stima_da_capo"].toBool());
+        if (o.analyses.isEmpty()) refuse("Analisi interrotte dall'utente.");
+        const Worksheet* t = batch::summary(mw_, QVector<quint64>{id} + o.analyses, o.notes);
+        QJsonObject notes;
+        for (auto it = o.notes.begin(); it != o.notes.end(); ++it) notes[p_->analysis(it.key())->name] = it.value();
+        return json({{"analisi", static_cast<int>(o.analyses.size())}, {"da_controllare", notes}, {"tabella", t ? described(*t) : QJsonObject()}});
+    }
+    if (name == "tabella_riassuntiva") {
+        QVector<quint64> ids;
+        QString kind;
+        for (const QString& n : list("analisi")) {
+            const AnalysisSpec* s = analysis(n);
+            if (!kind.isEmpty() && s->kind != kind) refuse("Le analisi devono essere dello stesso tipo.");
+            kind = s->kind;
+            ids << s->id;
+        }
+        const Worksheet* t = batch::summary(mw_, ids);
+        if (!t) refuse("Nessuna di queste analisi ha un risultato.");
+        return json(described(*t));
+    }
+
+    // ----------------------------------------------------------- the project
+    if (name == "scrivi_nota") {
+        for (const auto& n : p_->notes)
+            if (n->name == text("nota")) {
+                mw_.setNote(n->id, text("testo"));
+                return {"Nota cambiata.", {}, false};
+            }
+        const quint64 id = p_->addNote()->id;
+        p_->rename(id, text("nota"));
+        mw_.setNote(id, text("testo"));
+        mw_.openNote(id);
+        return {"Nota creata: " + p_->note(id)->name, {}, false};
+    }
+    if (name == "rinomina") {
+        if (!p_->rename(item(text("nome")).second, text("nuovo_nome"))) refuse("Nome vuoto o già usato.");
+        return {"Fatto.", {}, false};
+    }
+    if (name == "elimina") {
+        const auto [kind, id] = item(text("nome"));
+        mw_.remove(kind, id);
+        return {"Eliminato.", {}, false};
+    }
+    if (name == "annulla") {
+        const auto [kind, id] = item(text("nome"));
+        if (kind > 2) refuse("Si annullano solo le modifiche di fogli e grafici.");
+        if (!(kind == 1 ? p_->undo(id) : p_->undoGraph(id))) refuse("Niente da annullare.");
+        return {"Annullato.", {}, false};
+    }
+
+    // ------------------------------------------------------------------ disk
+    if (name == "salva_progetto") {
+        const QString path = a_.contains("percorso") ? outPath({"sgp"}) : p_->filePath;
+        if (path.isEmpty()) refuse("Il progetto non ha ancora un file: indica un percorso.");
+        QString err;
+        if (!mw_.saveTo(path, &err)) refuse(err);
+        return {"Salvato in " + path, {}, false};
+    }
+    if (name == "esporta_grafico") {
+        const auto [kind, id] = item(text("nome"));
+        const QString path = outPath({"png", "jpg", "jpeg", "svg", "pdf"});
+        const double dpi = std::clamp(a_["dpi"].toDouble(300), 50.0, 1200.0);
+        Picture* pic = kind == 2 ? static_cast<Picture*>(mw_.openGraph(id)->plot()) : kind == 4 ? static_cast<Picture*>(mw_.openLayout(id)->view()) : nullptr;
+        if (!pic) refuse("Si esporta l'immagine di un grafico o di un layout.");
+        QString err;
+        if (!pic->exportTo(path, pic->pictureSize(), dpi, &err)) refuse(err.isEmpty() ? "Impossibile scrivere " + path : err);
+        return {"Esportato in " + path, {}, false};
+    }
+    if (name == "esporta_foglio") {
+        const Worksheet* w = sheet(text("foglio"));
+        const QString path = outPath({"txt", "csv"});
+        QString err;
+        if (!WorksheetWindow::writeText(*w, path, &err)) refuse(err);
+        return {"Esportato in " + path, {}, false};
+    }
+    refuse("Strumento sconosciuto: " + name);
+}
+
+}  // namespace
+
+Reply run(MainWindow& mw, const QString& name, const QJsonObject& args) {
+    // the arguments that a tool cannot do without
+    const Tool* t = tool(name);
+    if (!t) return {"Strumento sconosciuto: " + name, {}, true};
+    for (const auto& k : QJsonDocument::fromJson(t->schema).object()["required"].toArray())
+        if (!args.contains(k.toString())) return {"Manca l'argomento «" + k.toString() + "».", {}, true};
+    try {
+        // refused names of constants are told here, not in a box that waits for the user
+        const auto quiet = mw.quietly();
+        Reply r = Runner(mw, args).run(name);
+        if (!quiet->isEmpty()) r.text += "\n" + quiet->join("\n");
+        return r;
+    } catch (const Refused& r) {
+        return {r.why, {}, true};
+    } catch (const std::exception& e) {
+        return {QString::fromUtf8(e.what()), {}, true};
+    }
+}
+
+}  // namespace mcp

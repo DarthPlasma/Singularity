@@ -47,7 +47,9 @@
 #include "app/Lang.h"
 #include "app/Report.h"
 #include "app/Settings.h"
+#include "app/Workbook.h"
 #include "app/Dialogs.h"
+#include "app/Mcp.h"
 #include "app/Calculator.h"
 #include "app/Batch.h"
 #include "app/GraphWindow.h"
@@ -109,6 +111,7 @@ MainWindow::MainWindow() {
     connect(project_, &Project::structureChanged, this, &MainWindow::refreshTree);
     connect(project_, &Project::notice, this, &MainWindow::status);
     connect(project_, &Project::conflict, this, [this](const QString& t) {
+        if (auto list = quiet_.lock()) return void(list->append(t));
         auto* box = new QMessageBox(QMessageBox::Warning, tx("Nome rifiutato"), t, QMessageBox::Ok, this);
         box->setAttribute(Qt::WA_DeleteOnClose);
         box->open();  // the cell editor is still closing
@@ -362,6 +365,8 @@ void MainWindow::buildMenus() {
     analysis::buildMenus(*this, menuBar());
 
     buildSettingsMenu();
+    mcp_ = new mcp::Server(this);
+    mcp_->buildMenu(menuBar()->addMenu("MCP"));
 
     QMenu* win = menuBar()->addMenu(tx("Fi&nestra"));
     win->addAction(tx("Affianca"), mdi_, &QMdiArea::tileSubWindows);
@@ -820,15 +825,39 @@ void MainWindow::treeMenu(const QPoint& pos) {
     });
     m.addAction(tx("Elimina"), this, [=, this] {
         if (QMessageBox::question(this, tx("Elimina"), tx("Eliminare «") + it->text(0) + "»?") != QMessageBox::Yes) return;
-        if (QMdiSubWindow* w = windows_.value(id)) w->close();
-        if (kind == 1) project_->removeSheet(id);
-        else if (kind == 2) project_->removeGraph(id);
-        else if (kind == 3) project_->removeAnalysis(id);
-        else if (kind == 4) project_->removeLayout(id);
-        else if (kind == 5) project_->removeNote(id);
-        else project_->removePreset(id);
+        remove(kind, id);
     });
     m.exec(tree_->viewport()->mapToGlobal(pos));
+}
+
+void MainWindow::remove(int kind, quint64 id) {
+    if (QMdiSubWindow* w = windows_.value(id)) w->close();
+    if (kind == 1) project_->removeSheet(id);
+    else if (kind == 2) project_->removeGraph(id);
+    else if (kind == 3) project_->removeAnalysis(id);
+    else if (kind == 4) project_->removeLayout(id);
+    else if (kind == 5) project_->removeNote(id);
+    else project_->removePreset(id);
+}
+
+void MainWindow::setNote(quint64 id, const QString& text) {
+    NoteSpec* n = project_->note(id);
+    if (!n) return;
+    if (QMdiSubWindow* w = windows_.value(id))
+        if (auto* open = qobject_cast<NoteWindow*>(w->widget())) {
+            // as if typed: it can be undone there
+            QTextCursor c(open->document());
+            c.select(QTextCursor::Document);
+            c.insertText(text);
+        }
+    n->text = text;
+    project_->setModified();
+}
+
+std::shared_ptr<QStringList> MainWindow::quietly() {
+    auto list = std::make_shared<QStringList>();
+    quiet_ = list;
+    return list;
 }
 
 // ------------------------------------------------------------------ files
@@ -859,10 +888,15 @@ bool MainWindow::save(bool as) {
         st.setValue("projectDir", QFileInfo(path).absolutePath());
     }
     QString err;
-    if (!project_->save(path, &err)) {
+    if (!saveTo(path, &err)) {
         QMessageBox::warning(this, tx("Salva"), err);
         return false;
     }
+    return true;
+}
+
+bool MainWindow::saveTo(const QString& path, QString* err) {
+    if (!project_->save(path, err)) return false;
     updateTitle();
     addRecent(path);
     status(tx("Progetto salvato in ") + path);
@@ -1088,57 +1122,85 @@ void MainWindow::offerRecovery() {
 void MainWindow::importData() {
     QSettings st;
     QStringList paths = QFileDialog::getOpenFileNames(this, tx("Importa dati"), st.value("importDir").toString(),
-                                                      tx("Testo e CSV (*.txt *.csv *.dat *.tsv *.mpt *.z *.dta);;Tutti i file (*)"));
+                                                      tx("Testo, CSV ed Excel (*.txt *.csv *.dat *.tsv *.mpt *.z *.dta *.xlsx *.xlsm);;Tutti i file (*)"));
     if (paths.isEmpty()) return;
     st.setValue("importDir", QFileInfo(paths.first()).absolutePath());
     importFiles(paths);
 }
 
 int MainWindow::importFiles(const QStringList& paths) {
-    int made = 0, quiet = 0;
-    std::optional<ImportChoices> same;  // for the files after the one where they were made
-    for (int i = 0; i < paths.size(); ++i) {
+    int made = 0, quiet = 0, left = static_cast<int>(paths.size());
+    struct Job {
+        QString path;
+        int sheet = -1;  // one more sheet of a workbook already seen
+    };
+    QList<Job> jobs;
+    for (const QString& p : paths) jobs << Job{p};
+    std::optional<ImportChoices> forFiles, forSheets;
+    std::shared_ptr<Workbook> book;  // not read again for each sheet
+    auto others = [&](const QString& path, const ImportChoices& c, int done) {
+        if (!c.allSheets) return;
+        QString err;
+        book = Workbook::open(path, &err);
+        for (int k = book ? static_cast<int>(book->sheets().size()) - 1 : -1; k >= 0; --k)
+            if (k != done && sing::tableFromCells(book->cells(k), '.', 0).ok) jobs.prepend({path, k});  // not the empty ones
+        forSheets = c;
+        forSheets->allSheets = false;
+    };
+    while (!jobs.isEmpty()) {
+        const Job j = jobs.takeFirst();
+        if (j.sheet < 0) --left;
         QString why;
-        if (same) {
-            sing::ImportResult r;
-            std::vector<ColumnRole> roles;
-            if (ImportDialog::apply(paths[i], *same, r, roles, &why)) {
-                addImported(paths[i], r, roles);
+        if (const auto& same = j.sheet < 0 ? forFiles : forSheets) {
+            ImportedFile f;
+            if (ImportDialog::apply(j.path, *same, f, &why, j.sheet)) {
+                addImported(j.path, f);
                 ++made;
                 ++quiet;
+                if (j.sheet < 0) others(j.path, ImportChoices(*same), f.sheetIndex);
                 continue;
             }
         }
-        ImportDialog dlg(paths[i], this, static_cast<int>(paths.size()) - i - 1, why);
+        ImportDialog dlg(j.path, this, j.sheet < 0 ? left : -1, why, j.sheet);
         if (dlg.exec() != QDialog::Accepted) continue;
-        openSheet(addImported(paths[i], dlg.result(), dlg.roles())->id);
+        openSheet(addImported(j.path, dlg.imported())->id);
         ++made;
-        if (dlg.forAll()) same = dlg.choices();
+        const ImportChoices c = dlg.choices();
+        if (dlg.forAll()) forFiles = c;
+        others(j.path, c, c.sheetIndex);
     }
     // tens of windows would be in the way
     if (quiet) status(QString(tx("Importati %1 fogli: si aprono dal navigatore.")).arg(made));
     return made;
 }
 
-Worksheet* MainWindow::addImported(const QString& path, const sing::ImportResult& r, const std::vector<ColumnRole>& roles) {
-    Worksheet* w = project_->addSheet(QFileInfo(path).completeBaseName());
+Worksheet* MainWindow::addImported(const QString& path, const ImportedFile& f) {
+    const sing::ImportResult& r = f.table;
+    const std::vector<ColumnRole>& roles = f.roles;
+    Worksheet* w = project_->addSheet((QFileInfo(path).completeBaseName() + " " + f.sheet).trimmed());
     for (size_t k = 0; k < r.columns.size(); ++k) {
         const auto& ic = r.columns[k];
         ColumnRole role = k < roles.size() ? roles[k] : (k == 0 ? ColumnRole::X : ColumnRole::Y);
         Column& c = w->addColumn(role, ic.longName, ic.unit);
         c.unitAuto = false;
-        if (role == ColumnRole::Label) {
+        c.comment = ic.note;
+        if (!ic.text.empty()) {
+            c.role = ColumnRole::Label;
+            c.kind = sing::ColumnKind::Text;
+            c.text = ic.text;
+        } else if (role == ColumnRole::Label) {
             // labels keep the numbers as text
             c.kind = sing::ColumnKind::Text;
             for (double v : ic.data) c.text.push_back(std::isnan(v) ? "" : ss(QString::number(v, 'g', 12)));
         } else {
             c.data = ic.data;
+            while (!c.data.empty() && std::isnan(c.data.back())) c.data.pop_back();  // shorter than the others
         }
     }
     if (!r.header.empty()) {
         QStringList h;
         for (const auto& l : r.header) h << qs(l);
-        w->columns[0].comment = ss(QFileInfo(path).fileName());
+        if (w->columns[0].comment.empty()) w->columns[0].comment = ss(QFileInfo(path).fileName());
     }
     w->recalc();
     project_->setModified();

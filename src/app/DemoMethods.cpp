@@ -1,0 +1,330 @@
+// Check of the analyses on columns (--demo-methods <dir>), on made-up data
+// whose answer is known: each by its window, with a picture, then the numbers.
+#include <QAbstractButton>
+#include <QApplication>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QDir>
+#include <QMdiArea>
+#include <QMessageBox>
+#include <QPushButton>
+#include <QTableWidget>
+#include <QTimer>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <random>
+
+#include "app/Analysis.h"
+#include "app/Demo.h"
+#include "app/Electro.h"
+#include "app/Fits.h"
+#include "app/GraphWindow.h"
+#include "app/Lang.h"
+#include "app/MainWindow.h"
+#include "app/WorksheetWindow.h"
+
+using sing::ColumnRole;
+
+namespace demo {
+
+bool methods(MainWindow& mw, const QString& dir) {
+    QDir().mkpath(dir);
+    const QDir out(dir);
+    int bad = 0;
+    auto check = [&bad](bool ok, const char* what) {
+        std::printf("[demo] metodi %s: %s\n", what, ok ? "ok" : "ERRORE");
+        std::fflush(stdout);
+        bad += !ok;
+    };
+    mw.resize(1440, 900);
+    Project* p = mw.project();
+    auto* mdi = mw.findChild<QMdiArea*>();
+    auto fresh = [&] {
+        mdi->closeAllSubWindows();
+        p->clear();
+        QApplication::processEvents();
+    };
+    // the window of an analysis: a picture, OK; a box that says no is a failure
+    auto window = [&](const char* action, const char* picture, const std::function<void(QDialog*)>& change = {}) {
+        const size_t before = p->sheets.size();
+        bool refused = false, seen = false;
+        QTimer t;
+        QObject::connect(&t, &QTimer::timeout, &mw, [&] {
+            QWidget* top = QApplication::activeModalWidget();
+            if (auto* box = qobject_cast<QMessageBox*>(top)) {
+                std::printf("  %s: %s\n", action, qPrintable(box->text()));
+                refused = true;
+                box->reject();
+            } else if (auto* d = qobject_cast<QDialog*>(top)) {
+                if (refused) return d->reject();
+                if (change && !seen) change(d);
+                if (!seen) d->grab().save(out.filePath(QString("m-") + picture + "-finestra.png"));
+                seen = true;
+                if (auto* bb = d->findChild<QDialogButtonBox*>()) QTimer::singleShot(0, bb->button(QDialogButtonBox::Ok), &QAbstractButton::click);
+            }
+        });
+        t.start(60);
+        analysis::run(mw, action);
+        t.stop();
+        const bool ok = seen && !refused && (p->sheets.size() > before || !std::strcmp(action, "ohmic"));
+        check(ok, (std::string("finestra ") + action).c_str());
+        return ok;
+    };
+    auto picture = [&](quint64 graph, const char* name) {
+        GraphWindow* g = mw.openGraph(graph);
+        g->plot()->toImage(g->graph()->pageSize(), 1.5).save(out.filePath(QString("m-") + name + ".png"));
+    };
+    auto last = [&] { return p->graphs.empty() ? 0 : p->graphs.back()->id; };
+    auto value = [](const analysis::Done& d, const QString& start) {
+        for (const auto& r : d.values)
+            if (r.name.startsWith(start)) return r.value;
+        return std::nan("");
+    };
+    auto near = [](double a, double b, double rel) { return std::fabs(a - b) <= rel * std::fabs(b); };
+    auto column = [](sing::Worksheet* w, ColumnRole r, const char* name, const char* unit, const std::vector<double>& v, const char* note = "") -> sing::Column& {
+        auto& c = w->addColumn(r, name, unit);
+        c.unitAuto = false;
+        c.data = v;
+        c.comment = note;
+        return c;
+    };
+    std::mt19937 random(5);
+    std::normal_distribution<double> noise(0, 1);
+    analysis::Done d;
+
+    // ---- a cell of 10 mg: 150 mAh/g that fade 1 % a cycle, 99 % of efficiency
+    fresh();
+    sing::Worksheet* w = p->addSheet("Cella A");
+    {
+        std::vector<double> t, i, v;
+        double now = 0;  // h
+        for (int n = 0; n < 12; ++n) {
+            const double q = 1.5 * std::pow(0.99, n);  // mAh discharged
+            for (int s = 0; s < 2; ++s) {
+                const double cap = s ? q : q / 0.99, amps = 0.75, hours = cap / amps;
+                for (int k = 0; k <= 200; ++k) {
+                    const double x = s ? 1 - k / 200.0 : k / 200.0;  // state of charge
+                    t.push_back(now + hours * k / 200);
+                    i.push_back(s ? -amps : amps);
+                    v.push_back(3.4 + 0.25 * (std::tanh((x - 0.35) / 0.5) + 0.5 * std::log((x + 0.01) / (1.01 - x)) / 5) + (s ? -0.04 : 0.04));
+                }
+                now += hours;
+                for (int k = 1; k <= 3; ++k) t.push_back(now + k * 0.02), i.push_back(0), v.push_back(3.4);
+                now += 0.08;
+            }
+        }
+        column(w, ColumnRole::X, "Tempo", "h", t);
+        column(w, ColumnRole::Y, "Potenziale", "V", v);
+        column(w, ColumnRole::Y, "Corrente", "mA", i);
+        w->recalc();
+    }
+    mw.openSheet(w->id);
+    analysis::BatteryChoices b;
+    b.sheet = w->id, b.t = 0, b.v = 1, b.i = 2, b.mass = 0.010, b.curves = "1, 6-7, ultimo";
+    d = analysis::battery(mw, b);
+    check(near(value(d, tx("Capacità in scarica, ciclo %1").arg(1)), 150, 1e-6) && near(value(d, tx("Efficienza coulombica, ciclo %1").arg(1)), 99, 1e-6) &&
+              near(value(d, tx("Ritenzione al ciclo %1").arg(12)), 100 * std::pow(0.99, 11), 1e-6) && value(d, tx("Cicli")) == 12 && d.sheets.size() == 3 && d.graphs.size() == 3,
+          "batteria");
+    check(p->sheet(d.sheets[0])->columns[1].unit == "mAh/g" && p->sheet(d.sheets[1])->columns.size() == 16, "batteria: fogli");
+    picture(d.graphs[0], "batteria-cicli");
+    picture(d.graphs[1], "batteria-curve");
+    picture(d.graphs[2], "batteria-dqdv");
+    mw.openSheet(w->id);
+    window("battery", "batteria");
+
+    // ---- cyclic voltammetries: diffusion, D = 7e-6 cm2/s, 1 mM, 0.0707 cm2
+    fresh();
+    w = p->addSheet("Ferrocene");
+    for (double mv : {10., 20., 50., 100., 200.}) {
+        std::vector<double> e, i;
+        const double top = 0.4463 * 96485.33212 * 0.0707e-4 * std::sqrt(96485.33212 / (8.314462618 * 298.15) * mv * 1e-3 * 7e-10) * 1e6;  // µA, 1 mol/m3
+        for (int k = 0; k <= 1200; ++k) {
+            const bool up = k <= 600;
+            const double x = up ? k * 0.001 : 1.2 - k * 0.001, z = up ? (x - 0.33) / 0.035 : (0.27 - x) / 0.035;
+            const double shape = z < 0 ? std::exp(-z * z) : 0.35 + 0.65 * std::exp(-z * z / 2);  // a tail, as of diffusion
+            e.push_back(x);
+            i.push_back((up ? 1 : -1) * (top * shape + 0.02 * mv * 0.1) + 0.01 * noise(random));
+        }
+        const std::string note = std::to_string(static_cast<int>(mv)) + " mV/s";
+        column(w, ColumnRole::X, "E", "V", e);
+        column(w, ColumnRole::Y, "I", "µA", i, note.c_str());
+    }
+    w->recalc();
+    mw.openSheet(w->id);
+    analysis::RandlesChoices rs;
+    for (int k = 0; k < 5; ++k) rs.curves.append({w->id, 2 * k, 2 * k + 1, std::vector<double>{10, 20, 50, 100, 200}[k], {}});
+    rs.area = 0.0707, rs.anodic = {0.02, 0.12, 0, 0}, rs.cathodic = {0.5, 0.58, 0, 0};
+    d = analysis::randles(mw, rs);
+    check(near(value(d, tx("D dal picco anodico")), 7e-6, 0.03) && near(value(d, tx("D dal picco catodico")), 7e-6, 0.03) && near(value(d, tx("E½ medio")), 0.3, 0.01), "Randles-Sevcik");
+    picture(d.graphs[0], "randles");
+    mw.openSheet(w->id);
+    window("randles", "randles");
+
+    // ---- ohmic drop: 0.1 V at 10 mA with 10 Ω, all of it taken away
+    fresh();
+    w = p->addSheet("Polarizzazione");
+    {
+        std::vector<double> e, i, tafel;
+        for (int k = 0; k <= 100; ++k) i.push_back(0.1 * (k + 1)), e.push_back(1000 * (0.2 + 0.06 * std::log10(i.back())) + 10 * i.back());
+        column(w, ColumnRole::X, "E", "mV", e);
+        column(w, ColumnRole::Y, "I", "mA", i);
+        w->recalc();
+    }
+    mw.openSheet(w->id);
+    d = analysis::ohmicDrop(mw, {w->id, 1, 10, 100, 0});
+    check(w->columns.size() == 4 && w->columns[2].unit == "mV" && near(w->columns[2].data[99], 260, 1e-9) && w->columns[2].role == ColumnRole::X && w->xFor(3) == 2 && w->columns[3].data[99] == 10, "iR");
+    check(p->undo(w->id) && w->columns.size() == 2, "iR annullata");
+    window("ohmic", "ir");
+    w->columns[1].unit = "mA/cm^2";
+    w->recalc();
+    p->undo(w->id);
+    w->columns[1].unit = "mA/cm^2";
+    analysis::ohmicDrop(mw, {w->id, 1, 5, 100, 2});  // 5 Ω · 2 cm²
+    check(near(w->columns[2].data[99], 260, 1e-9), "iR con una densita'");
+
+    // ---- rotating disc: n = 3.9, jk of a Tafel line
+    fresh();
+    w = p->addSheet("RDE");
+    for (double rpm : {400., 900., 1600., 2500.}) {
+        std::vector<double> e, j;
+        const double lim = 0.62 * 3.9 * 96485.33212 * std::pow(1.9e-9, 2.0 / 3) * std::pow(1e-6, -1.0 / 6) * 1.2 * std::sqrt(2 * 3.14159265358979323846 * rpm / 60) / 10;
+        for (int k = 0; k <= 160; ++k) {
+            e.push_back(1 - k * 0.005);
+            const double jk = 3 * std::pow(10, (0.85 - e.back()) / 0.12);
+            j.push_back(-jk * lim / (jk + lim));
+        }
+        column(w, ColumnRole::X, "E", "V", e);
+        column(w, ColumnRole::Y, "j", "mA/cm^2", j, (std::to_string(static_cast<int>(rpm)) + " rpm").c_str());
+    }
+    w->recalc();
+    mw.openSheet(w->id);
+    analysis::KouteckyChoices kl;
+    for (int k = 0; k < 4; ++k) kl.curves.append({w->id, 2 * k, 2 * k + 1, std::vector<double>{400, 900, 1600, 2500}[k], {}});
+    kl.potentials = {0.8, 0.7, 0.6};
+    d = analysis::koutecky(mw, kl);
+    check(near(value(d, tx("n a %1 V").arg("0.7")), 3.9, 1e-3) && near(value(d, tx("jk a %1 V").arg("0.7")), -3 * std::pow(10, 0.15 / 0.12), 1e-2), "Koutecky-Levich");
+    picture(d.graphs[0], "koutecky");
+    mw.openSheet(w->id);
+    window("koutecky", "koutecky");
+
+    // ---- Mott-Schottky from Z'' at 1 kHz: n type, 2e18 cm-3, flat band -0.3 V, ε 10
+    fresh();
+    w = p->addSheet("ZnO");
+    {
+        std::vector<double> e, re, im;
+        for (int k = 0; k <= 40; ++k) {
+            e.push_back(-0.2 + 0.03 * k);
+            const double c2 = 2 / (10 * 8.8541878128e-12 * 1.602176634e-19 * 2e24) * (e.back() + 0.3 - 0.025693);
+            re.push_back(20 + 0.1 * noise(random));
+            im.push_back(-1 / (2 * 3.14159265358979323846 * 1000 * 0.5e-4 / std::sqrt(c2)));
+        }
+        column(w, ColumnRole::X, "E", "V", e);
+        column(w, ColumnRole::Y, "Z'", "Ω", re);
+        column(w, ColumnRole::Y, "Z''", "Ω", im);
+        w->recalc();
+    }
+    mw.openSheet(w->id);
+    d = analysis::mottSchottky(mw, {w->id, 0, 2, true, 1000, 0.5, 10, 25, 0.1, 0.8});
+    check(near(value(d, tx("Donatori (tipo n)")), 2e18, 1e-4) && near(value(d, tx("Potenziale di banda piatta")), -0.3, 1e-3), "Mott-Schottky");
+    picture(d.graphs[0], "mott");
+    mw.openSheet(w->id);
+    window("mott", "mott");
+
+    // ---- double layer: 2 mF on 1 cm2, so 50 cm2 at 40 µF/cm2
+    fresh();
+    for (int mv : {10, 20, 40, 80}) {  // a sheet each: the rate is in its name
+        w = p->addSheet(QString("CV %1 mV").arg(mv));
+        std::vector<double> e, i;
+        for (int k = 0; k <= 400; ++k) {
+            const bool up = k <= 200;
+            e.push_back(up ? k * 0.0005 : 0.2 - k * 0.0005);
+            const double since = up ? k * 0.0005 : (k - 200) * 0.0005;
+            i.push_back((up ? 1 : -1) * 2e-3 * mv * (1 - 2 * std::exp(-since / 0.006)) + 0.002 * noise(random));
+        }
+        column(w, ColumnRole::X, "E", "V", e);
+        column(w, ColumnRole::Y, "I", "mA", i);
+        w->recalc();
+    }
+    analysis::LayerChoices dl;
+    for (int k = 0; k < 4; ++k) dl.curves.append({p->sheets[k]->id, 0, 1, std::vector<double>{10, 20, 40, 80}[k], {}});
+    dl.E = 0.05, dl.area = 1;
+    d = analysis::doubleLayer(mw, dl);
+    check(near(value(d, "ECSA"), 50, 0.05) && near(value(d, tx("Fattore di rugosità")), 50, 0.05), "doppio strato");
+    picture(d.graphs[0], "doppio-strato");
+    mw.openSheet(p->sheets[0]->id);
+    window("layer", "doppio-strato");
+
+    // ---- fits: which model, with its band; and one for many curves
+    fresh();
+    w = p->addSheet("Decadimento");
+    {
+        std::vector<double> x, y;
+        for (int k = 0; k < 50; ++k) x.push_back(k), y.push_back(1 + 8 * std::exp(-k / 9.0) + 0.15 * noise(random));
+        column(w, ColumnRole::X, "Tempo", "s", x);
+        column(w, ColumnRole::Y, "Segnale", "mV", y);
+        w->recalc();
+    }
+    mw.openSheet(w->id);
+    d = analysis::compare(mw, {w->id, 1, {"lineare", "polinomio 2", "polinomio 5", "Esponenziale (decadimento)", "a/(x+b); a=50, b=5", "a*boh(x)"}});
+    check(d.values.size() == 5 && d.values[0].name.startsWith(tx("Esponenziale (decadimento)")) && d.notes.size() >= 1, "confronto tra modelli");
+    picture(d.graphs[0], "confronto");
+    mw.openSheet(w->id)->selectColumn(1);
+    window("compare", "confronto");
+    w = p->addSheet("Taratura");
+    {
+        std::vector<double> x, y;
+        for (int k = 1; k <= 12; ++k) x.push_back(k), y.push_back(0.4 + 1.2 * k + 0.9 * noise(random));
+        column(w, ColumnRole::X, "Concentrazione", "mmol/L", x);
+        column(w, ColumnRole::Y, "Segnale", "mV", y);
+        w->recalc();
+    }
+    mw.openSheet(w->id)->selectColumn(1);
+    analysis::run(mw, "linear");
+    const sing::Worksheet* line = p->sheets.back().get();
+    check(analysis::bands() == analysis::Bands::None || (line->columns.size() >= 8 && line->columns[6].data[0] < line->columns[5].data[0] && line->columns[7].data[0] > line->columns[5].data[0]), "banda di confidenza");
+    picture(last(), "banda");
+    {
+        GraphWindow* g = mw.openGraph(last());
+        const QImage im = g->plot()->toImage(g->graph()->pageSize(), 1);
+        int filled = 0;  // the pale red between the two edges
+        for (int y = 0; y < im.height(); ++y)
+            for (int x = 0; x < im.width(); ++x) {
+                const QColor c = im.pixelColor(x, y);
+                filled += c.red() > 240 && c.green() > 205 && c.green() < 225 && std::abs(c.green() - c.blue()) < 4;
+            }
+        check(analysis::bands() == analysis::Bands::None || filled > im.width() * im.height() / 100, "banda riempita nell'immagine");
+    }
+
+    fresh();
+    w = p->addSheet("Cinetica");
+    for (int c = 0; c < 4; ++c) {
+        std::vector<double> x, y;
+        for (int k = 0; k < 40; ++k) x.push_back(k * 0.5), y.push_back((c + 1) * 3 * std::exp(-x.back() / 4.5) + 0.8 + 0.08 * noise(random));
+        column(w, ColumnRole::X, "Tempo", "s", x);
+        column(w, ColumnRole::Y, "Segnale", "mV", y, (std::to_string((c + 1) * 10) + " µM").c_str());
+    }
+    w->recalc();
+    mw.openSheet(w->id);
+    analysis::GlobalChoices gf;
+    for (int k = 0; k < 4; ++k) gf.curves.append({w->id, 2 * k, 2 * k + 1, 10. * (k + 1), QString("%1 µM").arg(10 * (k + 1))});
+    gf.formula = "Esponenziale (decadimento)", gf.shared = QStringList{"t", "y0"}, gf.guess = true;
+    d = analysis::globalFit(mw, gf);
+    check(near(value(d, "t ("), 4.5, 0.03) && near(value(d, "A, 40"), 12, 0.03) && value(d, tx("Parametri liberi")) == 6, "fit globale");
+    picture(d.graphs[0], "globale");
+    gf.formula = "k*p*exp(-x/t)+y0", gf.shared = QStringList{"k", "t", "y0"}, gf.guess = false, gf.init = {{"k", 1}, {"t", 2}, {"y0", 0}};
+    d = analysis::globalFit(mw, gf);
+    check(near(value(d, "k ("), 0.3, 0.02) && value(d, tx("Parametri liberi")) == 3, "fit globale con p");
+    mw.openSheet(w->id);
+    window("global", "globale", [](QDialog* x) {
+        auto* t = x->findChild<QTableWidget*>();
+        for (int r = 0; r < t->rowCount(); ++r)
+            if (t->item(r, 0)->text() != "A") t->item(r, 2)->setCheckState(Qt::Checked);
+    });
+    QApplication::processEvents();
+    mw.grab().save(out.filePath("m-programma.png"));
+    fresh();
+    return bad == 0;
+}
+
+}  // namespace demo

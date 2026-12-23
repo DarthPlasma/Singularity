@@ -815,25 +815,34 @@ void WorksheetWindow::exportText() {
     QString path = QFileDialog::getSaveFileName(this, tx("Esporta foglio"), qs(w->name) + ".txt",
                                                 tx("Testo con tabulazioni (*.txt);;CSV con punto e virgola (*.csv)"));
     if (path.isEmpty()) return;
+    QString err;
+    if (!writeText(*w, path, &err)) QMessageBox::warning(this, tx("Esporta"), err);
+    else emit statusMessage(tx("Foglio esportato in ") + path);
+}
+
+bool WorksheetWindow::writeText(const Worksheet& w, const QString& path, QString* err) {
     bool csv = path.endsWith(".csv", Qt::CaseInsensitive);
     QString sep = csv ? ";" : "\t";
     QFile f(path);
     if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-        QMessageBox::warning(this, tx("Esporta"), tx("Impossibile scrivere ") + path);
-        return;
+        *err = tx("Impossibile scrivere ") + path;
+        return false;
     }
     QTextStream out(&f);
     out.setEncoding(QStringConverter::Utf8);
     QStringList head;
-    for (const Column& c : w->columns) head << qs(c.fileLabel());
+    for (const Column& c : w.columns) head << qs(c.fileLabel());
     out << head.join(sep) << "\n";
-    for (size_t r = 0; r < w->rowCount(); ++r) {
+    for (size_t r = 0; r < w.rowCount(); ++r) {
         QStringList cells;
-        for (const Column& c : w->columns)
+        for (const Column& c : w.columns)
             cells << (c.kind == ColumnKind::Text ? qs(c.textAt(r)) : cellNumber(c, r, true));
         out << cells.join(sep) << "\n";
     }
-    emit statusMessage(tx("Foglio esportato in ") + path);
+    out.flush();
+    if (out.status() == QTextStream::Ok && f.flush()) return true;
+    *err = tx("Impossibile scrivere ") + path;  // full disk
+    return false;
 }
 
 void WorksheetWindow::headerMenu(const QPoint& pos) {

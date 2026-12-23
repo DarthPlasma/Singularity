@@ -22,9 +22,11 @@ class Calculator;
 class PeriodicTable;
 
 namespace sing {
-enum class ColumnRole;
-struct ImportResult;
 class Worksheet;
+}
+struct ImportedFile;
+namespace mcp {
+class Server;
 }
 
 class MainWindow : public QMainWindow {
@@ -69,6 +71,13 @@ public:
     void autosave();       // the copy, if something changed since the last one
     void offerRecovery();  // the project left by a crash, if any
     QStringList recentProjects() const;
+    sing::Worksheet* addImported(const QString& path, const ImportedFile& f);
+    void remove(int kind, quint64 id);  // anything of the tree, with its window
+    bool saveTo(const QString& path, QString* err);
+    void setNote(quint64 id, const QString& text);
+    // While the list lives, refused names go there and not in a box.
+    std::shared_ptr<QStringList> quietly();
+    mcp::Server* mcp() const { return mcp_; }
     QString makeReport();  // Segnala: returns the base path of the files written
 
 protected:
@@ -112,6 +121,7 @@ private:
     void newProject();
     void openProject();
     void importData();
-    sing::Worksheet* addImported(const QString& path, const sing::ImportResult& r, const std::vector<sing::ColumnRole>& roles);
+    mcp::Server* mcp_ = nullptr;
+    std::weak_ptr<QStringList> quiet_;
     void treeMenu(const QPoint& pos);
 };

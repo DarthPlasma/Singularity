@@ -14,5 +14,10 @@ void figures(MainWindow& mw, const QString& dir);
 [[noreturn]] void crash(MainWindow& mw, const QString& folder);
 // The example projects, made, opened again and checked (--make-examples <dir>).
 bool examples(MainWindow& mw, const QString& dir);
+// The MCP server, through its bridge (--demo-mcp <dir>).
+bool mcp(MainWindow& mw, const QString& dir);
+
+// Batteries, electrochemistry on columns and the richer fits (--demo-methods <dir>).
+bool methods(MainWindow& mw, const QString& dir);
 
 }

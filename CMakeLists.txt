@@ -28,7 +28,7 @@ add_library(singcore STATIC
   src/core/extrema.cpp src/core/richtext.cpp
   src/core/elements.cpp
   src/core/worksheet.cpp
-  src/core/textio.cpp
+  src/core/textio.cpp src/core/zip.cpp src/core/cells.cpp
   src/core/linalg.cpp
   src/core/lsq.cpp
   src/core/spline.cpp
@@ -36,7 +36,7 @@ add_library(singcore STATIC
   src/eis/eisfit.cpp
   src/volt/volt.cpp
   src/chrom/chrom.cpp
-  src/stats/stats.cpp src/electro/kinetics.cpp
+  src/stats/stats.cpp src/electro/kinetics.cpp src/electro/battery.cpp src/electro/methods.cpp
 )
 target_include_directories(singcore PUBLIC src)
 
@@ -49,7 +49,7 @@ add_test(NAME core COMMAND sing-tests)
 
 # ---------------------------------------------------------------- app
 if(SINGULARITY_WITH_QT)
-  find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Svg)
+  find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Svg Network)
   qt_standard_project_setup()
   file(GLOB APP_SOURCES CONFIGURE_DEPENDS src/app/*.cpp src/app/*.h)
   # The icons (scripts/make-icons.sh draws them from resources/icon/singularity.svg)
@@ -62,7 +62,7 @@ if(SINGULARITY_WITH_QT)
     set(APP_ICON_FILES ${ICON_DIR}/singularity.rc)
   endif()
   qt_add_executable(Singularity MACOSX_BUNDLE WIN32 ${APP_SOURCES} ${APP_ICON_FILES})
-  target_link_libraries(Singularity PRIVATE singcore Qt6::Widgets Qt6::Svg)
+  target_link_libraries(Singularity PRIVATE singcore Qt6::Widgets Qt6::Svg Qt6::Network)
   set_target_properties(Singularity PROPERTIES
     MACOSX_BUNDLE_BUNDLE_NAME "Singularity"
     MACOSX_BUNDLE_ICON_FILE "singularity.icns"

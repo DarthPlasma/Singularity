@@ -13,6 +13,8 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QApplication>
+#include <QElapsedTimer>
+#include <QDialogButtonBox>
 #include <QDialog>
 #include <QDir>
 #include <QMdiArea>
@@ -37,6 +39,7 @@
 #include <QScrollBar>
 #include "app/GraphWindow.h"
 #include "app/MainWindow.h"
+#include "app/Workbook.h"
 #include "app/CalibrationDialog.h"
 #include "app/CalibrationLineDialog.h"
 #include <QCheckBox>
@@ -278,6 +281,64 @@ void run(MainWindow& mw, const QString& dir, const QString& dataDir) {
         settle();
         dlg.grab().save(QDir(dir).filePath("0-importazione.png"));
         dlg.hide();
+    }
+
+    // --- Excel: a workbook with gaps, units on their own row, dates, words
+    {
+        bool good = true;
+        auto check = [&](bool ok, const char* what) {
+            if (!ok) std::printf("  excel, %s: no\n", what);
+            good = good && ok;
+        };
+        const QString path = QDir(dataDir).filePath("misure.xlsx");
+        {
+            ImportDialog dlg(path, &mw);
+            dlg.show();
+            settle();
+            check(dlg.choices().sheet == "Polarizzazione", "il primo foglio con numeri");
+            dlg.grab().save(QDir(dir).filePath("36-importa-excel.png"));
+        }
+        const size_t before = mw.project()->sheets.size();
+        QTimer::singleShot(80, &mw, [&] {
+            auto* d = qobject_cast<ImportDialog*>(QApplication::activeModalWidget());
+            if (!d) return;
+            for (auto* b : d->findChildren<QCheckBox*>())
+                if (b->isVisible()) b->setChecked(true);
+            static_cast<QDialog*>(d)->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+            // the other sheets are made in another way, and are asked for one by one
+            for (int k = 1; k < 3; ++k)
+                QTimer::singleShot(150 * k, &mw, [] {
+                    if (auto* e = qobject_cast<ImportDialog*>(QApplication::activeModalWidget()))
+                        static_cast<QDialog*>(e)->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+                });
+        });
+        const int made = mw.importFiles({path});
+        const auto& all = mw.project()->sheets;
+        check(made == 3 && all.size() == before + 3, "tre fogli con numeri");
+        if (made == 3) {
+            const auto &a = *all[before], &b = *all[before + 1], &c = *all[before + 2];
+            check(a.name == "misure Polarizzazione" && a.columns.size() == 4 && a.columns[1].longName == "Corrente" && a.columns[1].unit == "mA" && a.columns[0].unit == "V", "nomi e unita'");
+            check(a.columns[0].data.size() == 20 && std::isnan(a.columns[1].data[0]) && std::isnan(a.columns[1].data[7]) && std::fabs(a.columns[1].data[8] - 0.8) < 1e-12, "celle vuote al loro posto");
+            check(a.columns[2].text[1] == "A&B <1>" && a.columns[3].data[2] == 6 && a.columns[3].unit.empty(), "parole e formati");
+            check(b.columns[0].unit == "s" && b.columns[0].data[2] == 600 && b.columns[0].comment == "2026-03-29 10:30:00" && b.columns[1].data[3] == 90, "date e durate");
+            check(b.columns[2].data[1] == 298.1 && b.columns[3].data.size() == 6 && b.columns[3].unit == "mAh", "numeri scritti come testo");
+            check(c.columns[2].longName == "50" && c.columns[2].data[7] == 350, "numeri come nomi");
+        }
+        std::printf("[demo] excel: %s\n", good ? "ok" : "ERRORE");
+        // files given by hand: how they are read, and how long it takes
+        const QString extra = qEnvironmentVariable("SING_XLSX");
+        for (const QFileInfo& f : extra.isEmpty() ? QFileInfoList() : QDir(extra).entryInfoList({"*.xls*"}, QDir::Files)) {
+            QElapsedTimer t;
+            t.start();
+            QString err;
+            const auto w = Workbook::open(f.filePath(), &err);
+            const auto r = w ? sing::tableFromCells(w->cells(0), '.', 0) : sing::ImportResult{};
+            std::printf("[xlsx] %s: %s, %zu columns, %zu rows, %d formulas empty, first name \"%s\" [%s], %lld ms\n", qPrintable(f.fileName()), qPrintable(err), r.columns.size(),
+                        r.ok ? r.columns[0].data.size() : 0, w ? w->cells(0).formulasWithoutValue : 0, r.ok ? r.columns[0].longName.c_str() : r.error.c_str(),
+                        r.ok ? r.columns[0].unit.c_str() : "", static_cast<long long>(t.elapsed()));
+        }
+        while (mw.project()->sheets.size() > before) mw.project()->removeSheet(mw.project()->sheets.back()->id);
+        settle();
     }
 
     // --- 2. impedance

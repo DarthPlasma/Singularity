@@ -17,6 +17,8 @@ struct ImportedColumn {
     std::string longName;
     std::string unit;
     std::vector<double> data;
+    std::vector<std::string> text;  // of a column of words (spreadsheets only), then data are NaN
+    std::string note;               // the date of the first value, when data are seconds from it
 };
 
 struct ImportResult {

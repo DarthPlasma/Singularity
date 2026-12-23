@@ -3,6 +3,8 @@
 #pragma once
 
 #include <QDialog>
+#include <memory>
+#include <optional>
 
 #include "app/GraphSpec.h"
 #include "core/textio.h"
@@ -51,6 +53,10 @@ private:
 // What was chosen for a file, to be used for others made in the same way.
 struct ImportChoices {
     sing::ImportOptions options;
+    bool workbook = false;  // an Excel file: which of its sheets
+    QString sheet;
+    int sheetIndex = 0, sheetCount = 1;
+    bool allSheets = false;
     bool comma = false;     // the decimal separator that the file seemed to have
     int from = 1, to = 0;   // rows; to 0: until the last
     struct Col {
@@ -62,15 +68,29 @@ struct ImportChoices {
     std::vector<Col> columns;
 };
 
+struct ImportedFile {
+    sing::ImportResult table;
+    std::vector<sing::ColumnRole> roles;
+    QString sheet;  // of a workbook that has many
+    int sheetIndex = 0;
+};
+
+class Workbook;
+
 class ImportDialog : public QDialog {
     Q_OBJECT
 public:
     // others: files that come after this one; why: the reason to ask for it
-    explicit ImportDialog(const QString& path, QWidget* parent = nullptr, int others = 0, const QString& why = {});
+    explicit ImportDialog(const QString& path, QWidget* parent = nullptr, int others = 0, const QString& why = {}, int sheet = -1);
+    ~ImportDialog() override;
+    ImportedFile imported() const;
+    // Without showing it: sheet of a workbook, "." or ",", rows to skip; empty and 0: found by itself.
+    bool choose(const QString& sheet, const QString& decimal, int skip, QString* err);
     ImportChoices choices() const;
     bool forAll() const;
     // The choices on another file; false if it is made in another way.
-    static bool apply(const QString& path, const ImportChoices& c, sing::ImportResult& r, std::vector<sing::ColumnRole>& roles, QString* why);
+    // sheet: of a workbook, -1 the one with the chosen name.
+    static bool apply(const QString& path, const ImportChoices& c, ImportedFile& out, QString* why, int sheet = -1);
     // Chosen columns only, rows restricted to the chosen range, names and
     // units as edited in the preview.
     sing::ImportResult result() const;
@@ -82,6 +102,10 @@ protected:
 
 private:
     QString path_, text_;
+    std::shared_ptr<Workbook> book_;  // an Excel file, instead of text_
+    QString bookError_;
+    QComboBox* sheet_;
+    QCheckBox* allSheets_;
     sing::ImportResult parsed_;
     QComboBox *delim_, *decimal_;
     QSpinBox *skip_, *from_, *to_;
