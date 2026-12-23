@@ -51,7 +51,7 @@ private:
     MainWindow* mw_;
     Project* project_;
     QComboBox *calibration_, *technique_, *mode_;
-    QLineEdit *signalUnit_, *timeUnit_, *injected_, *injectedUnit_;
+    QLineEdit *signalUnit_, *timeUnit_, *injected_, *injectedUnit_, *internalConc_;
     QFormLayout* form_;
     QLabel* info_;
     QTableWidget* table_;

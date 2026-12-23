@@ -114,6 +114,7 @@ const Atom kAtoms[] = {
     {"%", 0.01, dimOf(0), false},
     {"ppm", 1e-6, dimOf(0), false},
     {"ppb", 1e-9, dimOf(0), false},
+    {"AU", 1, dimOf(0), true},  // absorbance
     {"Å", 1e-10, dimOf(1), false},
     {"rpm", 1.0 / 60.0, dimOf(0, 0, -1), false},
 };

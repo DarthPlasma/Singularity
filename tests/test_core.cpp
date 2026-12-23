@@ -1115,6 +1115,99 @@ static void testChromatography() {
         CHECK(thrown && near(std3.slope, 2.5, 1e-12));
     }
 
+    {   // absorbance
+        const auto m = sing::parseUnit("mAU*s"), u = sing::parseUnit("AU*min");
+        CHECK(m.ok && u.ok && m.unit.compatible(u.unit) && near(sing::convertValue(60000, m.unit, u.unit), 1, 1e-12) && m.unit.pretty() == "mAU·s");
+        CHECK(sing::parseUnit("Au").ok == false && sing::parseUnit("A").unit.dim == sing::parseUnit("C/s").unit.dim);
+    }
+    // weighted lines, against the closed formulas; the limits of ICH Q2
+    {
+        ch::Calibration c2;
+        ch::Compound k;
+        const std::vector<double> X = {1, 2, 5, 10, 50, 100}, Y = {2.3, 4.2, 10.9, 20.4, 104, 197};
+        for (size_t i = 0; i < X.size(); ++i) k.standards.push_back({X[i], Y[i]});
+        auto lf = ch::fitLine(c2, k);
+        CHECK(near(k.lod, 3.3 * lf.sigma / k.slope, 1e-12) && near(k.loq, 10 * lf.sigma / k.slope, 1e-12));
+        k.noise = ch::Noise::Intercept;
+        k.weight = ch::Weight::InvConc;
+        lf = ch::fitLine(c2, k);
+        CHECK(near(k.slope, 2.004067197170645, 1e-10) && near(k.intercept, 0.35278514588859, 1e-9) && near(k.seSlope, 0.02754758051780, 1e-9) &&
+              near(k.lod, 3.3 * 0.26394446377340 / 2.004067197170645, 1e-9) && ch::limitsProblem(k, lf).empty());
+        k.weight = ch::Weight::InvConc2;
+        lf = ch::fitLine(c2, k);
+        CHECK(near(k.slope, 2.0348568734424464, 1e-10) && near(k.seIntercept, 0.08083451139127, 1e-9));
+        CHECK(near(ch::backError(c2, k.standards[0], lf), (2.3 - k.intercept) / k.slope - 1, 1e-12));
+        k.noise = ch::Noise::Residuals;  // not one number along a weighted line
+        lf = ch::fitLine(c2, k);
+        CHECK(std::isnan(k.lod) && !ch::limitsProblem(k, lf).empty());
+        k.noise = ch::Noise::Blank;
+        k.blankSd = 0.1;
+        ch::fitLine(c2, k);
+        CHECK(near(k.lod, 0.33 / k.slope, 1e-12));
+        const double lod = k.lod;
+        c2.inverse = true;  // the other way: the same limits, nearly
+        k.weight = ch::Weight::None;
+        ch::fitLine(c2, k);
+        CHECK(near(k.lod, lod, 0.05));
+        c2.inverse = false;
+        k.noise = ch::Noise::ByHand;
+        k.lod = 7;
+        ch::fitLine(c2, k);
+        CHECK(k.lod == 7);
+        k.standards.push_back({0, 0.1});
+        for (auto weight : {ch::Weight::InvConc, ch::Weight::InvConc2}) {
+            k.weight = weight;
+            bool thrown = false;
+            try { ch::fitLine(c2, k); } catch (const std::invalid_argument&) { thrown = true; }
+            CHECK(thrown);
+        }
+        k.weight = ch::Weight::InvSignal;
+        ch::fitLine(c2, k);
+        CHECK(near(k.slope, 2, 0.03));
+    }
+    // internal standard: what is lost at the injection does not matter
+    {
+        ch::Calibration c2;
+        c2.internal = "IS";
+        c2.internalConc = 10;
+        ch::Compound a2, is;
+        a2.name = "A"; a2.time = 2; a2.concUnit = "ppm"; a2.signalUnit = "mV*min";
+        is.name = "IS"; is.time = 4; is.concUnit = "mg/L"; is.signalUnit = "mV*min";
+        for (double conc : {5.0, 10.0, 20.0, 40.0}) {
+            const double lost = conc == 10 ? 0.5 : conc == 40 ? 1.3 : 1;
+            a2.standards.push_back({conc, 3 * conc * lost, 2 * 10 * lost});
+        }
+        a2.standards.push_back({40, 120, 40, 20});  // more of it in this one
+        c2.compounds = {a2, is};
+        ch::fitLine(c2, c2.compounds[0]);
+        const auto& A = c2.compounds[0];
+        CHECK(near(A.slope, 1.5, 1e-12) && std::fabs(A.intercept) < 1e-12 && near(A.cMin, 5, 1e-12) && near(A.cMax, 40, 1e-12));
+        CHECK(ch::check(c2, A).empty() && ch::check(c2, c2.compounds[1]).empty());
+        const auto mn = sing::parseUnit("min").unit, mv = sing::parseUnit("mV").unit;
+        std::vector<ch::Peak> pk(2);
+        pk[0].time = 2; pk[0].area = 45 * 0.7; pk[0].seArea = 0.045 * 0.7;
+        pk[1].time = 4; pk[1].area = 20 * 0.7;
+        auto r = ch::quantify(pk, mn, mv, c2, {});
+        CHECK(near(r[0].conc, 15, 1e-9) && r[0].seConc >= 0.0149 && r[1].internal && r[1].conc == 10 && !r[0].outside);
+        r = ch::quantify(pk, mn, mv, c2, {}, 40);  // four times the standard: four times the concentration, the same place on the line
+        CHECK(near(r[0].conc, 60, 1e-9) && !r[0].outside && r[1].conc == 40);
+        CHECK(!ch::quantify(pk, mn, mv, c2, {}, -1)[0].error.empty());
+        c2.compounds[0].lod = 16;
+        c2.compounds[0].loq = 50;
+        CHECK(ch::quantify(pk, mn, mv, c2, {})[0].level == ch::Quantity::BelowLod);
+        c2.compounds[0].lod = 1;
+        CHECK(ch::quantify(pk, mn, mv, c2, {}, 40)[0].level == ch::Quantity::BelowLoq);
+        c2.compounds[0].concUnit = c2.compounds[1].concUnit = "ppm";
+        const auto fr = ch::moleFractions(ch::quantify(pk, mn, mv, c2, {}), c2, ch::Technique::Gas);
+        CHECK(near(fr[0], 1, 1e-12) && std::isnan(fr[1]));
+        pk.pop_back();  // no peak of it
+        CHECK(!ch::quantify(pk, mn, mv, c2, {})[0].error.empty() && std::isnan(ch::quantify(pk, mn, mv, c2, {})[0].conc));
+        c2.compounds[0].standards[1].isSignal = ch::kNone;
+        CHECK(!ch::check(c2, c2.compounds[0]).empty());
+        c2.internal = "X";
+        CHECK(!ch::check(c2, c2.compounds[0]).empty());
+    }
+
     // fractions: methanol and water, 1 mol/L and 18.015 g/L (1 mol/L)
     ch::Calibration l;
     ch::Compound a, b;

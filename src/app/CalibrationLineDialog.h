@@ -9,13 +9,15 @@
 
 class PlotWidget;
 class QCheckBox;
+class QComboBox;
+class QLineEdit;
 class QLabel;
 class QTableWidget;
 
 class CalibrationLineDialog : public QDialog {
     Q_OBJECT
 public:
-    // c: for the kind of line and signal only
+    // c: for the kind of line and signal, and the internal standard
     CalibrationLineDialog(const sing::chrom::Calibration& c, const sing::chrom::Compound& k, QWidget* parent = nullptr);
     ~CalibrationLineDialog() override;
     // With its standards and the line through them; no standards: the line is as it was.
@@ -33,6 +35,9 @@ private:
     PlotWidget* plot_;
     QTableWidget* table_;
     QCheckBox* zero_;
+    QComboBox *weight_, *noise_;
+    QLineEdit* blank_;
+    int inputs_;  // the columns written by the user; the deviation comes after
     QLabel* result_;
     bool loading_ = false;
 

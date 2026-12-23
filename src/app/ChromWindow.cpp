@@ -121,6 +121,8 @@ ChromWindow::ChromWindow(MainWindow* mw, quint64 sheetId, QWidget* parent) : QWi
     il->addWidget(injected_, 1);
     il->addWidget(injectedUnit_);
     kf->addRow(tx("Volume iniettato:"), inj);
+    internalConc_ = new QLineEdit;
+    kf->addRow(tx("Conc. IS") + ":", internalConc_);
 
     auto* dataBox = new QGroupBox(tx("Dati"));
     sheet_ = new QComboBox;
@@ -239,7 +241,7 @@ ChromWindow::ChromWindow(MainWindow* mw, quint64 sheetId, QWidget* parent) : QWi
         connect(c, &QComboBox::currentIndexChanged, this, [this] {
             if (!loading_) refresh();
         });
-    for (QLineEdit* e : {xUnit_, yUnit_, injected_, injectedUnit_}) connect(e, &QLineEdit::editingFinished, this, &ChromWindow::refresh);
+    for (QLineEdit* e : {xUnit_, yUnit_, injected_, injectedUnit_, internalConc_}) connect(e, &QLineEdit::editingFinished, this, &ChromWindow::refresh);
     connect(method_, &QComboBox::currentIndexChanged, this, [this] {
         if (!loading_) computeAll();
     });
@@ -530,7 +532,7 @@ void ChromWindow::refresh() {
                 if (!n.isEmpty() && qs(c->data.compounds[i].name) == n) k = static_cast<int>(i);
             chosen.push_back(k);
         }
-        const auto q = chrom::quantify(peaks, tu.unit, su.unit, c->data, chosen);
+        const auto q = chrom::quantify(peaks, tu.unit, su.unit, c->data, chosen, quantities::internalConc(internalConc_));
         std::string err;
         const bool volumes = output() == chrom::Output::Volumes;
         QString badVolume;
@@ -541,13 +543,11 @@ void ChromWindow::refresh() {
             notes << badVolume;
             std::fill(f.begin(), f.end(), NAN);
         }
-        int unknown = 0, outside = 0;
+        int unknown = 0;
         for (size_t i = 0; i < rows_.size(); ++i) {
             rows_[i].q = q[i];
             rows_[i].fraction = f[i];
             unknown += q[i].compound < 0;
-            outside += q[i].outside;
-            if (!q[i].error.empty()) notes << compoundName(rows_[i]) + ": " + qs(q[i].error);
         }
         if (!tu.unit.isPlain() && !tu.unit.compatible(sing::parseUnit("s").unit)) notes << tx("L'asse del tempo non è in un'unità di tempo.");
         if (output() == chrom::Output::Concentrations &&
@@ -562,7 +562,7 @@ void ChromWindow::refresh() {
             if (!err.empty()) notes << qs(err);
             if (unknown && !std::isfinite(whole)) notes << QString(tx("Picchi senza composto, esclusi dalla somma delle frazioni: %1.")).arg(unknown);
         }
-        if (outside) notes << QString(tx("Valori fuori dall'intervallo tarato: %1.")).arg(outside);
+        quantities::remarks(q, c->data, notes);
     } else if (!c && !rows_.empty()) {
         notes << tx("Scegli una taratura per avere i composti e le concentrazioni.");
     }
@@ -578,6 +578,7 @@ void ChromWindow::fillTable() {
     auto head = [](const QString& n, const QString& u) { return u.isEmpty() ? n : n + "\n(" + u + ")"; };
     const bool volumes = output() == chrom::Output::Volumes;
     kindForm_->setRowVisible(2, volumes);
+    quantities::internalField(kindForm_, internalConc_, c ? &c->data : nullptr);
     table_->setHorizontalHeaderLabels({tx("Composto"), volumes ? tx("Volume") : tx("Concentrazione"), "±",
                                        volumes ? tx("% in volume") + "\n" + (injected_->text().trimmed().isEmpty() ? tx("(sulla somma)") : tx("(sull'iniettato)"))
                                                : tx("Frazione") + "\n" + tx("molare (%)"), head(tx("t ritenzione"), t), head(tx("Area"), a), head(tx("Altezza"), s), head("FWHM", t),
@@ -616,11 +617,7 @@ void ChromWindow::fillTable() {
         for (int k = 1; k < cCount; ++k) {
             auto* it = new QTableWidgetItem(cells[k]);
             it->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
-            if (k == cConc && !r.q.error.empty()) it->setToolTip(qs(r.q.error));
-            if (k == cConc && r.q.outside) {
-                it->setBackground(QColor(255, 205, 140));
-                it->setToolTip(tx("Fuori dall'intervallo tarato"));
-            }
+            if (k == cConc) quantities::show(it, r.q);
             table_->setItem(i, k, it);
         }
     }
@@ -726,6 +723,12 @@ bool ChromWindow::run(const std::function<bool(int, int)>&, QString* err) {
             *err = QString(tx("Picco da %1 a %2: %3")).arg(num(z.zone.base.front(), 4), num(z.zone.base.back(), 4), z.error);
     if (rows_.empty() && err->isEmpty()) *err = tx("Delimita prima almeno un picco.");
     if (err->isEmpty() && !fractionError_.isEmpty()) *err = fractionError_;
+    if (err->isEmpty()) {
+        QStringList below;
+        for (const Row& r : rows_)
+            if (r.q.level != chrom::Quantity::Quantified || !r.q.error.empty()) below << compoundName(r) + " " + quantities::note(r.q);
+        *err = below.join("; ");
+    }
     return !rows_.empty();
 }
 
@@ -741,7 +744,7 @@ QVector<AnalysisResult> ChromWindow::results() const {
         if (n.isEmpty()) n = QString(tx("picco %1")).arg(r.zone + 1) + (zones_[r.zone].result.peaks.size() > 1 ? "." + QString::number(r.index + 1) : QString());
         out.append({tx("t ritenzione") + " " + n, tu, r.peak.time});
         out.append({tx("Area") + " " + n, au, r.peak.area});
-        if (std::isfinite(r.q.conc))
+        if (std::isfinite(r.q.conc) && !r.q.internal)
             out.append({(output() == chrom::Output::Volumes ? tx("Volume") : tx("Concentrazione")) + " " + n,
                         qs(cal->data.compounds[static_cast<size_t>(r.q.compound)].concUnit), r.q.conc, r.q.seConc > 0 ? r.q.seConc : NAN});
         if (output() != chrom::Output::Concentrations && std::isfinite(r.fraction))
@@ -765,7 +768,7 @@ void ChromWindow::logResult() {
         return sing::parseUnit(ss(unit)).unit.compatible(c.parsedUnit().unit) && ss(unit).empty() == c.unit.empty();
     };
     Worksheet* w = project_->sheet(logSheet_);
-    if (w && (logVolumes_ != volumes || w->columns.size() < Count + (volumes ? 1 : 0) || !fits(w->columns[Time], tu) || !fits(w->columns[Area], au) || !fits(w->columns[Height], su))) w = nullptr;
+    if (w && (logVolumes_ != volumes || w->columns.size() < Count + (volumes ? 2 : 1) || !fits(w->columns[Time], tu) || !fits(w->columns[Area], au) || !fits(w->columns[Height], su))) w = nullptr;
     if (!w) {
         w = project_->addSheet(volumes ? tx("Volumi cromatografia") : tx("Risultati cromatografia"));
         logSheet_ = w->id;
@@ -785,6 +788,7 @@ void ChromWindow::logResult() {
                                      {R::Label, volumes ? tx("Unità del volume") : tx("Unità conc."), "", true},
                                      {R::Y, volumes ? tx("Frazione in volume") : tx("Frazione molare"), "%", false}};
         if (volumes) cols.push_back({R::Y, tx("Volume iniettato"), "µL", false});
+        cols.push_back({R::Label, tx("Nota"), "", true});
         for (const C& c : cols) {
             Column& col = w->addColumn(c.role, ss(c.name), ss(c.unit));
             col.unitAuto = false;
@@ -829,7 +833,8 @@ void ChromWindow::logResult() {
             }
         }
         if (frac && std::isfinite(row.fraction)) c[Frac].setValue(r, 100 * row.fraction);
-        if (volumes && c.size() > Injected)
+        if (const QString n = quantities::note(row.q); !n.isEmpty()) c[Count + (volumes ? 1 : 0)].setText(r, ss(n));
+        if (volumes)
             if (const double v = injected(); std::isfinite(v)) c[Injected].setValue(r, c[Injected].parsedUnit().unit.fromSI(v));
     }
     project_->endEdit(w->id);
@@ -857,6 +862,7 @@ QJsonObject ChromWindow::state() {
     o["output"] = mode_->currentIndex();
     o["injected"] = injected_->text();
     o["injectedUnit"] = injectedUnit_->text();
+    o["internalConc"] = internalConc_->text();
     o["logVolumes"] = logVolumes_;
     o["spline"] = spline_->isChecked();
     o["method"] = method_->currentIndex();
@@ -903,6 +909,7 @@ void ChromWindow::restore(const QJsonObject& o) {
     mode_->setCurrentIndex(std::clamp(o["output"].toInt(o["fractions"].toBool() ? 1 : 0), 0, 2));  // "fractions": 0.3.0
     injected_->setText(o["injected"].toString());
     injectedUnit_->setText(o["injectedUnit"].toString("µL"));
+    internalConc_->setText(o["internalConc"].toString());
     logVolumes_ = o["logVolumes"].toBool();
     (o["spline"].toBool() ? spline_ : linear_)->setChecked(true);
     method_->setCurrentIndex(std::clamp(o["method"].toInt(), 0, 2));

@@ -73,7 +73,7 @@ private:
     MainWindow* mw_;
     Project* project_;
     QComboBox *technique_, *mode_, *sheet_, *xCol_, *yCol_, *method_, *calibration_;
-    QLineEdit *xUnit_, *yUnit_, *injected_, *injectedUnit_;
+    QLineEdit *xUnit_, *yUnit_, *injected_, *injectedUnit_, *internalConc_;
     QFormLayout* kindForm_;
     QRadioButton *linear_, *spline_;
     QPushButton *pick_, *pickTops_, *closeZone_;

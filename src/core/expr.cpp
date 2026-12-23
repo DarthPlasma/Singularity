@@ -298,7 +298,7 @@ T convertTo(const T& x, const Unit& from, const Unit& to) {
 bool keepDimensionless(const Unit& u) {
     if (u.terms.size() != 1 || fabs(u.terms[0].second - 1.0) > 1e-12) return false;
     const std::string& s = u.terms[0].first;
-    return s == "°" || s == "%" || s == "rad" || s == "ppm" || s == "sr";
+    return s == "°" || s == "%" || s == "rad" || s == "ppm" || s == "sr" || s == "AU" || s == "mAU";
 }
 
 // The complex numbers of a value, converted like its real ones.

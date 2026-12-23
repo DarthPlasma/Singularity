@@ -174,16 +174,24 @@ QJsonObject toJson(const CalibrationSpec& c) {
                                 {"slope", number(k.slope)}, {"intercept", number(k.intercept)}, {"seSlope", number(k.seSlope)},
                                 {"seIntercept", number(k.seIntercept)}, {"signalUnit", qs(k.signalUnit)}, {"concUnit", qs(k.concUnit)},
                                 {"min", number(k.cMin)}, {"max", number(k.cMax)}, {"molarMass", number(k.molarMass)}};
+        if (std::isfinite(k.lod)) row["lod"] = k.lod;
+        if (std::isfinite(k.loq)) row["loq"] = k.loq;
         if (!k.standards.empty()) {
             QJsonArray standards;
-            for (const auto& s : k.standards) standards.append(QJsonArray{s.conc, s.signal});
+            for (const auto& s : k.standards)
+                standards.append(std::isfinite(s.isSignal) || std::isfinite(s.isConc) ? QJsonArray{s.conc, s.signal, number(s.isSignal), number(s.isConc)}
+                                                                                      : QJsonArray{s.conc, s.signal});
             row["standards"] = standards;
             row["throughZero"] = k.throughZero;
+            row["weight"] = static_cast<int>(k.weight);
+            row["noise"] = static_cast<int>(k.noise);
+            row["blankSd"] = number(k.blankSd);
         }
         rows.append(row);
     }
     return {{"id", QString::number(c.id)}, {"name", c.name}, {"timeUnit", qs(c.data.timeUnit)},
-            {"height", c.data.height}, {"inverse", c.data.inverse}, {"compounds", rows}};
+            {"height", c.data.height}, {"inverse", c.data.inverse}, {"compounds", rows},
+            {"internal", qs(c.data.internal)}, {"internalConc", number(c.data.internalConc)}};
 }
 
 CalibrationSpec calibrationFromJson(const QJsonObject& o) {
@@ -193,6 +201,8 @@ CalibrationSpec calibrationFromJson(const QJsonObject& o) {
     c.data.timeUnit = ss(o["timeUnit"].toString("min"));
     c.data.height = o["height"].toBool();
     c.data.inverse = o["inverse"].toBool();
+    c.data.internal = ss(o["internal"].toString());
+    c.data.internalConc = o["internalConc"].toDouble(NAN);
     for (const auto& v : o["compounds"].toArray()) {
         const QJsonObject r = v.toObject();
         sing::chrom::Compound k;
@@ -210,9 +220,14 @@ CalibrationSpec calibrationFromJson(const QJsonObject& o) {
         k.molarMass = r["molarMass"].toDouble(NAN);
         for (const auto& s : r["standards"].toArray()) {
             const QJsonArray two = s.toArray();
-            if (two.size() == 2 && two[0].isDouble() && two[1].isDouble()) k.standards.push_back({two[0].toDouble(), two[1].toDouble()});
+            if (two.size() >= 2 && two[0].isDouble() && two[1].isDouble()) k.standards.push_back({two[0].toDouble(), two[1].toDouble(), two[2].toDouble(NAN), two[3].toDouble(NAN)});
         }
         k.throughZero = r["throughZero"].toBool();
+        k.weight = static_cast<sing::chrom::Weight>(std::clamp(r["weight"].toInt(), 0, 4));
+        k.noise = static_cast<sing::chrom::Noise>(std::clamp(r["noise"].toInt(), 0, 3));
+        k.blankSd = r["blankSd"].toDouble(NAN);
+        k.lod = r["lod"].toDouble(NAN);
+        k.loq = r["loq"].toDouble(NAN);
         c.data.compounds.push_back(k);
     }
     return c;

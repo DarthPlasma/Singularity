@@ -635,7 +635,36 @@ La retta si può anche **calcolare dagli standard**: in ogni riga, accanto al no
 
 - **Forza il passaggio per lo zero** toglie l'intercetta; in questo caso basta anche un solo standard.
 - Con *OK* pendenza, intercetta, errori e intervallo tarato vengono scritti nella riga, al posto di quelli che c'erano.
+- **Peso** decide quanto conta ogni standard. Senza peso la retta segue i più concentrati e può sbagliare molto su quelli diluiti; con *1/C* o *1/C²* contano anche loro. Conviene quando l'errore cresce con la concentrazione, come succede di solito su intervalli ampi.
+- La colonna **Scarto** dice di quanto la retta sbaglia ogni standard. Con un buon peso gli scarti sono simili dal primo all'ultimo.
 - Lo stesso pulsante riapre gli standard per modificarli. Se cambi la forma della retta (*Area = m · C + q* o *C = m · Area + q*) il calcolo si ripete da solo.
+
+### LOD e LOQ
+
+Con la retta il programma calcola il limite di rilevabilità e quello di quantificazione secondo ICH Q2: **LOD = 3,3 s/m** e **LOQ = 10 s/m**, dove m è la pendenza. La deviazione standard s si sceglie:
+
+| Scelta | Quando |
+|---|---|
+| Residui della retta | retta senza peso, con standard vicini al limite |
+| Errore dell'intercetta | anche con una retta pesata, ma non forzata per lo zero |
+| Bianco | se hai misurato più bianchi: scrivi la loro deviazione standard |
+| Scritti a mano | se li conosci già: vanno nelle colonne LOD e LOQ |
+
+Nei risultati i valori sotto i limiti restano scritti, ma sono in giallo (in grigio sotto il LOD) e hanno una nota, anche nel foglio.
+
+> Sono stime. Un LOD calcolato da standard molto concentrati è troppo alto: usa standard vicini al limite, e verificalo con un campione.
+
+### Standard interno
+
+Lo standard interno (IS) è un composto aggiunto in quantità nota a standard e campioni. Il calcolo usa il rapporto tra i due segnali, così le perdite di preparazione e il volume iniettato non contano.
+
+1. Scrivi lo standard interno come gli altri composti: nome, tempo di ritenzione e unità. La pendenza non serve.
+2. Sopra la tabella sceglilo in **Standard interno (IS)** e scrivi la sua concentrazione.
+3. In *Inserisci retta di taratura* compare anche il suo segnale, standard per standard. **Conc. IS** si riempie solo dove è diversa dal solito.
+
+![Una retta pesata 1/C² con standard interno: a destra gli scarti di ogni standard.](retta-interno)
+
+La retta diventa *Area/Area IS = m · C/C IS + q*. Se nel campione la concentrazione è un'altra, scrivila in **Conc. IS** nella finestra dell'analisi: vale per tutti i campioni di quella finestra. Lo standard interno resta fuori da frazioni e percentuali; se il suo picco manca, le concentrazioni non si calcolano e il programma lo dice.
 
 Una taratura si salva nel progetto, con i suoi standard. *Su file…* e *Da file…* la portano in un altro (`.sgcal`).
 

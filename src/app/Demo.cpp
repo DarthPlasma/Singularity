@@ -400,16 +400,23 @@ void run(MainWindow& mw, const QString& dir, const QString& dataDir) {
                 const char* const rows[][2] = {{"5", "7,6"}, {"10", "14,8"}, {"25", "37,9"}, {"50", "74,6"}, {"100", "150,1"}};
                 for (int k = 0; k < 5; ++k)
                     for (int c = 0; c < 2; ++c) d->setCell(k, c, rows[k][c]);
+                const auto boxes = d->findChildren<QComboBox*>();
+                good = good && boxes.size() == 2;
+                if (boxes.size() == 2) {
+                    boxes[0]->setCurrentIndex(1);
+                    boxes[1]->setCurrentIndex(1);
+                }
                 settle();
                 d->grab().save(QDir(dir).filePath("34-retta-di-taratura.png"));
             });
             auto* t = cal.findChild<QTableWidget*>();
             auto cell = [&](int c) { return t->item(0, c)->text().replace(',', '.').toDouble(); };
             good = good && first && std::fabs(cell(CalibrationDialog::Slope) - 1.5) < 0.01 && cell(CalibrationDialog::Intercept) != 0 && cell(CalibrationDialog::Min) == 5 &&
-                   cell(CalibrationDialog::Max) == 100 && first->text().contains("5");
+                   cell(CalibrationDialog::Max) == 100 && cell(CalibrationDialog::Lod) > 0 && std::fabs(cell(CalibrationDialog::Loq) / cell(CalibrationDialog::Lod) - 10 / 3.3) < 0.01 && first->text().contains("5");
             const double free = cell(CalibrationDialog::Slope);
             open([&](CalibrationLineDialog* d) {
-                good = good && d->compound().standards.size() == 5 && !d->compound().throughZero;
+                good = good && d->compound().standards.size() == 5 && !d->compound().throughZero && d->compound().weight == ch::Weight::InvConc && d->compound().noise == ch::Noise::Intercept;
+                for (auto* b : d->findChildren<QComboBox*>()) b->setCurrentIndex(0);
                 d->findChild<QCheckBox*>()->setChecked(true);
             });
             good = good && cell(CalibrationDialog::Slope) != free && cell(CalibrationDialog::Intercept) == 0;
@@ -448,7 +455,7 @@ void run(MainWindow& mw, const QString& dir, const QString& dataDir) {
         cw->logResult();
         sing::Worksheet* log = p->sheets.back().get();
         const auto& kept = p->calibrations[0].data.compounds[0];
-        bool good = kept.standards.size() == 5 && kept.throughZero && log->columns.size() == 15 && log->rowCount() == 8 && log->columns[11].unit == "%" && p->calibrations.size() == 1;
+        bool good = kept.standards.size() == 5 && kept.throughZero && log->columns.size() == 16 && log->rowCount() == 8 && log->columns[11].unit == "%" && p->calibrations.size() == 1;
         for (size_t k = 0; good && k < 4; ++k)
             good = log->columns[3].textAt(k) == mix[k].name && std::fabs(log->columns[11].data[k] / mix[k].conc - 1) < 0.02 &&
                    std::fabs(log->columns[14].data[k] / mix[k].conc - 1) < 0.02 && std::fabs(log->columns[5].data[k] / mix[k].area - 1) < 0.02;
@@ -477,7 +484,7 @@ void run(MainWindow& mw, const QString& dir, const QString& dataDir) {
             shot(mw, dir, "29-cromatografia-volumi");
             cw->logResult();
             sing::Worksheet* vl = p->sheets.back().get();
-            bool ok = vl != log && vl->columns.size() == 16 && vl->rowCount() == 8 && log->rowCount() == 8 && vl->columns[11].unit == "uL";
+            bool ok = vl != log && vl->columns.size() == 17 && vl->rowCount() == 8 && log->rowCount() == 8 && vl->columns[11].unit == "uL";
             for (size_t k = 0; ok && k < 4; ++k)
                 ok = std::fabs(vl->columns[11].data[k] / mix[k].conc - 1) < 0.02 && std::fabs(vl->columns[14].data[k] / mix[k].conc - 1) < 0.02 &&
                      std::fabs(vl->columns[14].data[k + 4] / mix[k].conc - 0.5) < 0.01 && std::fabs(vl->columns[15].data[k + 4] - 200) < 1e-6;
@@ -501,7 +508,7 @@ void run(MainWindow& mw, const QString& dir, const QString& dataDir) {
             ok = ok && near(R[0].fraction, h2 / all) && near(R[5].fraction, 15 / (15 + R[4].q.conc));
             shot(mw, dir, "35-tabella-aree");
             sing::Worksheet* out = p->sheet(tw->resultsToSheet());
-            ok = ok && out && out->rowCount() == 7 && out->columns.size() == 8 && out->columns[4].unit == "%" && near(out->columns[4].data[3], 30) &&
+            ok = ok && out && out->rowCount() == 7 && out->columns.size() == 9 && out->columns[4].unit == "%" && near(out->columns[4].data[3], 30) &&
                  out->columns[1].textAt(3) == "CO2" && out->columns[1].textAt(6) == "Xe" && near(out->columns[7].data[0], 100 * h2 / all);
             tw->setMode(ch::Technique::Gas, ch::Output::Concentrations);
             tw->setCalibration(p->calibrations[1].id);  // the lines in uL: volumes by itself
@@ -519,6 +526,69 @@ void run(MainWindow& mw, const QString& dir, const QString& dataDir) {
             ok = ok && tw->state() == state && R.size() == 7 && near(R[3].q.conc, 0.5);
             tw->addCompounds();
             ok = ok && R.size() == 7 && tw->state()["rows"].toArray().size() == 11;
+            {   // internal standard, chosen in the window of the calibrations; LOD and LOQ
+                CalibrationDialog d(p, 0, &mw);
+                for (auto* b : d.findChildren<QPushButton*>())
+                    if (b->text() == tx("Nuova")) b->click();
+                const char* const rows[][11] = {{"Caffeina", "3,1", "", "", "", "", "", "mAU*s", "mg/L", "", ""}, {"Teofillina", "2,2", "", "2", "", "0", "", "mAU*s", "mg/L", "", ""},
+                                                {"IS", "4,5", "", "", "", "", "", "mAU*s", "mg/L", "", ""}};
+                for (int r = 0; r < 3; ++r)
+                    for (int c = 0; c < 11; ++c) d.setCell(r, c, rows[r][c]);
+                d.setCell(1, CalibrationDialog::Lod, "3");
+                d.setCell(1, CalibrationDialog::Loq, "9");
+                const auto boxes = d.findChildren<QComboBox*>();
+                QComboBox* internal = nullptr;
+                for (auto* b : boxes)
+                    if (b->findData("IS") > 0) internal = b;
+                ok = ok && internal;
+                if (internal) internal->setCurrentIndex(internal->findData("IS"));
+                for (auto* e : d.findChildren<QLineEdit*>())
+                    if (e->toolTip().startsWith(tx("La concentrazione dello standard interno, nell'unità della sua riga. Vale per standard e campioni che non ne hanno una propria."))) e->setText("20");
+                d.resize(1400, 420);
+                d.show();
+                settle();
+                QTimer::singleShot(0, qApp, [&] {
+                    auto* l = qobject_cast<CalibrationLineDialog*>(QApplication::activeModalWidget());
+                    ok = ok && l;
+                    if (!l) return;
+                    const char* const st[][3] = {{"1", "0,049", "1"}, {"2", "0,102", "1,01"}, {"5", "0,251", "0,97"}, {"10", "0,498", "1,02"}, {"50", "2,47", "0,99"}, {"100", "5,02", "1"}};
+                    for (int r = 0; r < 6; ++r)
+                        for (int c = 0; c < 3; ++c) l->setCell(r, c, c ? QString::number(QString(st[r][c]).replace(',', '.').toDouble() * 1000).replace('.', ',') : QString(st[r][c]));
+                    const auto b = l->findChildren<QComboBox*>();
+                    b[0]->setCurrentIndex(2);
+                    b[1]->setCurrentIndex(1);
+                    settle();
+                    l->grab().save(QDir(dir).filePath("34-retta-standard-interno.png"));
+                    l->accept();
+                });
+                d.editLine(0);
+                settle();
+                d.grab().save(QDir(dir).filePath("24-tarature-standard-interno.png"));
+                const quint64 id = d.selected();
+                d.accept();
+                const CalibrationSpec* made = p->calibration(id);
+                ok = ok && made && made->data.internal == "IS" && made->data.internalConc == 20 && made->data.compounds.size() == 3 && made->data.compounds[0].lod > 0 &&
+                     std::fabs(made->data.compounds[0].slope - 1) < 0.05;
+                if (made) {
+                    const auto back = calibrationFromJson(toJson(*made)).data;
+                    ok = ok && back.internal == "IS" && back.compounds[0].standards == made->data.compounds[0].standards && back.compounds[0].weight == ch::Weight::InvConc2 && back.compounds[1].loq == 9;
+                }
+                tw->restore({});
+                tw->setCalibration(id);
+                tw->paste("C1\tCaffeina\t1200\n\tTeofillina\t100\n\tIS\t800\nC2\tCaffeina\t1200", 0, T::Sample);
+                ok = ok && R.size() == 4 && std::fabs(R[0].q.conc / (30 / made->data.compounds[0].slope) - 1) < 0.02 && near(R[1].q.conc, 1.25) &&
+                     R[1].q.level == ch::Quantity::BelowLod && R[2].q.internal && R[2].q.conc == 20 && !R[3].q.error.empty() && !std::isfinite(R[3].q.conc);
+                const double before = R[0].q.conc;
+                for (auto* e : tw->findChildren<QLineEdit*>())
+                    if (e->placeholderText().contains("20")) { ok = ok && !e->isHidden(); e->setText("40"); emit e->editingFinished(); }
+                ok = ok && near(R[0].q.conc, 2 * before) && near(R[1].q.conc, 2.5);
+                const auto kept = tw->state();
+                tw->restore(kept);
+                ok = ok && near(R[0].q.conc, 2 * before);
+                shot(mw, dir, "35-standard-interno");
+                sing::Worksheet* sheet = p->sheet(tw->resultsToSheet());
+                ok = ok && sheet && sheet->columns.back().textAt(1) == ss(tx("sotto il LOD")) && sheet->columns.back().textAt(2) == ss(tx("standard interno"));
+            }
             std::printf("[demo] tabella delle aree: %s\n", ok ? "ok" : "ERRORE");
             if (!ok) std::printf("%s\n", qPrintable(tw->debugState()));
             tw->parentWidget()->close();
@@ -755,7 +825,8 @@ void run(MainWindow& mw, const QString& dir, const QString& dataDir) {
         QString tmp = QDir(dir).filePath("analisi.sgp"), err;
         Project copy;
         bool same = mw.project()->writeTo(tmp, &err) && copy.load(tmp, &err) && copy.analyses.size() == before.size() &&
-                    copy.calibrations.size() == 2 && toJson(copy.calibrations[0]) == toJson(mw.project()->calibrations[0]);
+                    copy.calibrations.size() == 3;
+        for (size_t k = 0; same && k < 3; ++k) same = toJson(copy.calibrations[k]) == toJson(mw.project()->calibrations[k]);
         QFile::remove(tmp);
         for (size_t k = 0; same && k < before.size(); ++k) {
             same = copy.analyses[k]->state == before[k];

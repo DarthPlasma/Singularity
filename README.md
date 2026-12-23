@@ -18,7 +18,7 @@ Analisi, calcolo e grafici per dati di laboratorio, in fogli a colonne che conos
 - **Elettrochimica:** fit di impedenza con circuiti equivalenti, verifica di Kramers-Kronig, picchi di voltammetria, Tafel, Butler-Volmer, correzione iR, Randles-Ševčík, Koutecký-Levich, Mott-Schottky, area attiva da doppio strato, elettrodi di riferimento con pH e temperatura.
 - **Batterie:** capacità, efficienza coulombica, ritenzione ed energia per ciclo, curve di carica e scarica, dQ/dV.
 - **Picchi di spettri:** XRD, Raman e UV-Vis, con linea di base, ricerca e fit di picchi sovrapposti; distanza *d* di Bragg e cristalliti di Scherrer.
-- **Cromatografia:** GC e LC, picchi sovrapposti, tarature, concentrazioni, frazioni molari e volumi.
+- **Cromatografia:** GC e LC, picchi sovrapposti, tarature con rette pesate, LOD e LOQ, standard interno; concentrazioni, frazioni molari e volumi.
 - **Statistica e fit:** test t, ANOVA, correlazione, istogrammi, regressioni e funzioni scritte da te, bande di confidenza, confronto tra modelli e fit globale su più curve.
 - **Strumenti:** calcolatrice scientifica con unità, tavola periodica e masse molari da formula.
 - **Claude nel progetto (MCP):** Claude può leggere e modificare il progetto aperto, con tre livelli di consenso. È spento finché non lo attivi.

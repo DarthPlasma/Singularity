@@ -110,6 +110,8 @@ ChromTableWindow::ChromTableWindow(MainWindow* mw, QWidget* parent) : QWidget(pa
     form_->addRow(tx("Unità delle aree:"), signalUnit_);
     form_->addRow(tx("Unità del tempo:"), timeUnit_);
     form_->addRow(tx("Volume iniettato:"), inj);
+    internalConc_ = new QLineEdit;
+    form_->addRow(tx("Conc. IS") + ":", internalConc_);
 
     auto* hint = new QLabel(tx("Scrivi le aree o incollale da Excel. Il composto si sceglie per nome, oppure si riconosce dal tempo di ritenzione. "
                                "Il campione serve solo se ne hai più di uno: vuoto è quello della riga sopra."));
@@ -163,7 +165,7 @@ ChromTableWindow::ChromTableWindow(MainWindow* mw, QWidget* parent) : QWidget(pa
         connect(c, &QComboBox::currentIndexChanged, this, [this] {
             if (!loading_) refresh();
         });
-    for (QLineEdit* e : {signalUnit_, timeUnit_, injected_, injectedUnit_}) connect(e, &QLineEdit::editingFinished, this, &ChromTableWindow::refresh);
+    for (QLineEdit* e : {signalUnit_, timeUnit_, injected_, injectedUnit_, internalConc_}) connect(e, &QLineEdit::editingFinished, this, &ChromTableWindow::refresh);
     connect(table_, &QTableWidget::itemChanged, this, [this] {
         if (!loading_) refresh();
     });
@@ -369,6 +371,7 @@ void ChromTableWindow::refresh() {
     const chrom::Calibration* cal = calibration();
     const bool volumes = output() == chrom::Output::Volumes;
     form_->setRowVisible(4, volumes);
+    quantities::internalField(form_, internalConc_, cal);
 
     // ---- what is written
     const QColor wrong(198, 40, 40);
@@ -443,7 +446,7 @@ void ChromTableWindow::refresh() {
         std::vector<QString> samples;
         for (const Row& r : rows_)
             if (std::find(samples.begin(), samples.end(), r.sample) == samples.end()) samples.push_back(r.sample);
-        int outside = 0;
+        std::vector<chrom::Quantity> every;
         for (const QString& s : samples) {
             std::vector<size_t> mine;
             std::vector<chrom::Peak> peaks;
@@ -461,7 +464,8 @@ void ChromTableWindow::refresh() {
                     once(QString(s.isEmpty() ? tx("%1 compare più volte: se sono campioni diversi, scrivi il nome del campione.")
                                              : tx("%1 compare più volte nello stesso campione.")).arg(qs(cal->compounds[static_cast<size_t>(chosen[i])].name)));
             }
-            const auto q = chrom::quantify(peaks, tp.unit, used.height ? sp.unit : sp.unit / tp.unit, used, who);
+            const auto q = chrom::quantify(peaks, tp.unit, used.height ? sp.unit : sp.unit / tp.unit, used, who, quantities::internalConc(internalConc_));
+            every.insert(every.end(), q.begin(), q.end());
             std::string err;
             std::vector<double> f(q.size(), NAN);
             if (volumes && !badVolume) f = chrom::volumeFractions(q, used, whole, &err);
@@ -475,19 +479,17 @@ void ChromTableWindow::refresh() {
                 r.q = q[i];
                 r.fraction = f[i];
                 unnamed += q[i].compound < 0;
-                outside += q[i].outside;
                 if (q[i].compound < 0) continue;
                 const chrom::Compound& k = cal->compounds[static_cast<size_t>(q[i].compound)];
                 r.compound = qs(k.name);
                 r.unit = qs(sing::parseUnit(k.concUnit).unit.pretty());
-                if (!q[i].error.empty()) once(r.compound + ": " + qs(q[i].error));
                 if (output() == chrom::Output::Concentrations && sing::parseUnit(k.concUnit).unit.dim == sing::parseUnit("L").unit.dim)
                     once(tx("La taratura è in volume: scegli «Volumi» come risultato."));
             }
         }
         if (unnamed) once(QString(output() == chrom::Output::Concentrations || std::isfinite(whole) ? tx("Righe senza composto: %1.")
                                                                                                   : tx("Righe senza composto, escluse dalla somma: %1.")).arg(unnamed));
-        if (outside) once(QString(tx("Valori fuori dall'intervallo tarato: %1.")).arg(outside));
+        quantities::remarks(every, *cal, notes);
     } else if (!cal) {
         once(tx("Scegli una taratura per avere i composti e le concentrazioni."));
     }
@@ -504,11 +506,7 @@ void ChromTableWindow::refresh() {
         item(Conc)->setText(num(r.q.conc) + (have && !one ? " " + r.unit : QString()));
         if (have && r.q.seConc > 0) item(Err)->setText(num(r.q.seConc, 2));
         if (std::isfinite(r.fraction)) item(Frac)->setText(num(100 * r.fraction, 4));
-        if (!r.q.error.empty()) item(Conc)->setToolTip(qs(r.q.error));
-        if (r.q.outside) {
-            item(Conc)->setBackground(QColor(255, 205, 140));
-            item(Conc)->setToolTip(tx("Fuori dall'intervallo tarato"));
-        }
+        quantities::show(item(Conc), r.q);
     }
     auto head = [](const QString& n, const QString& u) { return u.isEmpty() ? n : n + "\n(" + u + ")"; };
     QString shownSignal = su;
@@ -559,6 +557,7 @@ quint64 ChromTableWindow::resultsToSheet() {
     column(R::YErr, tx("Errore"), cu);
     column(R::Label, volumes ? tx("Unità del volume") : tx("Unità conc."), "", true);
     if (frac) column(R::Y, volumes ? tx("Frazione in volume") : tx("Frazione molare"), "%");
+    column(R::Label, tx("Nota"), "", true);
     project_->beginEdit(w->id);
     auto& c = w->columns;
     const sing::Unit to = sing::parseUnit(ss(cu)).unit;
@@ -579,6 +578,7 @@ quint64 ChromTableWindow::resultsToSheet() {
                 c[6].setText(i, ss(num(r.q.conc) + " " + r.unit));
             }
         }
+        if (const QString n = quantities::note(r.q); !n.isEmpty()) c.back().setText(i, ss(n));
         if (frac && std::isfinite(r.fraction)) c[7].setValue(i, 100 * r.fraction);
     }
     project_->endEdit(w->id);
@@ -607,6 +607,7 @@ QJsonObject ChromTableWindow::state() {
             {"timeUnit", timeUnit_->text()},
             {"injected", injected_->text()},
             {"injectedUnit", injectedUnit_->text()},
+            {"internalConc", internalConc_->text()},
             {"calibration", QString::number(calibration_->currentData().toULongLong())}};
 }
 
@@ -618,6 +619,7 @@ void ChromTableWindow::restore(const QJsonObject& o) {
     timeUnit_->setText(o["timeUnit"].toString());
     injected_->setText(o["injected"].toString());
     injectedUnit_->setText(o["injectedUnit"].toString("µL"));
+    internalConc_->setText(o["internalConc"].toString());
     calibration_->setCurrentIndex(std::max(0, calibration_->findData(QVariant::fromValue<quint64>(o["calibration"].toString().toULongLong()))));
     const QJsonArray rows = o["rows"].toArray();
     table_->setRowCount(0);

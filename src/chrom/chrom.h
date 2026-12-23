@@ -52,7 +52,20 @@ double emg(double t, double mu, double sigma, double tau);
 
 struct Standard {
     double conc, signal;  // in the units of the compound
+    // with an internal standard: its signal and, when not the usual one, its
+    // concentration, in the units of that compound
+    double isSignal = kNone, isConc = kNone;
+    bool operator==(const Standard& o) const {
+        auto same = [](double a, double b) { return a == b || (a != a && b != b); };
+        return conc == o.conc && signal == o.signal && same(isSignal, o.isSignal) && same(isConc, o.isConc);
+    }
 };
+
+// How much each standard counts in the line.
+enum class Weight { None, InvConc, InvConc2, InvSignal, InvSignal2 };
+// Where the noise of the limits comes from: LOD = 3.3 s/m, LOQ = 10 s/m (ICH Q2).
+// ByHand: the limits are not computed.
+enum class Noise { Residuals, Intercept, Blank, ByHand };
 
 struct Compound {
     std::string name;
@@ -63,6 +76,10 @@ struct Compound {
     double molarMass = kNone;             // g/mol, to go from mass to moles
     std::vector<Standard> standards;      // what the line was computed from; none: written by hand
     bool throughZero = false;
+    Weight weight = Weight::None;
+    Noise noise = Noise::Residuals;
+    double blankSd = kNone;               // of the signal of the blank, or of its ratio to the internal standard
+    double lod = kNone, loq = kNone;      // as concentrations
 
     double tolerance() const { return window > 0 ? window : 0.02 * std::fabs(time); }
 };
@@ -71,7 +88,13 @@ struct Calibration {
     std::string timeUnit = "min";
     bool height = false;    // the lines are for the height of the peak, not its area
     bool inverse = false;   // C = m S + q instead of S = m C + q
+    // Internal standard: a compound added in a known amount. The lines are then
+    // of S/S(IS) against C/C(IS), and cMin, cMax, lod and loq are for internalConc.
+    std::string internal;        // its name; "" none
+    double internalConc = kNone;  // in its unit
     std::vector<Compound> compounds;
+
+    int internalIndex() const;  // -1 none, or not among the compounds
 };
 
 // "" when the compound can be used.
@@ -80,6 +103,10 @@ std::string check(const Calibration& c, const Compound& k);
 // slope, intercept, their errors and the calibrated interval. One standard is
 // enough through zero. Throws std::invalid_argument with a message for the user.
 stats::LinearFit fitLine(const Calibration& c, Compound& k);
+// Why fitLine gave no limits for k; "" when there is nothing to say.
+std::string limitsProblem(const Compound& k, const stats::LinearFit& f);
+// What the line gives back for a standard, against what it is: 0.02 is 2 % more.
+double backError(const Calibration& c, const Standard& s, const stats::LinearFit& f);
 // The line with its units: "Area = 2.5 mV·min/ppm · C + 0.1 mV·min".
 std::string lineText(const Calibration& c, const Compound& k);
 
@@ -87,19 +114,23 @@ struct Quantity {
     int compound = -1;           // none
     double conc = kNone, seConc = 0;  // in the unit of the compound
     bool outside = false;        // of the calibrated interval
+    bool internal = false;       // the internal standard: its concentration is given
+    enum Level { Quantified, BelowLoq, BelowLod } level = Quantified;
     std::string error;           // why there is no concentration
 };
 
 constexpr int kAuto = -1, kNobody = -2;
 // chosen: for each peak kAuto (by retention time), kNobody or a compound.
 // Each compound goes to one peak only, the nearest.
+// internalConc: of the internal standard in this sample; NaN: the calibration's.
 std::vector<Quantity> quantify(const std::vector<Peak>& peaks, const Unit& timeUnit, const Unit& signalUnit,
-                               const Calibration& c, const std::vector<int>& chosen);
+                               const Calibration& c, const std::vector<int>& chosen, double internalConc = kNone);
 
 enum class Technique { Gas, Liquid };  // gas chromatography, LC
 // Mole fractions (0..1) on the sum of the compounds quantified; NaN for the
 // other peaks. Concentrations in % and ppm are molar in GC, of mass in LC;
-// volumes of gas at the same conditions count as moles (GC only).
+// volumes of gas at the same conditions count as moles (GC only). The internal
+// standard does not count.
 std::vector<double> moleFractions(const std::vector<Quantity>& q, const Calibration& c, Technique technique,
                                   std::string* err = nullptr);
 

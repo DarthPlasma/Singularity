@@ -258,9 +258,18 @@ std::optional<double> resolution(const Peak& a, const Peak& b) {
 std::string check(const Calibration& c, const Compound& k) {
     if (k.name.empty()) return loc("manca il nome del composto");
     if (!std::isfinite(k.time)) return loc("manca il tempo di ritenzione");
-    if (!std::isfinite(k.slope)) return loc("manca la pendenza");
-    if (k.slope == 0) return loc("la pendenza non può essere zero");
-    if (!std::isfinite(k.intercept)) return loc("l'intercetta non è un numero");
+    const bool internal = !c.internal.empty(), itself = internal && k.name == c.internal;
+    if (!itself) {
+        if (!std::isfinite(k.slope)) return loc("manca la pendenza");
+        if (k.slope == 0) return loc("la pendenza non può essere zero");
+        if (!std::isfinite(k.intercept)) return loc("l'intercetta non è un numero");
+    }
+    if (internal) {
+        if (c.internalIndex() < 0) return loc("lo standard interno non è fra i composti: ") + c.internal;
+        if (!(c.internalConc > 0)) return loc("manca la concentrazione dello standard interno");
+        if (!itself && std::any_of(k.standards.begin(), k.standards.end(), [](const Standard& s) { return !(s.isSignal > 0); }))
+            return loc("la retta è senza standard interno: riaprila e scrivi il suo segnale");
+    }
     if (k.concUnit.empty()) return loc("manca l'unità della concentrazione");
     if (const UnitParse u = parseUnit(k.concUnit); !u.ok) return loc("unità della concentrazione: ") + u.error;
     if (const UnitParse u = parseUnit(k.signalUnit); !u.ok) return loc("unità del segnale: ") + u.error;
@@ -271,10 +280,49 @@ std::string check(const Calibration& c, const Compound& k) {
     return {};
 }
 
+int Calibration::internalIndex() const {
+    for (size_t i = 0; i < compounds.size(); ++i)
+        if (!internal.empty() && compounds[i].name == internal) return static_cast<int>(i);
+    return -1;
+}
+
+// What the line is drawn on: concentration and signal, or their ratios to the
+// internal standard.
+static Standard onLine(const Calibration& c, const Standard& s) {
+    if (c.internal.empty()) return s;
+    const double conc = std::isfinite(s.isConc) ? s.isConc : c.internalConc;
+    if (!(conc > 0)) throw std::invalid_argument(loc("Manca la concentrazione dello standard interno"));
+    if (!(s.isSignal > 0)) throw std::invalid_argument(loc("Manca il segnale dello standard interno"));
+    return {s.conc / conc, s.signal / s.isSignal};
+}
+
+std::string limitsProblem(const Compound& k, const stats::LinearFit& f) {
+    if (k.noise == Noise::ByHand) return {};
+    if (k.noise == Noise::Blank) return k.blankSd > 0 ? std::string() : loc("manca la deviazione standard del bianco");
+    if (f.dof <= 0) return loc("servono più standard");
+    if (k.noise == Noise::Intercept && k.throughZero) return loc("la retta per lo zero non ha errore dell'intercetta");
+    if (k.noise == Noise::Residuals && k.weight != Weight::None) return loc("in una retta pesata i residui non sono uguali ovunque: usa l'errore dell'intercetta o il bianco");
+    return {};
+}
+
+double backError(const Calibration& c, const Standard& s, const stats::LinearFit& f) {
+    const Standard r = onLine(c, s);
+    return (c.inverse ? f.slope * r.signal + f.intercept : (r.signal - f.intercept) / f.slope) / r.conc - 1;
+}
+
 stats::LinearFit fitLine(const Calibration& c, Compound& k) {
-    std::vector<double> x, y;
+    std::vector<double> x, y, w;
+    const double one = c.internal.empty() ? 1 : c.internalConc;  // from the line to a concentration
+    if (!(one > 0)) throw std::invalid_argument(loc("Manca la concentrazione dello standard interno"));
     double lo = std::numeric_limits<double>::infinity(), hi = -lo;
-    for (const Standard& s : k.standards) {
+    for (const Standard& written : k.standards) {
+        const Standard s = onLine(c, written);
+        const bool byConc = k.weight == Weight::InvConc || k.weight == Weight::InvConc2, square = k.weight == Weight::InvConc2 || k.weight == Weight::InvSignal2;
+        const double of = k.weight == Weight::None ? 1 : byConc ? s.conc : s.signal;
+        if (!(of > 0))
+            throw std::invalid_argument(byConc ? loc("Con questo peso non può esserci uno standard a concentrazione zero: toglilo o scegli un altro peso")
+                                               : loc("Con questo peso non può esserci uno standard con segnale zero: toglilo o scegli un altro peso"));
+        w.push_back(1 / (square ? of * of : of));
         x.push_back(c.inverse ? s.signal : s.conc);
         y.push_back(c.inverse ? s.conc : s.signal);
         lo = std::min(lo, s.conc);
@@ -288,21 +336,38 @@ stats::LinearFit fitLine(const Calibration& c, Compound& k) {
         f.throughOrigin = true;
         f.r2 = kNone;
     } else {
-        f = stats::linearRegression(x, y, nullptr, k.throughZero);
+        f = stats::linearRegression(x, y, k.weight == Weight::None ? nullptr : &w, k.throughZero);
     }
     if (!std::isfinite(f.slope) || f.slope == 0) throw std::invalid_argument(loc("La retta è orizzontale: il segnale non cambia con la concentrazione"));
     k.slope = f.slope;
     k.intercept = f.intercept;
     k.seSlope = f.dof > 0 ? f.seSlope : 0;
     k.seIntercept = f.dof > 0 ? f.seIntercept : 0;
-    k.cMin = lo < hi ? lo : std::min(0.0, lo);
-    k.cMax = lo < hi ? hi : std::max(0.0, hi);
+    k.cMin = one * (lo < hi ? lo : std::min(0.0, lo));
+    k.cMax = one * (lo < hi ? hi : std::max(0.0, hi));
+    if (k.noise != Noise::ByHand) {
+        k.lod = k.loq = kNone;
+        if (limitsProblem(k, f).empty()) {
+            const double s = k.noise == Noise::Residuals ? f.sigma : k.noise == Noise::Intercept ? f.seIntercept : k.blankSd;
+            // the inverse line has concentrations on Y already
+            const double conc = c.inverse ? (k.noise == Noise::Blank ? s * std::fabs(f.slope) : s) : s / std::fabs(f.slope);
+            k.lod = 3.3 * conc * one;
+            k.loq = 10 * conc * one;
+        }
+    }
     return f;
 }
 
 std::string lineText(const Calibration& c, const Compound& k) {
     const UnitParse s = parseUnit(k.signalUnit), q = parseUnit(k.concUnit);
     if (!s.ok || !q.ok) return {};
+    if (!c.internal.empty()) {
+        if (k.name == c.internal) return loc("standard interno (IS): ") + num(c.internalConc) + " " + q.unit.pretty();
+        const std::string a = c.height ? loc("Altezza") : loc("Area"), S = a + "/" + a + " IS", C = "C/C IS";
+        std::string t = (c.inverse ? C : S) + " = " + num(k.slope) + " · " + (c.inverse ? S : C);
+        if (k.intercept != 0) t += (k.intercept < 0 ? " − " : " + ") + num(std::fabs(k.intercept));
+        return t;
+    }
     const std::string signal = c.height ? loc("Altezza") : loc("Area");
     // written as a ratio: units that cancel (mV/V) must still be seen
     const std::string su = k.signalUnit.empty() ? loc("[segnale]") : s.unit.pretty(), cu = q.unit.pretty();
@@ -313,7 +378,7 @@ std::string lineText(const Calibration& c, const Compound& k) {
 }
 
 std::vector<Quantity> quantify(const std::vector<Peak>& peaks, const Unit& timeUnit, const Unit& signalUnit, const Calibration& c,
-                               const std::vector<int>& chosen) {
+                               const std::vector<int>& chosen, double internalConc) {
     std::vector<Quantity> out(peaks.size());
     const UnitParse ct = parseUnit(c.timeUnit);
     const bool sameTime = timeUnit.isPlain() || !ct.ok || !timeUnit.compatible(ct.unit);
@@ -345,22 +410,51 @@ std::vector<Quantity> quantify(const std::vector<Peak>& peaks, const Unit& timeU
         }
 
     const Unit given = c.height ? signalUnit : signalUnit * timeUnit;
+    // the signal of a peak in the unit of its line; "" or what is wrong
+    auto signal = [&](const Peak& p, const Compound& k, double& s, double& se) -> std::string {
+        s = c.height ? p.height : p.area;
+        se = c.height ? 0 : p.seArea;
+        if (!k.signalUnit.empty()) {
+            const Unit want = parseUnit(k.signalUnit).unit;
+            if (!given.compatible(want))
+                return (c.height ? loc("altezza in ") : loc("area in ")) + (given.isPlain() ? loc("numeri senza unità") : given.pretty()) +
+                          loc(", taratura in ") + want.pretty();
+            s = convertValue(s, given, want);
+            se *= given.factor / want.factor;
+        }
+        return {};
+    };
+
+    const bool internal = !c.internal.empty();
+    const int is = c.internalIndex();
+    const double isConc = std::isnan(internalConc) ? c.internalConc : internalConc;
+    double isSignal = kNone, seIs = 0;
+    std::string isError;
+    if (internal && is >= 0) {
+        isError = loc("nel campione manca il picco dello standard interno: ") + c.internal;
+        for (size_t i = 0; i < peaks.size(); ++i)
+            if (out[i].compound == is) isError = signal(peaks[i], c.compounds[static_cast<size_t>(is)], isSignal, seIs);
+        if (isError.empty() && !(isSignal > 0)) isError = loc("il segnale dello standard interno non è maggiore di zero");
+        if (!(isConc > 0)) isError = loc("la concentrazione dello standard interno non è valida");
+    }
     for (size_t i = 0; i < peaks.size(); ++i) {
         Quantity& q = out[i];
         if (q.compound < 0) continue;
         const Compound& k = c.compounds[static_cast<size_t>(q.compound)];
         q.error = check(c, k);
+        if (q.error.empty()) q.error = isError;
         if (!q.error.empty()) continue;
-        double s = c.height ? peaks[i].height : peaks[i].area, se = c.height ? 0 : peaks[i].seArea;
-        if (!k.signalUnit.empty()) {
-            const Unit want = parseUnit(k.signalUnit).unit;
-            if (!given.compatible(want)) {
-                q.error = (c.height ? loc("altezza in ") : loc("area in ")) + (given.isPlain() ? loc("numeri senza unità") : given.pretty()) +
-                          loc(", taratura in ") + want.pretty();
-                continue;
-            }
-            s = convertValue(s, given, want);
-            se *= given.factor / want.factor;
+        if (q.compound == is) {
+            q.internal = true;
+            q.conc = isConc;
+            continue;
+        }
+        double s = 0, se = 0;
+        q.error = signal(peaks[i], k, s, se);
+        if (!q.error.empty()) continue;
+        if (internal) {
+            se = std::hypot(se, s * seIs / isSignal) / isSignal;
+            s /= isSignal;
         }
         if (c.inverse) {
             q.conc = k.slope * s + k.intercept;
@@ -369,7 +463,15 @@ std::vector<Quantity> quantify(const std::vector<Peak>& peaks, const Unit& timeU
             q.conc = (s - k.intercept) / k.slope;
             q.seConc = std::sqrt(se * se + std::pow(k.seIntercept, 2) + std::pow(q.conc * k.seSlope, 2)) / std::fabs(k.slope);
         }
-        q.outside = (std::isfinite(k.cMin) && q.conc < k.cMin) || (std::isfinite(k.cMax) && q.conc > k.cMax) || q.conc < 0;
+        double asTaken = q.conc;  // as the calibration was made
+        if (internal) {
+            asTaken *= c.internalConc;
+            q.conc *= isConc;
+            q.seConc *= isConc;
+        }
+        q.outside = (std::isfinite(k.cMin) && asTaken < k.cMin) || (std::isfinite(k.cMax) && asTaken > k.cMax) || q.conc < 0;
+        if (asTaken < k.lod) q.level = Quantity::BelowLod;
+        else if (asTaken < k.loq) q.level = Quantity::BelowLoq;
     }
     return out;
 }
@@ -385,7 +487,7 @@ std::vector<double> moleFractions(const std::vector<Quantity>& q, const Calibrat
     int group = -1;
     double sum = 0;
     for (size_t i = 0; i < q.size(); ++i) {
-        if (q[i].compound < 0 || !std::isfinite(q[i].conc)) continue;
+        if (q[i].compound < 0 || q[i].internal || !std::isfinite(q[i].conc)) continue;
         const Compound& k = c.compounds[static_cast<size_t>(q[i].compound)];
         const Unit u = parseUnit(k.concUnit).unit;
         int own;
@@ -416,7 +518,7 @@ std::vector<double> volumeFractions(const std::vector<Quantity>& q, const Calibr
     const Dim litre = parseUnit("L").unit.dim;
     double sum = 0;
     for (size_t i = 0; i < q.size(); ++i) {
-        if (q[i].compound < 0 || !std::isfinite(q[i].conc)) continue;
+        if (q[i].compound < 0 || q[i].internal || !std::isfinite(q[i].conc)) continue;
         const Compound& k = c.compounds[static_cast<size_t>(q[i].compound)];
         const Unit u = parseUnit(k.concUnit).unit;
         if (u.dim != litre) {

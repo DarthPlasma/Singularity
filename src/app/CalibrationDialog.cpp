@@ -5,6 +5,7 @@
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QFile>
+#include <QFormLayout>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QHBoxLayout>
@@ -35,8 +36,69 @@ namespace chrom = sing::chrom;
 namespace {
 QString cellNumber(double v) { return std::isfinite(v) ? prefs::inSheet(QString::number(v, 'g', 10)) : QString(); }
 // The standards stay with their row, on its first cell.
-constexpr int kStandards = Qt::UserRole + 1, kThroughZero = Qt::UserRole + 2;
+constexpr int kStandards = Qt::UserRole + 1, kChoices = Qt::UserRole + 2;
 }  // namespace
+
+namespace quantities {
+double internalConc(const QLineEdit* e) {
+    QString t = e->text().trimmed();
+    if (t.isEmpty()) return NAN;
+    bool ok = false;
+    const double v = t.replace(',', '.').toDouble(&ok);
+    return ok && std::isfinite(v) && v > 0 ? v : -1;
+}
+
+void internalField(QFormLayout* f, QLineEdit* e, const chrom::Calibration* c) {
+    const bool on = c && !c->internal.empty();
+    f->setRowVisible(e, on);
+    if (!on) return;
+    const int k = c->internalIndex();
+    const QString unit = k >= 0 ? qs(sing::parseUnit(c->compounds[static_cast<size_t>(k)].concUnit).unit.pretty()) : QString();
+    if (auto* l = qobject_cast<QLabel*>(f->labelForField(e))) l->setText(tx("Conc. IS") + (unit.isEmpty() ? QString() : " (" + unit + ")") + ":");
+    e->setPlaceholderText(QString(tx("%1, dalla taratura")).arg(cellNumber(c->internalConc)));
+    e->setToolTip(QString(tx("Concentrazione dello standard interno (%1) nel campione. Vuota: quella della taratura.")).arg(qs(c->internal)));
+}
+
+QString note(const chrom::Quantity& q) {
+    if (!q.error.empty()) return qs(q.error);
+    if (q.internal) return tx("standard interno");
+    if (q.level == chrom::Quantity::BelowLod) return tx("sotto il LOD");
+    if (q.level == chrom::Quantity::BelowLoq) return tx("sotto il LOQ");
+    return q.outside ? tx("fuori dall'intervallo tarato") : QString();
+}
+
+void show(QTableWidgetItem* it, const chrom::Quantity& q) {
+    if (const QString n = note(q); !n.isEmpty()) it->setToolTip(n.left(1).toUpper() + n.mid(1));
+    if (q.level == chrom::Quantity::BelowLod) it->setForeground(QColor(130, 130, 130));
+    if (q.level != chrom::Quantity::Quantified) it->setBackground(QColor(255, 236, 170));
+    else if (q.outside) it->setBackground(QColor(255, 205, 140));
+}
+
+void remarks(const std::vector<chrom::Quantity>& all, const chrom::Calibration& c, QStringList& notes) {
+    QStringList errors;
+    std::vector<QStringList> who;
+    for (const chrom::Quantity& q : all) {
+        if (q.error.empty()) continue;
+        auto k = errors.indexOf(qs(q.error));
+        if (k < 0) {
+            k = errors.size();
+            errors << qs(q.error);
+            who.emplace_back();
+        }
+        if (const QString n = qs(c.compounds[static_cast<size_t>(q.compound)].name); !who[static_cast<size_t>(k)].contains(n)) who[static_cast<size_t>(k)] << n;
+    }
+    for (int k = 0; k < errors.size(); ++k) notes << who[static_cast<size_t>(k)].join(", ") + ": " + errors[k];
+    int lod = 0, loq = 0, outside = 0;  // each value in one place only, as in note()
+    for (const chrom::Quantity& q : all) {
+        if (q.level == chrom::Quantity::BelowLod) ++lod;
+        else if (q.level == chrom::Quantity::BelowLoq) ++loq;
+        else outside += q.outside;
+    }
+    if (lod) notes << QString(tx("Valori sotto il limite di rilevabilità (LOD): %1.")).arg(lod);
+    if (loq) notes << QString(tx("Valori sotto il limite di quantificazione (LOQ): %1.")).arg(loq);
+    if (outside) notes << QString(tx("Valori fuori dall'intervallo tarato: %1.")).arg(outside);
+}
+}  // namespace quantities
 
 CalibrationDialog::CalibrationDialog(Project* p, quint64 selected, QWidget* parent) : QDialog(parent), project_(p), list_(p->calibrations) {
     setWindowTitle(tx("Tarature"));
@@ -137,10 +199,21 @@ CalibrationDialog::CalibrationDialog(Project* p, quint64 selected, QWidget* pare
     opts->addSpacing(16);
     opts->addWidget(new QLabel(tx("Retta:")));
     opts->addWidget(form_);
+    opts->addSpacing(16);
+    internal_ = new QComboBox;
+    internal_->setMinimumWidth(110);
+    internal_->setToolTip(tx("Un composto aggiunto in quantità nota a standard e campioni. La retta usa i rapporti con il suo segnale, così le perdite e il volume iniettato non contano."));
+    internalConc_ = new QLineEdit;
+    internalConc_->setMaximumWidth(80);
+    internalConc_->setToolTip(tx("La concentrazione dello standard interno, nell'unità della sua riga. Vale per standard e campioni che non ne hanno una propria."));
+    opts->addWidget(new QLabel(tx("Standard interno (IS):")));
+    opts->addWidget(internal_);
+    opts->addWidget(new QLabel(tx("conc.:")));
+    opts->addWidget(internalConc_);
     opts->addStretch(1);
 
     table_ = new QTableWidget(0, Columns);
-    table_->horizontalHeader()->setSectionResizeMode(Line, QHeaderView::Stretch);
+    table_->horizontalHeader()->setStretchLastSection(true);
     table_->horizontalHeader()->moveSection(Standards, 1);  // beside the name, always in sight
     table_->verticalHeader()->setDefaultSectionSize(24);
     table_->installEventFilter(this);
@@ -179,20 +252,13 @@ CalibrationDialog::CalibrationDialog(Project* p, quint64 selected, QWidget* pare
     connect(timeUnit_, &QLineEdit::textChanged, this, [this] { refreshLines(); });
     connect(signal_, &QComboBox::currentIndexChanged, this, [this] { refreshLines(); });
     connect(form_, &QComboBox::currentIndexChanged, this, [this] {
-        if (loading_) return;
-        // the lines computed here follow the form chosen
-        chrom::Calibration c;
-        c.inverse = form_->currentIndex() == 1;
-        for (int r = 0; r < table_->rowCount(); ++r) {
-            chrom::Compound k = compoundAt(r, nullptr);
-            if (k.standards.empty()) continue;
-            try {
-                chrom::fitLine(c, k);
-                writeLine(r, k);
-            } catch (const std::invalid_argument&) {  // the line stays, to be looked at
-            }
-        }
-        refreshLines();
+        if (!loading_) fitAgain();
+    });
+    connect(internal_, &QComboBox::currentIndexChanged, this, [this] {
+        if (!loading_) fitAgain();
+    });
+    connect(internalConc_, &QLineEdit::textChanged, this, [this] {
+        if (!loading_) fitAgain();
     });
 
     if (list_.empty()) {
@@ -246,7 +312,7 @@ void CalibrationDialog::showCalibration(int index) {
     loading_ = true;
     current_ = index;
     for (QPushButton* b : needOne_) b->setEnabled(index >= 0);
-    for (QWidget* w : std::initializer_list<QWidget*>{which_, table_, timeUnit_, signal_, form_}) w->setEnabled(index >= 0);
+    for (QWidget* w : std::initializer_list<QWidget*>{which_, table_, timeUnit_, signal_, form_, internal_, internalConc_}) w->setEnabled(index >= 0);
     table_->setRowCount(0);
     if (index >= 0) {
         const chrom::Calibration& c = list_[static_cast<size_t>(index)].data;
@@ -254,6 +320,11 @@ void CalibrationDialog::showCalibration(int index) {
         timeUnit_->setText(qs(c.timeUnit));
         signal_->setCurrentIndex(c.height ? 1 : 0);
         form_->setCurrentIndex(c.inverse ? 1 : 0);
+        internal_->clear();
+        internal_->addItem(tx("nessuno"), "");
+        if (!c.internal.empty()) internal_->addItem(qs(c.internal), qs(c.internal));
+        internal_->setCurrentIndex(internal_->count() - 1);
+        internalConc_->setText(cellNumber(c.internalConc));
         addRows(std::max<int>(12, static_cast<int>(c.compounds.size()) + 3));
         loading_ = true;
         for (size_t r = 0; r < c.compounds.size(); ++r) {
@@ -261,7 +332,7 @@ void CalibrationDialog::showCalibration(int index) {
             const QString cells[] = {qs(k.name), cellNumber(k.time), cellNumber(k.window), cellNumber(k.slope),
                                      k.seSlope != 0 ? cellNumber(k.seSlope) : QString(), cellNumber(k.intercept),
                                      k.seIntercept != 0 ? cellNumber(k.seIntercept) : QString(), qs(k.signalUnit), qs(k.concUnit),
-                                     cellNumber(k.cMin), cellNumber(k.cMax), cellNumber(k.molarMass)};
+                                     cellNumber(k.cMin), cellNumber(k.cMax), cellNumber(k.molarMass), cellNumber(k.lod), cellNumber(k.loq)};
             for (int col = 0; col < Line; ++col) table_->item(static_cast<int>(r), col)->setText(cells[col]);
             setStandards(static_cast<int>(r), k);
         }
@@ -269,9 +340,15 @@ void CalibrationDialog::showCalibration(int index) {
     loading_ = false;
     refreshLines();
     table_->resizeColumnsToContents();
-    table_->horizontalHeader()->setSectionResizeMode(Line, QHeaderView::Stretch);
     table_->setColumnWidth(Name, std::max(120, table_->columnWidth(Name)));
     table_->setColumnWidth(Standards, fontMetrics().horizontalAdvance(tx("Inserisci retta di taratura")) + 20);
+    // the line can be read whole: with little room the table scrolls
+    int others = 0;
+    for (int c = 0; c < Columns; ++c)
+        if (c != Line) others += table_->columnWidth(c);
+    const bool room = others + 260 < table_->viewport()->width();
+    table_->horizontalHeader()->setStretchLastSection(room);
+    if (!room) table_->setColumnWidth(Line, 260);
 }
 
 bool CalibrationDialog::emptyRow(int row) const {
@@ -304,18 +381,49 @@ chrom::Compound CalibrationDialog::compoundAt(int row, QString* err) const {
     k.cMin = number(Min, NAN);
     k.cMax = number(Max, NAN);
     k.molarMass = number(MolarMass, NAN);
-    for (const QVariant& v : table_->item(row, Name)->data(kStandards).toList()) k.standards.push_back({v.toPointF().x(), v.toPointF().y()});
-    k.throughZero = table_->item(row, Name)->data(kThroughZero).toBool();
+    k.lod = number(Lod, NAN);
+    k.loq = number(Loq, NAN);
+    for (const QVariant& v : table_->item(row, Name)->data(kStandards).toList()) {
+        const QVariantList s = v.toList();
+        k.standards.push_back({s[0].toDouble(), s[1].toDouble(), s[2].toDouble(), s[3].toDouble()});
+    }
+    if (const QVariantList c = table_->item(row, Name)->data(kChoices).toList(); c.size() == 4) {
+        k.throughZero = c[0].toBool();
+        k.weight = static_cast<chrom::Weight>(c[1].toInt());
+        k.noise = static_cast<chrom::Noise>(c[2].toInt());
+        k.blankSd = c[3].toDouble();
+    }
     return k;
+}
+
+chrom::Calibration CalibrationDialog::options() const {
+    chrom::Calibration c;
+    c.timeUnit = ss(timeUnit_->text().trimmed());
+    c.height = signal_->currentIndex() == 1;
+    c.inverse = form_->currentIndex() == 1;
+    c.internal = ss(internal_->currentData().toString());
+    if (const double v = quantities::internalConc(internalConc_); v > 0) c.internalConc = v;
+    return c;
+}
+
+void CalibrationDialog::fitAgain() {
+    const chrom::Calibration c = options();
+    for (int r = 0; r < table_->rowCount(); ++r) {
+        chrom::Compound k = compoundAt(r, nullptr);
+        if (k.standards.empty() || (!c.internal.empty() && k.name == c.internal)) continue;
+        try {
+            chrom::fitLine(c, k);
+            writeLine(r, k);
+        } catch (const std::invalid_argument&) {  // the line stays, to be looked at
+        }
+    }
+    refreshLines();
 }
 
 void CalibrationDialog::store() {
     if (current_ < 0) return;
     chrom::Calibration& c = list_[static_cast<size_t>(current_)].data;
-    c.timeUnit = ss(timeUnit_->text().trimmed());
-    c.height = signal_->currentIndex() == 1;
-    c.inverse = form_->currentIndex() == 1;
-    c.compounds.clear();
+    c = options();
     for (int r = 0; r < table_->rowCount(); ++r)
         if (!emptyRow(r)) c.compounds.push_back(compoundAt(r, nullptr));
 }
@@ -323,23 +431,41 @@ void CalibrationDialog::store() {
 void CalibrationDialog::refreshLines() {
     if (loading_) return;
     loading_ = true;
-    const bool height = signal_->currentIndex() == 1, inverse = form_->currentIndex() == 1;
+    {   // the compounds to choose from; the one chosen stays also when it is no more there: said in red
+        const QString chosen = internal_->currentData().toString();
+        QStringList names;
+        for (int r = 0; r < table_->rowCount(); ++r)
+            if (const QString n = table_->item(r, Name)->text().trimmed(); !n.isEmpty() && !names.contains(n)) names << n;
+        if (!chosen.isEmpty() && !names.contains(chosen)) names << chosen;
+        QStringList now;
+        for (int i = 1; i < internal_->count(); ++i) now << internal_->itemText(i);
+        if (now != names) {
+            internal_->clear();
+            internal_->addItem(tx("nessuno"), "");
+            for (const QString& n : names) internal_->addItem(n, n);
+            internal_->setCurrentIndex(std::max(0, internal_->findData(chosen)));
+        }
+    }
+    chrom::Calibration c = options();
+    const bool height = c.height, internal = !c.internal.empty();
+    internalConc_->setEnabled(internal);
+    for (int r = 0; r < table_->rowCount(); ++r)
+        if (!emptyRow(r)) c.compounds.push_back(compoundAt(r, nullptr));
     const QString s = height ? tx("Altezza") : tx("Area"), t = timeUnit_->text().trimmed();
-    form_->setItemText(0, s + " = m · C + q");
-    form_->setItemText(1, "C = m · " + s + " + q");
+    const QString S = internal ? s + "/" + s + " IS" : s, C = internal ? "C/C IS" : "C";
+    form_->setItemText(0, S + " = m · " + C + " + q");
+    form_->setItemText(1, C + " = m · " + S + " + q");
     const QString heads[] = {tx("Composto"), tx("t ritenzione") + "\n(" + t + ")", tx("Tolleranza ±") + "\n(" + t + ")", tx("Pendenza") + "\nm",
                              tx("Errore di m") + "\n±", tx("Intercetta") + "\nq", tx("Errore di q") + "\n±",
                              (height ? tx("Unità dell'altezza") : tx("Unità dell'area")), tx("Unità di C\n(conc. o volume)"),
-                             tx("Da") + "\n" + tx("(tarato)"), tx("A") + "\n" + tx("(tarato)"), tx("Massa molare") + "\n(g/mol)", tx("Retta con le unità"), tx("Standard")};
+                             tx("Da") + "\n" + tx("(tarato)"), tx("A") + "\n" + tx("(tarato)"), tx("Massa molare") + "\n(g/mol)", "LOD", "LOQ", tx("Retta con le unità"), tx("Standard")};
     for (int c = 0; c < Columns; ++c) table_->setHorizontalHeaderItem(c, new QTableWidgetItem(heads[c]));
     table_->horizontalHeaderItem(Window)->setToolTip(tx("Quanto il picco può distare dal tempo di ritenzione. Vuota: 2 % del tempo."));
     table_->horizontalHeaderItem(SignalUnit)->setToolTip(tx("Per esempio mV·min o mV·s. Vuota: la stessa del cromatogramma."));
     table_->horizontalHeaderItem(ConcUnit)->setToolTip(tx("Per esempio ppm, %, mol/L, mg/L; µL (o uL) per le tarature in volume"));
     table_->horizontalHeaderItem(MolarMass)->setToolTip(tx("Serve solo per le frazioni molari da concentrazioni in massa"));
-    chrom::Calibration c;
-    c.timeUnit = ss(t);
-    c.height = height;
-    c.inverse = inverse;
+    table_->horizontalHeaderItem(Lod)->setToolTip(tx("Limite di rilevabilità, nell'unità di C. Si calcola con la retta dagli standard, o si scrive a mano."));
+    table_->horizontalHeaderItem(Loq)->setToolTip(tx("Limite di quantificazione, nell'unità di C. Si calcola con la retta dagli standard, o si scrive a mano."));
     for (int r = 0; r < table_->rowCount(); ++r) {
         QTableWidgetItem* it = table_->item(r, Line);
         QString err, text;
@@ -353,17 +479,18 @@ void CalibrationDialog::refreshLines() {
         it->setToolTip(it->text());
         if (emptyRow(r)) setStandards(r, {});  // a row cleared is a new one
         const auto points = table_->item(r, Name)->data(kStandards).toList().size();
+        const bool itself = internal && table_->item(r, Name)->text().trimmed() == qs(c.internal);
         if (auto* b = qobject_cast<QToolButton*>(table_->cellWidget(r, Standards)))
-            b->setText(points ? QString(tx("Modifica retta (punti: %1)")).arg(points) : tx("Inserisci retta di taratura"));
+            b->setEnabled(!itself), b->setText(itself ? tx("standard interno") : points ? QString(tx("Modifica retta (punti: %1)")).arg(points) : tx("Inserisci retta di taratura"));
     }
     loading_ = false;
 }
 
 void CalibrationDialog::setStandards(int row, const chrom::Compound& k) {
     QVariantList points;
-    for (const chrom::Standard& s : k.standards) points << QPointF(s.conc, s.signal);
+    for (const chrom::Standard& s : k.standards) points << QVariant(QVariantList{s.conc, s.signal, s.isSignal, s.isConc});
     table_->item(row, Name)->setData(kStandards, points);
-    table_->item(row, Name)->setData(kThroughZero, k.throughZero);
+    table_->item(row, Name)->setData(kChoices, QVariantList{k.throughZero, static_cast<int>(k.weight), static_cast<int>(k.noise), k.blankSd});
 }
 
 void CalibrationDialog::writeLine(int row, const chrom::Compound& k) {
@@ -379,14 +506,22 @@ void CalibrationDialog::writeLine(int row, const chrom::Compound& k) {
     put(InterceptErr, k.seIntercept, 3);
     put(Min, k.cMin);
     put(Max, k.cMax);
+    if (k.noise != chrom::Noise::ByHand) {
+        put(Lod, k.lod, 4);
+        put(Loq, k.loq, 4);
+    }
     loading_ = was;
 }
 
 void CalibrationDialog::editLine(int row) {
     setFocus();  // ends the cell being written
-    chrom::Calibration c;
-    c.height = signal_->currentIndex() == 1;
-    c.inverse = form_->currentIndex() == 1;
+    chrom::Calibration c = options();
+    if (!c.internal.empty() && !(c.internalConc > 0)) {
+        QMessageBox::warning(this, tx("Tarature"), tx("Scrivi prima la concentrazione dello standard interno, in alto."));
+        return;
+    }
+    for (int r = 0; r < table_->rowCount(); ++r)
+        if (!emptyRow(r)) c.compounds.push_back(compoundAt(r, nullptr));
     CalibrationLineDialog d(c, compoundAt(row, nullptr), this);
     if (d.exec() != QDialog::Accepted) return;
     loading_ = true;
@@ -394,7 +529,7 @@ void CalibrationDialog::editLine(int row) {
     setStandards(row, d.compound());
     loading_ = false;
     refreshLines();
-    for (int col : {Slope, SlopeErr, Intercept, InterceptErr, Min, Max}) table_->resizeColumnToContents(col);
+    for (int col : {Slope, SlopeErr, Intercept, InterceptErr, Min, Max, Lod, Loq}) table_->resizeColumnToContents(col);
 }
 
 void CalibrationDialog::setCell(int row, int column, const QString& text) { table_->item(row, column)->setText(text); }
