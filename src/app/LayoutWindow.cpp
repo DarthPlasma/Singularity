@@ -12,6 +12,7 @@
 #include <QLabel>
 #include <QListWidget>
 #include <QMenu>
+#include <QMessageBox>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPushButton>
@@ -19,6 +20,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "app/Dialogs.h"
 #include "app/Lang.h"
 #include "app/PlotDialogs.h"
 #include "app/Presets.h"
@@ -120,6 +122,7 @@ void LayoutView::render(QPainter& p, const QRectF& target) {
     const auto r = places();
     for (int k = 0; l && k < r.size(); ++k) {
         painter_->setGraph(project_->graph(l->items[k].graph));
+        painter_->setClear(l->items[k].clear);
         painter_->render(p, r[k]);
         drawIndex(p, *l, k, r[k]);
     }
@@ -149,16 +152,19 @@ void LayoutView::paintEvent(QPaintEvent*) {
         const QSize px((r[k].size() * z * dpr).toSize().expandedTo({1, 1}));
         if (cache_[k].size() != px) {
             cache_[k] = QPixmap(px);
-            cache_[k].fill(Qt::white);
+            cache_[k].fill(Qt::transparent);
             QPainter g(&cache_[k]);
             g.scale(px.width() / r[k].width(), px.height() / r[k].height());
             painter_->setGraph(project_->graph(l->items[k].graph));
+            painter_->setClear(l->items[k].clear);
             painter_->render(g, QRectF(QPointF(0, 0), r[k].size()));
         }
         const QRectF at(o + (r[k].topLeft() - pg.topLeft()) * z, r[k].size() * z);
         // on whole pixels, or it would be drawn blurred
         const QPointF whole(std::round(at.x() * dpr) / dpr, std::round(at.y() * dpr) / dpr);
+        if (k == drag_ && moved_) p.setOpacity(0.6);  // to see what it goes over
         p.drawPixmap(QRectF(whole, QSizeF(px) / dpr), cache_[k], QRectF(cache_[k].rect()));
+        p.setOpacity(1);
         p.save();
         p.translate(o - pg.topLeft() * z);
         p.scale(z, z);
@@ -239,10 +245,10 @@ void LayoutView::mouseMoveEvent(QMouseEvent* e) {
         for (int k = 0; k < l->items.size(); ++k) {
             if (k == drag_) continue;
             const QRectF q = l->items[k].rect;
-            left << q.right() + kColumnGap;
-            right << q.left() - kColumnGap;
-            top << q.bottom() + kColumnGap + strip;
-            bottom << q.top() - kColumnGap - strip;
+            left << q.right() + l->gap();
+            right << q.left() - l->gap();
+            top << q.bottom() + l->gap() + strip;
+            bottom << q.top() - l->gap() - strip;
         }
         double dx = pull(r.left(), left), dy = pull(r.top(), top);
         if (dx == 0) dx = pull(r.right(), right);
@@ -270,7 +276,136 @@ void LayoutView::mouseDoubleClickEvent(QMouseEvent* e) {
     if (const int k = itemAt(e->position()); l && k >= 0) emit openRequested(l->items[k].graph);
 }
 
-void LayoutView::contextMenuEvent(QContextMenuEvent* e) { emit menuRequested(e->globalPos()); }
+void LayoutView::contextMenuEvent(QContextMenuEvent* e) { emit menuRequested(e->globalPos(), e->pos()); }
+
+// ============================================================ common scale
+
+namespace {
+
+// What an axis measures: its unit and its reference electrode.
+struct Measure {
+    quint64 graph = 0;
+    int layer = 0;
+    QString name;  // of the graph
+    sing::UnitParse unit;
+    QString written, reference;
+    double lo = 0, hi = 0;
+    bool log = false;
+    QString shown() const { return unit.ok ? (unit.unit.isPlain() ? tx("numeri senza unità") : qs(unit.unit.pretty())) : written; }
+};
+
+AxisSpec& axisOf(LayerSpec& L, int axis) { return axis == 0 ? L.x : L.y; }
+
+bool measure(const Project& p, const GraphSpec& g, int layer, int axis, Measure& m, bool& any, QString* err) {
+    any = false;
+    for (const SeriesSpec& s : g.layers[layer].series) {
+        const sing::Worksheet* w = p.sheet(s.sheet);
+        if (!w || (axis == 1 && s.y2)) continue;
+        const bool table = !s.zCols.isEmpty();
+        if (!table && !w->byId(s.yCol)) continue;
+        const sing::Column* c = axis == 0 ? (s.xCol ? w->byId(s.xCol) : nullptr) : table ? nullptr : w->byId(s.yCol);
+        if (c && c->kind != sing::ColumnKind::Number) c = nullptr;
+        Measure now;
+        now.unit = c ? c->parsedUnit() : sing::parseUnit("");
+        now.written = c ? qs(c->unit) : QString();
+        now.reference = c && c->reference ? qs(c->reference->shown.name) : QString();
+        if (!any) {
+            m.unit = now.unit;
+            m.written = now.written;
+            m.reference = now.reference;
+        } else if (m.shown() != now.shown()) {
+            *err = QString(tx("«%1» ha già unità diverse sullo stesso asse (%2, %3).")).arg(g.name, m.shown(), now.shown());
+            return false;
+        }
+        any = true;
+    }
+    return true;
+}
+
+QString quantity(const Measure& m) {
+    const QString q = m.unit.ok && !m.unit.unit.isPlain() ? qs(sing::quantityName(m.unit.unit.dim)) : QString();
+    return q.isEmpty() ? m.shown() : m.shown() + " (" + q + ")";
+}
+
+}  // namespace
+
+bool commonScale(Project& p, const LayoutSpec& l, bool x, bool y, QString* err) {
+    PlotWidget plot;  // never shown: tells the intervals drawn now
+    plot.setProvider([&p](const SeriesSpec& s, PlotWidget::Data& d) { return p.seriesData(s, d); });
+    const QVector<QRectF> places = p.layoutPlaces(l);
+    QVector<Measure> all[2];
+    for (int k = 0; k < l.items.size(); ++k) {
+        GraphSpec* g = p.graph(l.items[k].graph);
+        if (!g) continue;
+        plot.setGraph(g);
+        plot.resize(places[k].size().toSize());
+        plot.grab();
+        for (int layer = 0; layer < g->layers.size(); ++layer)
+            for (int axis = 0; axis < 2; ++axis) {
+                if (!(axis == 0 ? x : y)) continue;
+                Measure m;
+                m.graph = g->id;
+                m.layer = layer;
+                m.name = g->name;
+                m.log = axisOf(g->layers[layer], axis).log;
+                bool any = false;
+                if (!measure(p, *g, layer, axis, m, any, err)) return false;
+                if (any && plot.shownRange(layer, axis, m.lo, m.hi)) all[axis].append(m);
+            }
+    }
+    plot.setGraph(nullptr);
+    // all is checked before anything changes
+    double range[2][2] = {};
+    for (int axis = 0; axis < 2; ++axis) {
+        if (!(axis == 0 ? x : y)) continue;
+        const QString where = axis == 0 ? tx("Asse X") : tx("Asse Y");
+        if (all[axis].size() < 2) {
+            *err = tx("Servono almeno due grafici con dei dati.");
+            return false;
+        }
+        const Measure& a = all[axis][0];
+        double lo = HUGE_VAL, hi = -HUGE_VAL;
+        for (const Measure& b : all[axis]) {
+            const bool same = a.unit.ok && b.unit.ok ? a.unit.unit.dim == b.unit.unit.dim && a.unit.unit.isPlain() == b.unit.unit.isPlain() : a.unit.ok == b.unit.ok && a.written == b.written;
+            if (!same) {
+                *err = where + ": " + QString(tx("grandezze non compatibili. «%1» è in %2, «%3» in %4.")).arg(a.name, quantity(a), b.name, quantity(b));
+                return false;
+            }
+            if (!a.reference.isEmpty() && !b.reference.isEmpty() && a.reference != b.reference) {
+                *err = where + ": " + QString(tx("elettrodi di riferimento diversi. «%1» è vs %2, «%3» vs %4: converti prima i potenziali.")).arg(a.name, a.reference, b.name, b.reference);
+                return false;
+            }
+            if (a.log != b.log) {
+                *err = where + ": " + QString(tx("«%1» ha la scala logaritmica e «%2» lineare.")).arg(a.log ? a.name : b.name, a.log ? b.name : a.name);
+                return false;
+            }
+            const double u = b.unit.ok ? b.unit.unit.toSI(b.lo) : b.lo, v = b.unit.ok ? b.unit.unit.toSI(b.hi) : b.hi;
+            lo = std::min(lo, std::min(u, v));
+            hi = std::max(hi, std::max(u, v));
+        }
+        range[axis][0] = lo;
+        range[axis][1] = hi;
+    }
+    QVector<quint64> touched;
+    for (int axis = 0; axis < 2; ++axis)
+        for (const Measure& m : all[axis]) {
+            AxisSpec& a = axisOf(p.graph(m.graph)->layers[m.layer], axis);
+            a.autoRange = false;
+            a.min = m.unit.ok ? m.unit.unit.fromSI(range[axis][0]) : range[axis][0];
+            a.max = m.unit.ok ? m.unit.unit.fromSI(range[axis][1]) : range[axis][1];
+            if (!touched.contains(m.graph)) touched << m.graph;
+        }
+    for (quint64 id : touched) p.notifyGraph(id);
+    return true;
+}
+
+void automaticScale(Project& p, const LayoutSpec& l) {
+    for (const LayoutItem& i : l.items)
+        if (GraphSpec* g = p.graph(i.graph)) {
+            for (LayerSpec& L : g->layers) L.x.autoRange = L.y.autoRange = true;
+            p.notifyGraph(i.graph);
+        }
+}
 
 // ================================================================= dialog
 
@@ -296,6 +431,29 @@ LayoutDialog::LayoutDialog(Project* p, quint64 id, QWidget* parent) : QDialog(pa
     size_->setSuffix(" pt");
     bold_ = new QCheckBox(tx("Grassetto"));
 
+    gap_ = new QDoubleSpinBox;
+    gap_->setRange(0, 50);
+    gap_->setDecimals(1);
+    gap_->setSuffix(" mm");
+    auto* scale = new QPushButton(tx("Scala comune"));
+    scale->setObjectName("commonScale");
+    scale->setAutoDefault(false);
+    scale->setToolTip(tx("Gli stessi intervalli per tutti i grafici del layout, dal numero più basso al più alto fra quelli mostrati. Unità diverse della stessa grandezza (mA e A) sono convertite; l'asse Y destro resta com'è."));
+    auto* which = new QMenu(scale);
+    auto together = [this](bool x, bool y) {
+        QString err;
+        if (!scaleTogether(x, y, &err)) QMessageBox::warning(this, tx("Scala comune"), err);
+    };
+    which->addAction(tx("Assi X e Y"), this, [together] { together(true, true); });
+    which->addAction(tx("Solo asse X"), this, [together] { together(true, false); });
+    which->addAction(tx("Solo asse Y"), this, [together] { together(false, true); });
+    which->addSeparator();
+    which->addAction(tx("Torna alle scale automatiche"), this, [this] {
+        hold();
+        automaticScale(*project_, *spec());
+    });
+    scale->setMenu(which);
+
     for (QComboBox* c : {add_, remove_}) c->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     auto* choose = new QGridLayout;
     choose->addWidget(add_, 0, 0);
@@ -316,8 +474,13 @@ LayoutDialog::LayoutDialog(Project* p, quint64 id, QWidget* parent) : QDialog(pa
     auto* form = new QFormLayout;
     form->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
     form->addRow(tx("Larghezza del grafico scelto:"), span_);
+    clear_ = new QCheckBox(tx("Sfondo trasparente"));
+    clear_->setToolTip(tx("Senza il bianco sotto il grafico scelto: dove si sovrappone a un altro si vedono tutti e due."));
+    form->addRow("", clear_);
     form->addRow(tx("Disposizione:"), type_);
+    form->addRow(tx("Spazio tra i grafici:"), gap_);
     form->addRow(tx("Indici:"), idx);
+    form->addRow(tx("Assi dei grafici:"), scale);
     auto* bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     connect(bb, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(bb, &QDialogButtonBox::rejected, this, &QDialog::reject);
@@ -342,6 +505,12 @@ LayoutDialog::LayoutDialog(Project* p, quint64 id, QWidget* parent) : QDialog(pa
         spec()->items[r].span = s;
         changed(r);
     });
+    connect(clear_, &QCheckBox::toggled, this, [this](bool on) {
+        const int r = list_->currentRow();
+        if (loading_ || r < 0) return;
+        spec()->items[r].clear = on;
+        changed(r);
+    });
     connect(type_, &QComboBox::activated, this, [this](int t) {
         LayoutSpec* l = spec();
         if (t == l->arrangement) return;
@@ -353,6 +522,11 @@ LayoutDialog::LayoutDialog(Project* p, quint64 id, QWidget* parent) : QDialog(pa
     });
     connect(index_, &QComboBox::activated, this, [this](int s) {
         spec()->index = s;
+        changed(list_->currentRow());
+    });
+    connect(gap_, &QDoubleSpinBox::valueChanged, this, [this](double v) {
+        if (loading_) return;
+        setLayoutGap(*spec(), v);
         changed(list_->currentRow());
     });
     connect(size_, &QDoubleSpinBox::valueChanged, this, [this](double v) {
@@ -395,8 +569,11 @@ void LayoutDialog::load(int row) {
     down_->setEnabled(row >= 0 && row + 1 < l->items.size());
     span_->setEnabled(row >= 0 && l->arrangement != LayoutSpec::Free);
     span_->setCurrentIndex(row >= 0 ? l->items[row].span : 0);
+    clear_->setEnabled(row >= 0);
+    clear_->setChecked(row >= 0 && l->items[row].clear);
     type_->setCurrentIndex(l->arrangement);
     index_->setCurrentIndex(l->index);
+    gap_->setValue(l->gapMm);
     size_->setValue(l->indexPt);
     bold_->setChecked(l->indexBold);
     size_->setEnabled(l->index > 0);
@@ -437,14 +614,45 @@ void LayoutDialog::move(int by) {
 
 void LayoutDialog::reject() {
     *spec() = before_;
+    for (auto it = graphsBefore_.begin(); it != graphsBefore_.end(); ++it)
+        if (GraphSpec* g = project_->graph(it.key())) {
+            *g = it.value();
+            project_->notifyGraph(it.key());
+        }
     project_->notifyLayout(id_);
     QDialog::reject();
+}
+
+void LayoutDialog::done(int result) {
+    for (quint64 id : graphsBefore_.keys()) project_->releaseGraph(id);
+    QDialog::done(result);
+}
+
+// The graphs as they are now, for Annulla; a single step to undo at the end.
+void LayoutDialog::hold() {
+    for (const LayoutItem& i : spec()->items)
+        if (const GraphSpec* g = project_->graph(i.graph); g && !graphsBefore_.contains(i.graph)) {
+            graphsBefore_[i.graph] = *g;
+            project_->trackGraph(i.graph);
+            project_->holdGraph(i.graph);
+        }
+}
+
+bool LayoutDialog::scaleTogether(bool x, bool y, QString* err) {
+    hold();
+    return commonScale(*project_, *spec(), x, y, err);
 }
 
 // ================================================================= window
 
 LayoutWindow::LayoutWindow(Project* p, quint64 id, QWidget* parent) : QWidget(parent), project_(p), id_(id) {
     view_ = new LayoutView(p, id, this);
+    editor_ = new PlotWidget(this);
+    editor_->hide();
+    editor_->setProvider([p](const SeriesSpec& s, PlotWidget::Data& d) { return p->seriesData(s, d); });
+    connect(editor_, &PlotWidget::edited, this, [this] {
+        if (const GraphSpec* g = editor_->graph()) project_->graphEdited(g->id);
+    });
     status_ = new QLabel;
     status_->setStyleSheet("color:#555; padding:2px 6px;");
     status_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
@@ -454,10 +662,10 @@ LayoutWindow::LayoutWindow(Project* p, quint64 id, QWidget* parent) : QWidget(pa
     lay->addWidget(view_, 1);
     lay->addWidget(status_);
     connect(view_, &LayoutView::openRequested, this, &LayoutWindow::graphRequested);
-    connect(view_, &LayoutView::menuRequested, this, [this](const QPoint& at) {
+    connect(view_, &LayoutView::menuRequested, this, [this](const QPoint& global, const QPoint& at) {
         QMenu m(this);
-        fillMenu(m);
-        m.exec(at);
+        fillMenu(m, at);
+        m.exec(global);
     });
     connect(p, &Project::layoutChanged, this, &LayoutWindow::showStatus);
     connect(p, &Project::graphChanged, this, &LayoutWindow::showStatus);
@@ -468,13 +676,107 @@ LayoutWindow::LayoutWindow(Project* p, quint64 id, QWidget* parent) : QWidget(pa
 void LayoutWindow::showStatus() {
     if (!project_->layout(id_)) return;
     const QSizeF mm = view_->page().size() / kMm;
-    QString t = QString(tx("%1 × %2 mm · tasto destro: proprietà · trascina un grafico per spostarlo · doppio clic: lo apre")).arg(std::lround(mm.width())).arg(std::lround(mm.height()));
+    QString t = QString(tx("%1 × %2 mm · tasto destro su un grafico: assi, caratteri, sfondo · trascina un grafico per spostarlo · doppio clic: lo apre")).arg(std::lround(mm.width())).arg(std::lround(mm.height()));
     if (mm.width() > 210 || mm.height() > 297) t = tx("Più grande di un foglio A4 (210 × 297 mm) · ") + t;
     status_->setText(t);
 }
 
-void LayoutWindow::fillMenu(QMenu& m) {
+bool LayoutWindow::edit(int item) {
+    const LayoutSpec* l = project_->layout(id_);
+    GraphSpec* g = l && item >= 0 && item < l->items.size() ? project_->graph(l->items[item].graph) : nullptr;
+    if (!g) return false;
+    editor_->setGraph(g);
+    editor_->resize(view_->places()[item].size().toSize());
+    editor_->grab();  // drawn once: the dialogs ask it the intervals and where things are
+    return true;
+}
+
+void LayoutWindow::change(const QVector<quint64>& graphs, const std::function<void()>& dialog) {
+    for (quint64 g : graphs) {
+        project_->trackGraph(g);
+        project_->holdGraph(g);  // shown while choosing: a single step to undo
+    }
+    dialog();
+    for (quint64 g : graphs) project_->releaseGraph(g);
+    lastEdited_ = graphs;
+}
+
+bool LayoutWindow::step(bool back) {
+    bool any = false;
+    for (quint64 g : lastEdited_) any = (back ? project_->undoGraph(g) : project_->redoGraph(g)) || any;
+    return any;
+}
+
+void LayoutWindow::fillMenu(QMenu& m, QPointF at) {
     m.addAction(tx("Proprietà del layout…"), this, [this] { properties(); });
+    if (const int item = view_->itemAt(at); edit(item)) {
+        const quint64 id = editor_->graph()->id;
+        const QRectF r = view_->onScreen(item);
+        const QPointF px((at.x() - r.left()) / r.width() * editor_->width(), (at.y() - r.top()) / r.height() * editor_->height());
+        int over = -1;
+        const int part = editor_->partAt(px, over), layer = std::max(over, 0);
+        const LayerSpec& L = editor_->graph()->layers[layer];
+        // the graph may have been changed since the menu was made
+        auto add = [this, item, id, layer](QMenu* to, const QString& text, const std::function<void()>& dialog) {
+            return to->addAction(text, this, [this, item, id, layer, dialog] {
+                if (edit(item) && editor_->graph()->id == id && layer < editor_->graph()->layers.size()) change({id}, dialog);
+            });
+        };
+        auto axis = [this, layer](int k) { return [this, layer, k] { AxisStyleDialog(editor_, layer, k, this).exec(); }; };
+        double lo, hi;
+        const bool right = editor_->shownRange(layer, 2, lo, hi);
+        const QString letter = layoutIndexText(project_->layout(id_)->index, item), name = editor_->graph()->name;
+        m.addSeparator();
+        m.addAction(letter.isEmpty() ? name : letter + "  " + name)->setEnabled(false);
+        if (part == PlotWidget::X || part == PlotWidget::Y || part == PlotWidget::Y2)
+            add(&m, tx("Caratteri dell'asse…"), axis(part == PlotWidget::X ? 0 : part == PlotWidget::Y ? 1 : 2));
+        QMenu* fonts = m.addMenu(tx("Caratteri degli assi"));
+        add(fonts, tx("Asse X…"), axis(0));
+        add(fonts, tx("Asse Y…"), axis(1));
+        if (right) add(fonts, tx("Asse Y destro…"), axis(2));
+        add(&m, tx("Intervallo degli assi…"), [this, layer] { AxisRangeDialog(editor_, layer, this).exec(); });
+        add(&m, tx("Caratteri della legenda…"), [this, layer] { LegendStyleDialog(editor_, layer, this).exec(); })->setEnabled(L.legend);
+        add(&m, tx("Proprietà del grafico…"), [this, layer] {
+            GraphSpec* g = editor_->graph();
+            const quint64 graph = g->id;
+            GraphPropertiesDialog dlg(*g, layer, project_, editor_, this);
+            if (dlg.exec() != QDialog::Accepted) return;
+            *g = dlg.graph();
+            project_->notifyGraph(graph);
+        });
+        QAction* clear = m.addAction(tx("Sfondo trasparente"));
+        clear->setCheckable(true);
+        clear->setChecked(project_->layout(id_)->items[item].clear);
+        connect(clear, &QAction::triggered, this, [this, item](bool on) {
+            LayoutSpec* l = project_->layout(id_);
+            if (!l || item >= l->items.size()) return;
+            l->items[item].clear = on;
+            project_->notifyLayout(id_);
+        });
+        m.addAction(tx("Apri il grafico"), this, [this, id] { emit graphRequested(id); });
+    }
+    if (const LayoutSpec* l = project_->layout(id_); l && l->items.size() > 1) {
+        m.addSeparator();
+        QMenu* scale = m.addMenu(tx("Scala comune"));
+        auto graphs = [this] {
+            QVector<quint64> ids;
+            for (const LayoutItem& i : project_->layout(id_)->items) ids << i.graph;
+            return ids;
+        };
+        auto together = [this, graphs](bool x, bool y) {
+            QString err;
+            bool done = false;
+            change(graphs(), [&] { done = commonScale(*project_, *project_->layout(id_), x, y, &err); });
+            if (!done) QMessageBox::warning(this, tx("Scala comune"), err);
+        };
+        scale->addAction(tx("Assi X e Y"), this, [together] { together(true, true); });
+        scale->addAction(tx("Solo asse X"), this, [together] { together(true, false); });
+        scale->addAction(tx("Solo asse Y"), this, [together] { together(false, true); });
+        scale->addSeparator();
+        scale->addAction(tx("Torna alle scale automatiche"), this, [this, graphs] {
+            change(graphs(), [this] { automaticScale(*project_, *project_->layout(id_)); });
+        });
+    }
     m.addSeparator();
     presets::fillMenu(m, project_, "layout", this, [this] {
         LayoutSpec l = *project_->layout(id_);
@@ -491,6 +793,12 @@ void LayoutWindow::fillMenu(QMenu& m) {
     m.addAction(tx("Copia immagine"), this, [this] { QApplication::clipboard()->setImage(view_->toImage(view_->pictureSize(), 2.0)); });
 }
 
-bool LayoutWindow::properties() { return project_->layout(id_) && LayoutDialog(project_, id_, this).exec() == QDialog::Accepted; }
+bool LayoutWindow::properties() {
+    if (!project_->layout(id_)) return false;
+    LayoutDialog d(project_, id_, this);
+    if (d.exec() != QDialog::Accepted) return false;
+    if (!d.editedGraphs().isEmpty()) lastEdited_ = d.editedGraphs();
+    return true;
+}
 
 void LayoutWindow::exportImage() { ExportDialog::run(view_, view_->pictureName(), this); }

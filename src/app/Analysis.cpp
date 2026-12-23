@@ -29,6 +29,7 @@
 #include "app/MainWindow.h"
 #include "app/CalibrationDialog.h"
 #include "app/ChromWindow.h"
+#include "app/PeaksWindow.h"
 #include "app/VoltWindow.h"
 #include "app/WorksheetWindow.h"
 #include "electro/kinetics.h"
@@ -553,6 +554,15 @@ void openChrom(MainWindow& mw) {
     if (sw && c.size() == 2) w->setSource(sw->sheetId(), c[0], c[1]);
 }
 
+void openPeaks(MainWindow& mw) {
+    WorksheetWindow* sw = mw.lastSheetWindow();
+    auto* w = qobject_cast<PeaksWindow*>(mw.newAnalysis("peaks", sw ? sw->sheetId() : 0));
+    const QList<int> c = sw ? sw->selectedColumns() : QList<int>{};
+    if (!w || !sw) return;
+    if (c.size() == 2) w->setSource(sw->sheetId(), c[0], c[1]);
+    else if (const sing::Worksheet* s = mw.project()->sheet(sw->sheetId()); s && c.size() == 1 && s->xFor(c[0]) >= 0) w->setSource(sw->sheetId(), s->xFor(c[0]), c[0]);
+}
+
 void splitScans(MainWindow& mw) {
     Sel s = selection(mw, 1, tx("la colonna della corrente (o del potenziale)"));
     if (!s.w) return;
@@ -836,6 +846,7 @@ void buildMenus(MainWindow& mw, QMenuBar* bar) {
     sig->addAction(tx("Media mobile…"), m, [m] { formulaColumn(*m, "smooth"); });
     sig->addAction(tx("Savitzky-Golay…"), m, [m] { savgol(*m); });
     sig->addAction(tx("Normalizza al massimo"), m, [m] { formulaColumn(*m, "norm"); });
+    an->addAction(tx("Picchi (XRD, Raman, UV-Vis)…"), m, [m] { openPeaks(*m); });
     an->addSeparator();
     QMenu* el = an->addMenu(tx("Elettrochimica"));
     el->addAction(tx("Impedenza (circuiti equivalenti, Kramers-Kronig)…"), m, [m] { openEis(*m); });

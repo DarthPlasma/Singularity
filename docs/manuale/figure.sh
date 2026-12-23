@@ -12,5 +12,6 @@ $APP --demo-figures $RAW >/dev/null 2>&1 &
 $APP --demo-mcp $RAW >/dev/null 2>&1 &
 $APP --demo-methods $RAW >/dev/null 2>&1 &
 $APP --demo-graphs $RAW >/dev/null 2>&1 &
+$APP --demo-peaks $RAW >/dev/null 2>&1 &
 wait
 ls $RAW/*.png | wc -l

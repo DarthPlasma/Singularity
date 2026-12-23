@@ -2,6 +2,7 @@
 
 #include <QJsonArray>
 #include <algorithm>
+#include <numeric>
 
 #include "app/GraphSpec.h"
 #include "app/Lang.h"
@@ -22,7 +23,7 @@ double layoutIndexHeight(const LayoutSpec& l) { return l.index > 0 ? l.indexPt *
 
 // One or two columns: rows from the top, each as high as its highest graph.
 static QVector<QRectF> inColumns(const LayoutSpec& l, const QVector<int>& which, bool two, double top, const GraphSizes& sizes) {
-    const double column = presetSize(GraphSize::SingleColumn).width(), both = presetSize(GraphSize::DoubleColumn).width();
+    const double column = presetSize(GraphSize::SingleColumn).width(), both = 2 * column + l.gap();
     const double strip = layoutIndexHeight(l);
     QVector<QRectF> out;
     QVector<int> spans;
@@ -42,7 +43,7 @@ static QVector<QRectF> inColumns(const LayoutSpec& l, const QVector<int>& which,
     bool left = true;  // the next goes on the left
     for (int k = 0; k < out.size(); ++k) {
         if (!two || spans[k] == 2 || left) {
-            if (row > 0) y += row + strip + kColumnGap;
+            if (row > 0) y += row + strip + l.gap();
             row = 0;
             left = true;
         }
@@ -73,20 +74,45 @@ QVector<QRectF> arrange(const LayoutSpec& l, const GraphSizes& sizes) {
             any = true;
         }
     }
-    const QVector<QRectF> rest = inColumns(l, which, true, any ? bottom + kColumnGap : 0, sizes);
+    const QVector<QRectF> rest = inColumns(l, which, true, any ? bottom + l.gap() : 0, sizes);
     for (int k = 0; k < which.size(); ++k) out[which[k]] = rest[k].translated(left, 0);
     return out;
 }
 
+void setLayoutGap(LayoutSpec& l, double mm) {
+    const double by = (mm - l.gapMm) * 96 / 25.4;
+    l.gapMm = mm;
+    if (l.arrangement != LayoutSpec::Free) return;
+    QVector<QRectF> was;
+    for (const LayoutItem& i : l.items) was.append(i.rect);
+    // each moves as many times as there are graphs in a row before it
+    auto spread = [&](bool across) {
+        auto from = [&](int k) { return across ? was[k].left() : was[k].top(); };
+        auto to = [&](int k) { return across ? was[k].right() : was[k].bottom(); };
+        auto beside = [&](int a, int b) {
+            return across ? was[a].top() < was[b].bottom() && was[b].top() < was[a].bottom() : was[a].left() < was[b].right() && was[b].left() < was[a].right();
+        };
+        QVector<int> order(was.size()), before(was.size(), 0);
+        std::iota(order.begin(), order.end(), 0);
+        std::sort(order.begin(), order.end(), [&](int a, int b) { return from(a) < from(b); });
+        for (int k : order)
+            for (int j : order)
+                if (j != k && to(j) <= from(k) + 1 && beside(j, k)) before[k] = std::max(before[k], before[j] + 1);
+        for (int k : order) l.items[k].rect.translate(across ? before[k] * by : 0, across ? 0 : before[k] * by);
+    };
+    spread(true);
+    spread(false);
+}
+
 static QJsonObject itemJson(const LayoutItem& i) {
-    return {{"graph", QString::number(i.graph)}, {"span", i.span}, {"rect", QJsonArray{i.rect.x(), i.rect.y(), i.rect.width(), i.rect.height()}}};
+    return {{"graph", QString::number(i.graph)}, {"span", i.span}, {"clear", i.clear}, {"rect", QJsonArray{i.rect.x(), i.rect.y(), i.rect.width(), i.rect.height()}}};
 }
 
 QJsonObject toJson(const LayoutSpec& l) {
     QJsonArray items;
     for (const LayoutItem& i : l.items) items.append(itemJson(i));
     return {{"id", QString::number(l.id)}, {"name", l.name}, {"arrangement", static_cast<int>(l.arrangement)},
-            {"index", l.index}, {"indexPt", l.indexPt}, {"indexBold", l.indexBold}, {"items", items}};
+            {"index", l.index}, {"indexPt", l.indexPt}, {"indexBold", l.indexBold}, {"gap", l.gapMm}, {"items", items}};
 }
 
 LayoutSpec layoutFromJson(const QJsonObject& o) {
@@ -97,11 +123,13 @@ LayoutSpec layoutFromJson(const QJsonObject& o) {
     l.index = std::clamp(o["index"].toInt(1), 0, 6);
     l.indexPt = std::clamp(o["indexPt"].toDouble(12), 4.0, 72.0);
     l.indexBold = o["indexBold"].toBool(true);
+    l.gapMm = std::clamp(o["gap"].toDouble(5), 0.0, 50.0);
     for (const auto& v : o["items"].toArray()) {
         const QJsonObject i = v.toObject();
         LayoutItem item;
         item.graph = i["graph"].toString().toULongLong();
         item.span = std::clamp(i["span"].toInt(), 0, 2);
+        item.clear = i["clear"].toBool();
         const QJsonArray r = i["rect"].toArray();
         if (r.size() == 4) item.rect = QRectF(r[0].toDouble(), r[1].toDouble(), r[2].toDouble(), r[3].toDouble());
         if (item.rect.width() < 1 || item.rect.height() < 1) item.rect = QRectF();
@@ -125,8 +153,10 @@ void applyLayoutPreset(LayoutSpec& l, const QJsonObject& preset) {
     l.index = p.index;
     l.indexPt = p.indexPt;
     l.indexBold = p.indexBold;
+    l.gapMm = p.gapMm;
     for (int k = 0; k < l.items.size(); ++k) {
         l.items[k].span = k < p.items.size() ? p.items[k].span : 0;
+        l.items[k].clear = k < p.items.size() && p.items[k].clear;
         l.items[k].rect = k < p.items.size() ? p.items[k].rect : QRectF();
     }
 }

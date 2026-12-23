@@ -4,8 +4,10 @@
 
 #include <QCache>
 #include <QDialog>
+#include <QMap>
 #include <QPixmap>
 #include <QWidget>
+#include <functional>
 
 #include "app/PlotWidget.h"
 #include "app/Project.h"
@@ -38,7 +40,7 @@ public:
 signals:
     void edited();
     void openRequested(quint64 graph);
-    void menuRequested(const QPoint& global);
+    void menuRequested(const QPoint& global, const QPoint& at);
 
 protected:
     void paintEvent(QPaintEvent*) override;
@@ -64,12 +66,22 @@ private:
     bool onCorner(int item, QPointF px) const;
 };
 
+// The graphs of the layout with the same intervals on X, on the left Y or on
+// both: from the lowest to the highest number shown now, each in its own unit.
+// Nothing changes, and err says why, when the quantities are not the same.
+bool commonScale(Project& p, const LayoutSpec& l, bool x, bool y, QString* err);
+void automaticScale(Project& p, const LayoutSpec& l);
+
 class LayoutDialog : public QDialog {
     Q_OBJECT
 public:
     // Works on the layout at once; closed with Annulla it puts back what was there.
     LayoutDialog(Project* p, quint64 id, QWidget* parent = nullptr);
     void reject() override;
+    void done(int result) override;
+    // From the button Scala comune.
+    bool scaleTogether(bool x, bool y, QString* err);
+    QVector<quint64> editedGraphs() const { return graphsBefore_.keys(); }
     void add(quint64 graph);
     void removeGraph(quint64 graph);
 
@@ -77,17 +89,19 @@ private:
     Project* project_;
     quint64 id_;
     LayoutSpec before_;
+    QMap<quint64, GraphSpec> graphsBefore_;  // those changed from here
     bool loading_ = false;
     QComboBox *add_, *remove_, *type_, *index_, *span_;
     QPushButton *addButton_, *removeButton_, *up_, *down_;
     QListWidget* list_;
-    QDoubleSpinBox* size_;
-    QCheckBox* bold_;
+    QDoubleSpinBox *size_, *gap_;
+    QCheckBox *bold_, *clear_;
 
     LayoutSpec* spec() const { return project_->layout(id_); }
     void load(int row);
     void changed(int row);
     void move(int by);
+    void hold();
 };
 
 class LayoutWindow : public QWidget {
@@ -98,7 +112,10 @@ public:
     LayoutView* view() const { return view_; }
     bool properties();  // the dialog; false when closed with Annulla
     void exportImage();
-    void fillMenu(QMenu& m);
+    // at: where the right click was; over a graph, also what changes it.
+    void fillMenu(QMenu& m, QPointF at = {-1, -1});
+    // Annulla and Ripeti, on the graphs last changed from here. False: nothing.
+    bool step(bool back);
 
 signals:
     void graphRequested(quint64 id);
@@ -108,5 +125,9 @@ private:
     quint64 id_;
     LayoutView* view_;
     QLabel* status_;
+    PlotWidget* editor_;  // never shown: the graph that a dialog is changing
+    QVector<quint64> lastEdited_;
     void showStatus();
+    bool edit(int item);  // editor_ takes that graph, as large as it is here
+    void change(const QVector<quint64>& graphs, const std::function<void()>& dialog);
 };

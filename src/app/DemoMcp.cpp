@@ -282,6 +282,9 @@ bool mcp(MainWindow& mw, const QString& dir) {
     check(g.ok && std::abs(found(g.json["risultati"].toArray(), tx("Carica")) - 0.0177245) < 2e-5, "voltammetria");
     g = c.call("analisi_cromatografia", {{"foglio", "CV"}, {"tempo", "E"}, {"segnale", "I"}, {"picchi", QJsonArray{QJsonObject{{"base", QJsonArray{0.2, 0.8}}}}}});
     check(g.ok && !g.json["risultati"].toArray().isEmpty(), "cromatografia");
+    g = c.call("analisi_picchi", {{"foglio", "CV"}, {"x", "E"}, {"y", "I"}, {"tecnica", "generica"}, {"linea_di_base", "retta"}, {"forma", "gaussiana"}});
+    check(g.ok && std::abs(found(g.json["risultati"].toArray(), tx("Altezza") + " 1") - 10) < 1e-3 && std::abs(found(g.json["risultati"].toArray(), "FWHM 1") - 0.0832555) < 1e-4, "picchi");
+    check(!c.call("analisi_picchi", {{"foglio", "CV"}, {"x", "E"}, {"y", "I"}, {"tecnica", "generica"}, {"forma", "quadrata"}}).ok, "picchi: forma sconosciuta");
     check(c.call("tabella_riassuntiva", {{"analisi", QJsonArray{eis}}}).ok, "tabella riassuntiva");
 
     QStringList kept;
@@ -356,7 +359,7 @@ bool mcp(MainWindow& mw, const QString& dir) {
     check(c.call("elimina", {{"nome", "Appunti"}}).ok && p->notes.empty(), "elimina");
     check(!c.call("leggi_foglio").ok && !c.call("boh").ok && !c.call("leggi_foglio", {{"foglio", "boh"}}).ok, "richieste sbagliate");
     g = c.call("progetto");
-    check(g.json["fogli"].toArray().size() == static_cast<int>(p->sheets.size()) && g.json["analisi"].toArray().size() == 4, "progetto intero");
+    check(g.json["fogli"].toArray().size() == static_cast<int>(p->sheets.size()) && g.json["analisi"].toArray().size() == 5, "progetto intero");
     check(c.call("salva_progetto").ok, "salva nel suo file");
     QApplication::processEvents();
     mw.grab().save(out.filePath("finestra.png"));

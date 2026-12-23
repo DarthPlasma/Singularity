@@ -14,9 +14,10 @@ Analisi, calcolo e grafici per dati di laboratorio, in fogli a colonne che conos
 
 - **Fogli con unità:** prefissi, conversioni e unità derivate nei calcoli. Le colonne con una formula si ricalcolano da sole.
 - **Formule:** oltre 100 funzioni, costanti fondamentali, costanti del progetto, numeri complessi e precisione fino a 128 bit.
-- **Grafici per articoli:** singola e doppia colonna, caratteri degli assi, cursori su massimi e minimi, testi e frecce, riquadri ingranditi, assi interrotti, mappe di colore, preset, più grafici in un layout. Esporta in PNG, JPEG, SVG e PDF.
+- **Grafici per articoli:** singola e doppia colonna, caratteri degli assi, cursori su massimi e minimi, testi e frecce, riquadri ingranditi, assi interrotti, mappe di colore, preset, più grafici in un layout con scala comune. Esporta in PNG, JPEG, SVG e PDF.
 - **Elettrochimica:** fit di impedenza con circuiti equivalenti, verifica di Kramers-Kronig, picchi di voltammetria, Tafel, Butler-Volmer, correzione iR, Randles-Ševčík, Koutecký-Levich, Mott-Schottky, area attiva da doppio strato, elettrodi di riferimento con pH e temperatura.
 - **Batterie:** capacità, efficienza coulombica, ritenzione ed energia per ciclo, curve di carica e scarica, dQ/dV.
+- **Picchi di spettri:** XRD, Raman e UV-Vis, con linea di base, ricerca e fit di picchi sovrapposti; distanza *d* di Bragg e cristalliti di Scherrer.
 - **Cromatografia:** GC e LC, picchi sovrapposti, tarature, concentrazioni, frazioni molari e volumi.
 - **Statistica e fit:** test t, ANOVA, correlazione, istogrammi, regressioni e funzioni scritte da te, bande di confidenza, confronto tra modelli e fit globale su più curve.
 - **Strumenti:** calcolatrice scientifica con unità, tavola periodica e masse molari da formula.

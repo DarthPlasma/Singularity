@@ -352,14 +352,30 @@ Dal navigatore un preset si rinomina, si elimina o si esporta come file `.gsd`. 
 
 ![Un layout in doppia colonna: il grafico largo occupa entrambe le colonne.](layout)
 
-La finestra delle proprietà si riapre con il tasto destro sul layout.
+Le proprietà del layout si riaprono con il tasto destro.
 
 ![Le proprietà del layout.](finestra-layout)
 
 - **Aggiungi e togli** i grafici con i menu a tendina; *Su* e *Giù* cambiano l'ordine.
 - **Disposizione:** in linea a singola colonna, a quadrato in doppia colonna, oppure libera. Se trascini un grafico, la disposizione diventa libera.
 - **Larghezza:** un grafico a doppia colonna occupa due colonne; si può cambiare per ognuno.
+- **Spazio tra i grafici:** in millimetri. Nella disposizione libera i grafici affiancati si allontanano o si avvicinano di conseguenza.
+- **Sfondo trasparente:** toglie il bianco sotto il grafico scelto. Dove due grafici si sovrappongono si vedono tutti e due.
 - **Indici:** lettere maiuscole, minuscole o numeri, con o senza parentesi. Seguono l'ordine dei grafici.
+
+### Cambiare un grafico dal layout
+
+Il tasto destro su un grafico apre, sotto *Proprietà del layout…*, le voci che lo riguardano: caratteri e intervallo degli assi, legenda, proprietà, sfondo trasparente. Se clicchi sui numeri di un asse, la prima voce è quella dei suoi caratteri. Il grafico cambia ovunque, non solo nel layout; *Annulla* torna indietro anche da qui.
+
+### Scala comune
+
+*Scala comune* dà a tutti i grafici gli stessi intervalli, su X, su Y o su entrambi, così le curve si confrontano a occhio. L'intervallo va dal numero più basso al più alto fra quelli mostrati.
+
+- Unità diverse della stessa grandezza vanno bene: mA e A sono convertite.
+- Grandezze diverse, come V e A, danno un errore che dice quali grafici non vanno d'accordo, e non cambia niente. Lo stesso vale per elettrodi di riferimento diversi e per una scala logaritmica insieme a una lineare.
+- L'asse Y destro resta com'è. *Torna alle scale automatiche* toglie la scala comune.
+
+### Dopo una modifica
 
 Il layout segue i grafici: se ne modifichi uno, cambia anche qui. Un doppio clic lo apre. Si esporta come un grafico normale e anche la sua disposizione si salva come preset.
 
@@ -418,14 +434,40 @@ Nella formula **p** è il numero scritto accanto a ogni curva, come una temperat
 
 *Analisi → Segnale* offre derivata, integrale cumulativo, media mobile, Savitzky-Golay e normalizzazione. Derivata, integrale, media mobile e normalizzazione aggiungono colonne con una formula, che si aggiornano con i dati.
 
+## Picchi: XRD, Raman, UV-Vis
+
+*Analisi → Picchi (XRD, Raman, UV-Vis)…* toglie la linea di base, cerca i picchi e li fitta tutti insieme, anche sovrapposti. La tecnica si riconosce dall'unità di X (gradi, cm⁻¹, nm) e si può cambiare.
+
+![Il diffrattogramma di un silicio: posizione, d e dimensione dei cristalliti di ogni riga.](xrd)
+
+1. Scegli la **linea di base**: automatica, una retta calcolata insieme ai picchi, oppure per punti cliccati sul grafico.
+2. Premi **Trova i picchi**. *Altezza minima* decide quali contano; il rumore è escluso comunque.
+3. Aggiungi con un clic quelli nascosti sotto un altro, e togli dalla tabella quelli di troppo.
+4. Scegli la **forma**: gaussiana, lorentziana o pseudo-Voigt, che è una miscela delle due.
+
+Per ogni picco hai posizione, altezza, area e larghezza a metà altezza (FWHM), con gli errori. Selezionando due righe leggi il rapporto tra altezze e aree, per esempio D e G di un carbonio.
+
+![Le bande D e G di un carbonio sopra la fluorescenza.](raman)
+
+- **Rigidità** regola la linea automatica: alzala se sale sotto i picchi, abbassala se non segue il fondo. Con bande larghe quanto lo spettro conviene la retta o i punti.
+- Gli errori vengono dal fit. Non comprendono l'incertezza della linea di base automatica o per punti, che per le code larghe può valere qualche per cento dell'altezza.
+- **Picchi verso il basso** serve per gli spettri in trasmittanza.
+- *Registra nel foglio dei risultati* scrive una riga per picco. *Curve del fit* mette dati, linea di base, picchi e residui in un foglio con il suo grafico.
+
+### Diffrazione di raggi X
+
+- La distanza **d** viene dalla legge di Bragg, la dimensione dei **cristalliti** dalla formula di Scherrer.
+- Senza monocromatore ogni riga è doppia, Kα1 e Kα2. Di partenza il fit le separa e dà i valori di Kα1.
+- La **larghezza strumentale** è la FWHM di uno standard misurato con lo stesso strumento. Se non la scrivi, la dimensione trovata è un limite inferiore. La deformazione del reticolo non è considerata.
+
 ## La stessa analisi su più fogli
 
-Quando hai molte misure uguali, fai l'analisi su una sola: un fit di impedenza, un picco di voltammetria o i picchi di un cromatogramma. Poi scegli *Analisi → Ripeti un'analisi su più fogli…*
+Quando hai molte misure uguali, fai l'analisi su una sola: un fit di impedenza, un picco di voltammetria, i picchi di un cromatogramma o di uno spettro. Poi scegli *Analisi → Ripeti un'analisi su più fogli…*
 
 ![I fogli con le colonne giuste sono già spuntati.](ripeti)
 
 - Ogni foglio ha la **sua analisi**, con lo stesso circuito, gli stessi punti della linea di base o gli stessi picchi. Si apre dal navigatore e si corregge come le altre.
-- Nell'impedenza ogni fit parte dai parametri dell'analisi scelta, oppure da una stima nuova.
+- Nell'impedenza ogni fit parte dai parametri dell'analisi scelta, oppure da una stima nuova. Nei picchi parte da quelli dell'analisi scelta, oppure li cerca di nuovo.
 - Alla fine una **tabella** riporta i risultati, una riga per foglio, pronta per un grafico. La colonna X è il numero che cambia nei nomi dei fogli (`CV 10 mV`, `CV 20 mV`…), oppure 1, 2, 3…
 - La colonna **Nota** compare se c'è qualcosa da controllare: una scansione che manca, punti fuori dai dati, un fit che non converge.
 

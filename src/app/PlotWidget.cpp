@@ -460,7 +460,7 @@ void PlotWidget::render(QPainter& p, const QRectF& target) {
     p.save();
     p.setRenderHint(QPainter::Antialiasing, true);
     p.setRenderHint(QPainter::TextAntialiasing, true);
-    p.fillRect(target, Qt::white);
+    if (!clear_) p.fillRect(target, Qt::white);
     bool screen = p.device() == this;
     QVector<Geo> geo;
     if (graph_) {

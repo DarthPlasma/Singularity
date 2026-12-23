@@ -137,7 +137,7 @@ FIGURES = {
     "costanti": ("14-costanti", (0, 0, 0.62, 0.45)), "precisione": ("18-precisione",),
     "cursori": ("32-cursori",), "menu": ("33-menu-grafico",), "caratteri": ("34-caratteri",),
     "proprieta": ("43-proprieta",), "singola": ("45-singola-7pt",), "intervallo": ("48-intervallo-assi",),
-    "esporta": ("21-esporta-immagine",), "layout": ("37-layout-quadrato",), "finestra-layout": ("36-finestra-layout",),
+    "esporta": ("21-esporta-immagine",), "layout": ("37-layout-quadrato",), "xrd": ("p-xrd",), "raman": ("p-raman",), "finestra-layout": ("36-finestra-layout",),
     "nyquist": ("2-impedenza-nyquist",), "excel": ("36-importa-excel",), "mcp-json": ("mcp/json",), "mcp-consenso": ("mcp/consenso",), "riquadro": ("g-riquadro",), "interrotto": ("g-interrotto",), "mappa": ("g-mappa",), "banda": ("m-banda",), "confronto": ("m-confronto",), "globale": ("m-globale",), "batteria": ("m-batteria-cicli",), "dqdv": ("m-batteria-dqdv",), "finestra-randles": ("m-randles-finestra",), "koutecky": ("m-koutecky",), "ripeti": ("87-ripeti",), "spettri": ("81-nyquist-sovrapposti",), "kk": ("4-impedenza-kk", FULL), "voltammetria": ("5-voltammetria",),
     "tafel": ("6-tafel",), "butler": ("7-butler-volmer",), "tarature": ("24-tarature",), "retta-taratura": ("34-retta-di-taratura",), "tabella-aree": ("35-tabella-aree",),
     "cromatografia": ("26-cromatografia-concentrazioni",), "elettrodo": ("31-cambia-elettrodo",),

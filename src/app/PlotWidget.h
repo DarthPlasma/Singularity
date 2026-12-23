@@ -54,6 +54,7 @@ public:
 
     void setGraph(GraphSpec* g);
     GraphSpec* graph() const { return graph_; }
+    void setClear(bool on) { clear_ = on; }  // without the white page under it
     void setProvider(Provider p) { provider_ = std::move(p); update(); }
     void setPickMode(bool on);
     bool pickMode() const { return pick_; }
@@ -192,7 +193,7 @@ private:
     GraphSpec* graph_ = nullptr;
     Provider provider_;
     QVector<Geo> geo_;
-    bool pick_ = false, mask_ = false;
+    bool pick_ = false, mask_ = false, clear_ = false;
     QString hint_;
 
     // interaction

@@ -75,6 +75,9 @@ const QList<Tool>& tools() {
          R"J({"properties":{"foglio":{"type":"string"},"potenziale":{"type":"string"},"corrente":{"type":"string"},"velocita":{"type":"number"},"unita_velocita":{"type":"string","description":"mV/s se manca"},"scansione":{"type":"integer","description":"da 1"},"scansione_di_fondo":{"type":"integer"},"punti_base":{"type":"array","items":{"type":"number"}}},"required":["foglio","potenziale","corrente","velocita","punti_base"]})J"},
         {"analisi_cromatografia", Effect::Change, "Picchi di un cromatogramma: per ognuno inizio e fine della base ed eventuali cime sovrapposte, nell'unità della colonna del tempo.",
          R"J({"properties":{"foglio":{"type":"string"},"tempo":{"type":"string"},"segnale":{"type":"string"},"picchi":{"type":"array","items":{"type":"object","properties":{"base":{"type":"array","items":{"type":"number"}},"cime":{"type":"array","items":{"type":"number"}}},"required":["base"]}},"metodo":{"type":"string","enum":["integrazione","gaussiane","emg"]},"taratura":{"type":"string","description":"nome di una taratura del progetto"}},"required":["foglio","tempo","segnale","picchi"]})J"},
+        {"analisi_picchi", Effect::Change,
+         "Picchi di uno spettro o di un diffrattogramma: linea di base e fit di tutti i picchi insieme; dà posizione, altezza, area, FWHM con gli errori, in XRD anche d (Bragg) e cristalliti (Scherrer), in UV-Vis l'energia. Senza posizioni i picchi si cercano da soli.",
+         R"J({"properties":{"foglio":{"type":"string"},"x":{"type":"string"},"y":{"type":"string"},"tecnica":{"type":"string","enum":["generica","xrd","raman","uv-vis"]},"posizioni":{"type":"array","items":{"type":"number"},"description":"cime di partenza, nell'unità della colonna x"},"altezza_minima":{"type":"number","description":"per la ricerca, % del picco più alto; 3 se manca"},"da":{"type":"number"},"a":{"type":"number"},"verso_il_basso":{"type":"boolean"},"linea_di_base":{"type":"string","enum":["nessuna","retta","punti","automatica"]},"punti_base":{"type":"array","items":{"type":"number"}},"rigidita":{"type":"number","description":"% dell'intervallo, per la linea automatica"},"forma":{"type":"string","enum":["gaussiana","lorentziana","pseudo-voigt"]},"stessa_larghezza":{"type":"boolean"},"radiazione":{"type":"string","enum":["Cu","Co","Mo","Cr","Fe","Ag"]},"righe":{"type":"string","enum":["doppietto","media","ka1"],"description":"xrd: Ka1 e Ka2 separate, come una riga sola, o solo Ka1"},"lunghezza_d_onda_A":{"type":"number","description":"al posto della radiazione"},"k_scherrer":{"type":"number"},"larghezza_strumentale":{"type":"number","description":"gradi 2theta"}},"required":["foglio","x","y","tecnica"]})J"},
         {"batteria", Effect::Change, "Cicli di carica e scarica: capacità, efficienza coulombica, ritenzione, energie per ciclo, curve potenziale-capacità e dQ/dV. Il tempo deve essere quello totale della prova.",
          R"J({"properties":{"foglio":{"type":"string"},"tempo":{"type":"string"},"corrente":{"type":"string"},"potenziale":{"type":"string"},"ciclo":{"type":"string","description":"colonna con il numero del ciclo; senza: si trova dalla corrente"},"massa_mg":{"type":"number","description":"massa attiva, se la corrente non è già divisa"},"carica_negativa":{"type":"boolean","description":"la corrente di carica è negativa"},"anodo":{"type":"boolean","description":"semicella anodica: efficienza carica/scarica"},"ciclo_riferimento":{"type":"integer"},"cicli":{"type":"string","description":"da disegnare: 1, 2, 5-7, ultimo"},"passo_mV":{"type":"number","description":"per dQ/dV, 5 se manca; 0: non calcolare"},"lisciatura":{"type":"integer"}},"required":["foglio","tempo","corrente"]})J"},
         {"correggi_ir", Effect::Change, "Aggiunge accanto alla corrente il potenziale corretto per la caduta ohmica, come formula.",
@@ -141,6 +144,7 @@ QString title(const QString& name) {
         {"analisi_impedenza", tx("Analisi di impedenza")},
         {"analisi_voltammetria", tx("Analisi di voltammetria")},
         {"analisi_cromatografia", tx("Analisi di cromatografia")},
+        {"analisi_picchi", tx("Analisi dei picchi")},
         {"batteria", tx("Analizzare i cicli di una batteria")},
         {"correggi_ir", tx("Correggere la caduta ohmica")},
         {"koutecky_levich", tx("Analisi di Koutecký-Levich")},
@@ -587,7 +591,7 @@ private:
 
     // ---- analyses
     QJsonObject described(const AnalysisSpec& s) const {
-        QJsonObject o{{"analisi", s.name}, {"tipo", s.kind == "eis" ? "impedenza" : s.kind == "volt" ? "voltammetria" : s.kind == "chrom" ? "cromatografia" : "tabella cromatografia"}};
+        QJsonObject o{{"analisi", s.name}, {"tipo", s.kind == "eis" ? "impedenza" : s.kind == "volt" ? "voltammetria" : s.kind == "chrom" ? "cromatografia" : s.kind == "peaks" ? "picchi" : "tabella cromatografia"}};
         if (const Worksheet* w = p_->sheet(s.state["sheet"].toString().toULongLong())) o["foglio"] = qs(w->name);
         if (s.kind == "eis" && !s.state["circuit"].toString().isEmpty()) o["circuito"] = s.state["circuit"].toString();
         if (!batch::hasResult(*p_, s)) return o;
@@ -1009,6 +1013,47 @@ Reply Runner::run(const QString& name) {
             o["zones"] = zones;
             o["method"] = std::max(0, static_cast<int>(QStringList{"integrazione", "gaussiane", "emg"}.indexOf(text("metodo"))));
             o["calibration"] = QString::number(calibration);
+        });
+    }
+    if (name == "analisi_picchi") {
+        const Worksheet& w = *sheet(text("foglio"));
+        const QString x = idOf(w, text("x")), y = idOf(w, text("y"));
+        auto one = [&](const char* key, const QStringList& of, int none) {
+            if (text(key).isEmpty()) return none;
+            const int k = static_cast<int>(of.indexOf(text(key)));
+            if (k < 0) refuse(QString("%1: valori possibili %2.").arg(QString(key), of.join(", ")));
+            return k;
+        };
+        const int technique = one("tecnica", {"generica", "xrd", "raman", "uv-vis"}, 0);
+        const QJsonArray points = a_["punti_base"].toArray();
+        const int base = one("linea_di_base", {"nessuna", "retta", "punti", "automatica"}, !points.isEmpty() ? 2 : technique == 3 ? 1 : 3);
+        if (base == 2 && points.size() < 2) refuse("Per la linea di base per punti servono almeno 2 punti.");
+        const int shape = one("forma", {"gaussiana", "lorentziana", "pseudo-voigt"}, technique == 3 ? 0 : technique == 2 ? 1 : 2);
+        const int lines = one("righe", {"doppietto", "media", "ka1"}, 0);
+        const int radiation = one("radiazione", {"Cu", "Co", "Mo", "Cr", "Fe", "Ag"}, 0);
+        return analyse("peaks", tx("Picchi"), w, [&](QJsonObject& o) {
+            o["x"] = x;
+            o["y"] = y;
+            o["technique"] = technique;
+            o["baseline"] = base;
+            o["points"] = points;
+            o["shape"] = shape;
+            o["lines"] = lines;
+            o["radiation"] = QStringList{"Cu", "Co", "Mo", "Cr", "Fe", "Ag"}[radiation];
+            if (const double l = real("lunghezza_d_onda_A", 0); l > 0) {
+                o["radiation"] = "";
+                o["wavelength"] = l;
+            }
+            o["scherrer"] = real("k_scherrer", 0.9);
+            o["instrument"] = real("larghezza_strumentale", 0);
+            o["stiffness"] = real("rigidita", technique == 2 ? 50 : 25);
+            o["share"] = real("altezza_minima", 3);
+            o["shared"] = a_["stessa_larghezza"].toBool();
+            o["down"] = a_["verso_il_basso"].toBool();
+            auto end = [&](const char* key) { return a_.contains(key) ? QString::number(a_[key].toDouble(), 'g', 12) : QString(); };
+            o["lo"] = end("da");
+            o["hi"] = end("a");
+            o["peaks"] = a_["posizioni"].toArray();
         });
     }
     if (name == "batteria") {

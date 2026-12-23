@@ -633,6 +633,136 @@ void figures(MainWindow& mw, const QString& dir) {
         for (auto& i : copy.items) i.rect = QRectF();
         applyLayoutPreset(copy, s->data);
         r.check(toJson(copy) == toJson(*l), "preset di layout");
+        {
+            // a right click on a graph: its axes and letters, changed from here
+            GraphSpec* g = p->graph(l->items[1].graph);
+            const QJsonObject before = toJson(*g);
+            auto choose = [&](QPointF at, const QString& text) {
+                QMenu m;
+                lw->fillMenu(m, at);
+                for (QAction* a : m.findChildren<QAction*>())
+                    if (a->text() == text && a->isEnabled()) {
+                        a->trigger();
+                        settle();
+                        return true;
+                    }
+                return false;
+            };
+            bool shown = false;
+            QTimer t;
+            QObject::connect(&t, &QTimer::timeout, &mw, [&] {
+                auto* d = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                if (!d || shown) return;
+                shown = true;
+                for (QLineEdit* e : d->findChildren<QLineEdit*>())
+                    if (e->placeholderText() == tx("dal nome della colonna")) {
+                        e->setText("Dal layout");
+                        emit e->textEdited(e->text());
+                    }
+                settle();
+                d->grab().save(file("39-assi-dal-layout.png"));
+                d->accept();
+            });
+            t.start(40);
+            const QRectF on = v->onScreen(1);
+            const bool asked = choose({on.center().x(), on.bottom() - 0.09 * on.height()}, tx("Caratteri dell'asse…"));
+            t.stop();
+            r.check(asked && shown && toJson(*g) != before && g->layers[0].x.title == "Dal layout", "assi cambiati dal layout");
+            r.check(lw->step(true) && toJson(*p->graph(l->items[1].graph)) == before, "e annullato");
+            {
+                QMenu m;
+                lw->fillMenu(m, {1, 1});
+                bool any = false;
+                for (QAction* a : m.actions()) any = any || a->text() == tx("Sfondo trasparente");
+                r.check(!any, "fuori dai grafici solo il layout");
+            }
+            // the distance between them, in columns and free
+            {
+                LayoutSpec c = *l;
+                c.arrangement = LayoutSpec::DoubleColumn;
+                auto places = [&] { return p->layoutPlaces(c); };
+                auto wide = [&](int a, int b) { return (places()[b].left() - places()[a].right()) / kMm; };
+                int left = -1;  // a graph with another one on its right
+                for (int k = 0; k + 1 < c.items.size(); ++k)
+                    if (std::fabs(places()[k].top() - places()[k + 1].top()) < 1) left = k;
+                const double five = left < 0 ? 0 : wide(left, left + 1);
+                setLayoutGap(c, 12);
+                const double twelve = left < 0 ? 0 : wide(left, left + 1);
+                c.arrangement = LayoutSpec::Free;
+                for (auto& i : c.items) i.rect = QRectF();
+                p->placeAll(c);
+                setLayoutGap(c, 3);
+                const double three = left < 0 ? 0 : wide(left, left + 1);
+                r.check(near_(five, 5) && near_(twelve, 12) && near_(three, 3) && layoutFromJson(toJson(c)).gapMm == 3, "spazio tra i grafici");
+            }
+            // the same intervals for two graphs, one in mA and one in A; then with volts
+            {
+                sing::Worksheet* q = p->addSheet("Scale");
+                auto put = [&](sing::ColumnRole role, const char* n, const char* u, std::vector<double> v) {
+                    auto& col = q->addColumn(role, n, u);
+                    col.unitAuto = false;
+                    col.data = std::move(v);
+                };
+                put(sing::ColumnRole::X, "t", "s", {0, 1, 2, 3});
+                put(sing::ColumnRole::Y, "I1", "mA", {0, 100, 200, 300});
+                put(sing::ColumnRole::Y, "I2", "A", {0.1, 0.5, 0.8, 1});
+                put(sing::ColumnRole::Y, "E", "V", {1, 2, 3, 4});
+                const quint64 a = mw.plotColumns(q->id, {1}, SeriesStyle::Line)->graphId(), b = mw.plotColumns(q->id, {2}, SeriesStyle::Line)->graphId(),
+                              c = mw.plotColumns(q->id, {3}, SeriesStyle::Line)->graphId();
+                LayoutSpec* two = p->addLayout();
+                const quint64 id = two->id;
+                for (quint64 k : {a, b}) two->items.append(LayoutItem{k});
+                LayoutWindow* window = mw.openLayout(id);
+                settle();
+                QString err;
+                auto axis = [&](quint64 k) -> const AxisSpec& { return p->graph(k)->layers[0].y; };
+                r.check(commonScale(*p, *p->layout(id), true, true, &err) && !axis(a).autoRange && axis(a).max >= 1000 && std::fabs(axis(a).max - 1000 * axis(b).max) < 1e-6 &&
+                            std::fabs(axis(a).min - 1000 * axis(b).min) < 1e-6, "scala comune: mA e A");
+                settle();
+                window->grab().save(file("39-scala-comune.png"));
+                automaticScale(*p, *p->layout(id));
+                p->layout(id)->items.append(LayoutItem{c});
+                p->notifyLayout(id);
+                LayoutDialog d(p, id, &mw);
+                const bool refused = !d.scaleTogether(true, true, &err) && err.contains("V") && err.contains("mA") && axis(a).autoRange;
+                std::printf("  %s\n", err.toUtf8().constData());
+                r.check(refused, "scala comune: volt e ampere rifiutati");
+                r.check(d.scaleTogether(true, false, &err) && !p->graph(c)->layers[0].x.autoRange && axis(c).autoRange, "solo X");
+                d.show();
+                settle();
+                d.grab().save(file("36-finestra-layout.png"));
+                d.reject();
+                r.check(p->graph(c)->layers[0].x.autoRange, "Annulla rimette le scale");
+                window->parentWidget()->close();
+                p->removeLayout(id);
+                for (quint64 k : {a, b, c}) mw.openGraph(k)->parentWidget()->close();
+                settle();
+                QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+                for (quint64 k : {a, b, c}) p->removeGraph(k);
+                p->removeSheet(q->id);
+                settle();
+            }
+            // one over another: white hides it, transparent does not
+            const QRectF kept = l->items[3].rect;
+            l->items[3].rect = QRectF(l->items[1].rect.center() - QPointF(150, 100), QSizeF(240, 180));
+            p->notifyLayout(l->id);
+            settle();
+            const QImage covered = v->toImage(v->pictureSize(), 2);
+            r.check(choose(v->onScreen(3).center(), tx("Sfondo trasparente")) && l->items[3].clear && layoutFromJson(toJson(*l)).items[3].clear, "sfondo trasparente");
+            const QImage seen = v->toImage(v->pictureSize(), 2);
+            long less = 0, more = 0;
+            for (int y = 0; y < seen.height(); ++y)
+                for (int x = 0; x < seen.width(); ++x) {
+                    const int a = qGray(covered.pixel(x, y)), b = qGray(seen.pixel(x, y));
+                    more += b < a - 60, less += b > a + 60;
+                }
+            r.check(more > 200 && less == 0, "si vede quello sotto");
+            lw->grab().save(file("39-layout-trasparente.png"));
+            l->items[3].rect = kept;
+            l->items[3].clear = false;
+            p->notifyLayout(l->id);
+            settle();
+        }
         mw.newLayout(p->graphs[0]->id, false);
         r.check(p->layouts.size() == 2 && p->layouts[1]->items.size() == 1, "nuovo da un grafico");
     }

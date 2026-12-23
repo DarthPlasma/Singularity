@@ -18,9 +18,11 @@
 #include <cmath>
 #include <memory>
 #include <set>
+#include <utility>
 
 #include "app/AnalysisView.h"
 #include "app/EisWindow.h"
+#include "app/PeaksWindow.h"
 #include "app/ImpedanceGraph.h"
 #include "app/Lang.h"
 #include "app/MainWindow.h"
@@ -40,7 +42,7 @@ QStringList keys(const QString& kind) { return kind == "eis" ? QStringList{"f", 
 quint64 number(const QJsonObject& o, const char* k) { return o[k].toString().toULongLong(); }
 
 QString kindName(const QString& kind) {
-    return kind == "eis" ? tx("Impedenza") : kind == "volt" ? tx("Voltammetria") : tx("Cromatografia");
+    return kind == "eis" ? tx("Impedenza") : kind == "volt" ? tx("Voltammetria") : kind == "peaks" ? tx("Picchi") : tx("Cromatografia");
 }
 
 // The sheets where the windows write their results are not data.
@@ -51,7 +53,7 @@ std::set<quint64> logSheets(const Project& p) {
 }
 
 // The state of an analysis moved to another sheet, without its results.
-QJsonObject moved(const Project& p, const AnalysisSpec& a, const Worksheet& to, const Match& m, QString* problem) {
+QJsonObject moved(const Project& p, const AnalysisSpec& a, const Worksheet& to, const Match& m, bool fresh, QString* problem) {
     QJsonObject o = a.state;
     const Worksheet& from = *p.sheet(number(a.state, "sheet"));
     o["sheet"] = QString::number(to.id);
@@ -89,7 +91,17 @@ QJsonObject moved(const Project& p, const AnalysisSpec& a, const Worksheet& to, 
         return out;
     };
     if (a.kind == "volt") o["anchors"] = scaled(o["anchors"]);
-    else {
+    else if (a.kind == "peaks") {
+        o["peaks"] = scaled(o["peaks"]);
+        const bool lost = std::exchange(outside, false);
+        o["points"] = scaled(o["points"]);
+        for (const char* e : {"lo", "hi"}) {  // written by hand
+            bool ok = false;
+            const double v = o[e].toString().trimmed().replace(',', '.').toDouble(&ok);
+            if (ok) o[e] = QString::number(v * k, 'g', 12);
+        }
+        if (lost && !fresh) *problem = tx("i picchi sono fuori dai dati");
+    } else {
         QJsonArray zones;
         for (const auto& v : o["zones"].toArray()) {
             QJsonObject z = v.toObject();
@@ -159,6 +171,7 @@ bool hasResult(const Project& p, const AnalysisSpec& a) {
     if (!p.sheet(number(a.state, "sheet"))) return false;
     if (a.kind == "eis") return a.state.contains("stderr");
     if (a.kind == "volt") return a.state["computed"].toBool();
+    if (a.kind == "peaks") return !a.state["peaks"].toArray().isEmpty();
     return a.kind == "chrom" && !a.state["zones"].toArray().isEmpty();
 }
 
@@ -226,7 +239,7 @@ Outcome repeat(MainWindow& mw, quint64 source, const QVector<quint64>& sheets, b
         if (!m.ok) continue;
         prog.setLabelText(QString(tx("Analisi di «%1»…")).arg(qs(w->name)));
         QString problem;
-        const QJsonObject asked = moved(*p, a, *w, m, &problem);
+        const QJsonObject asked = moved(*p, a, *w, m, fresh, &problem);
         // a window never shown: the analysis is opened only if the user wants
         std::unique_ptr<QWidget> widget(mw.makeView(a.kind, w->id));
         auto* view = dynamic_cast<AnalysisView*>(widget.get());
@@ -237,6 +250,7 @@ Outcome repeat(MainWindow& mw, quint64 source, const QVector<quint64>& sheets, b
             if (auto* e = qobject_cast<EisWindow*>(widget.get());
                 e && fresh && impedance::read(*w, m.columns["f"], m.columns["re"], m.columns["im"], asked["sign"].toInt()).error.isEmpty())
                 e->guess();
+            if (auto* k = qobject_cast<PeaksWindow*>(widget.get()); k && fresh) k->search();
             const bool ok = view->run([&](int, int) {
                 prog.setValue(i);  // lets the button work
                 return !prog.wasCanceled();
@@ -403,8 +417,7 @@ RepeatDialog::RepeatDialog(const Project& p, quint64 source, QWidget* parent) : 
     if (source) source_->setCurrentIndex(std::max(0, source_->findData(QVariant::fromValue<quint64>(source))));
     list_ = new QTreeWidget;
     list_->setHeaderLabels({tx("Foglio"), tx("Colonne"), tx("Stato")});
-    fresh_ = new QCheckBox(tx("Stima da capo i valori iniziali di ogni fit"));
-    fresh_->setToolTip(tx("Senza la spunta ogni fit parte dai parametri dell'analisi scelta."));
+    fresh_ = new QCheckBox;
     auto* form = new QFormLayout;
     form->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
     form->addRow(tx("Analisi da ripetere:"), source_);
@@ -423,7 +436,10 @@ void RepeatDialog::fill() {
     list_->clear();
     const AnalysisSpec* a = p_.analysis(source());
     if (!a) return;
-    fresh_->setVisible(a->kind == "eis");
+    fresh_->setVisible(a->kind == "eis" || a->kind == "peaks");
+    fresh_->setText(a->kind == "peaks" ? tx("Cerca di nuovo i picchi su ogni foglio") : tx("Stima da capo i valori iniziali di ogni fit"));
+    fresh_->setToolTip(a->kind == "peaks" ? tx("Senza la spunta ogni fit parte dai picchi dell'analisi scelta, e la tabella li mette in fila.")
+                                          : tx("Senza la spunta ogni fit parte dai parametri dell'analisi scelta."));
     const std::set<quint64> logs = logSheets(p_);
     QList<QTreeWidgetItem*> unfit;  // at the end
     for (const auto& w : p_.sheets) {
@@ -454,7 +470,7 @@ bool RepeatDialog::fresh() const { return fresh_->isVisibleTo(this) && fresh_->i
 SummaryDialog::SummaryDialog(const Project& p, QWidget* parent) : QDialog(parent), p_(p) {
     setWindowTitle(tx("Tabella riassuntiva"));
     kind_ = new QComboBox;
-    for (const char* k : {"eis", "volt", "chrom"})
+    for (const char* k : {"eis", "volt", "chrom", "peaks"})
         if (std::any_of(p.analyses.begin(), p.analyses.end(), [&](const auto& a) { return a->kind == k && hasResult(p, *a); })) kind_->addItem(kindName(k), QString(k));
     list_ = new QTreeWidget;
     list_->setHeaderLabels({tx("Analisi"), tx("Foglio")});

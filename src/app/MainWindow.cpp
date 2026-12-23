@@ -3,6 +3,7 @@
 #include "app/EisWindow.h"
 #include "app/ChromTableWindow.h"
 #include "app/ChromWindow.h"
+#include "app/PeaksWindow.h"
 #include "app/VoltWindow.h"
 
 #include <cmath>
@@ -269,12 +270,18 @@ void MainWindow::buildMenus() {
         else if (auto* g = activeGraphWindow()) {
             if (!project_->undoGraph(g->graphId())) status(tx("Niente da annullare in questo grafico."));
         }
+        else if (auto* l = activeLayoutWindow()) {  // the graph changed from there
+            if (!l->step(true)) status(tx("Niente da annullare nei grafici di questo layout."));
+        }
         else if (auto* n = activeNoteWindow()) n->undo();
     });
     ed->addAction(tx("Ripeti"), QKeySequence::Redo, this, [this] {
         if (auto* s = activeSheetWindow()) project_->redo(s->sheetId());
         else if (auto* g = activeGraphWindow()) {
             if (!project_->redoGraph(g->graphId())) status(tx("Niente da ripetere in questo grafico."));
+        }
+        else if (auto* l = activeLayoutWindow()) {
+            if (!l->step(false)) status(tx("Niente da ripetere nei grafici di questo layout."));
         }
         else if (auto* n = activeNoteWindow()) n->redo();
     });
@@ -568,14 +575,14 @@ PeriodicTable* MainWindow::openPeriodicTable() {
 }
 
 static QString analysisTitle(const AnalysisSpec& a) {
-    return a.name + " — " + (a.kind == "eis" ? tx("Analisi di impedenza") : a.kind == "chrom" ? tx("Cromatografia") : a.kind == "chromtable" ? tx("Cromatografia da aree") : tx("Integrazione picchi di voltammetria"));
+    return a.name + " — " + (a.kind == "eis" ? tx("Analisi di impedenza") : a.kind == "chrom" ? tx("Cromatografia") : a.kind == "chromtable" ? tx("Cromatografia da aree") : a.kind == "peaks" ? tx("Picchi") : tx("Integrazione picchi di voltammetria"));
 }
 
 QWidget* MainWindow::newAnalysis(const QString& kind, quint64 sheetId) {
     if (project_->isConstants(sheetId)) sheetId = 0;
     Worksheet* w = project_->sheet(sheetId);
     const QString on = w ? qs(w->name) : QString();
-    AnalysisSpec* a = project_->addAnalysis(kind, ((kind == "eis" ? tx("Impedenza ") : kind == "chrom" ? tx("Cromatografia ") : kind == "chromtable" ? tx("Tabella cromatografia ") : tx("Voltammetria ")) + on).trimmed());
+    AnalysisSpec* a = project_->addAnalysis(kind, ((kind == "eis" ? tx("Impedenza ") : kind == "chrom" ? tx("Cromatografia ") : kind == "chromtable" ? tx("Tabella cromatografia ") : kind == "peaks" ? tx("Picchi ") : tx("Voltammetria ")) + on).trimmed());
     if (w) a->state["sheet"] = QString::number(sheetId);
     return openAnalysis(a->id);
 }
@@ -584,6 +591,7 @@ QWidget* MainWindow::makeView(const QString& kind, quint64 sheetId) {
     if (kind == "eis") return new EisWindow(this, sheetId);
     if (kind == "volt") return new VoltWindow(this, sheetId);
     if (kind == "chrom") return new ChromWindow(this, sheetId);
+    if (kind == "peaks") return new PeaksWindow(this, sheetId);
     if (kind == "chromtable") return new ChromTableWindow(this);
     return nullptr;
 }

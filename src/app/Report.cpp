@@ -27,6 +27,7 @@
 #include "app/Settings.h"
 #include "app/ChromTableWindow.h"
 #include "app/ChromWindow.h"
+#include "app/PeaksWindow.h"
 #include "app/VoltWindow.h"
 #include "app/WorksheetWindow.h"
 
@@ -261,6 +262,7 @@ QString write(MainWindow& mw, QString* where) {
                            : qobject_cast<EisWindow*>(w)     ? "impedance"
                            : qobject_cast<VoltWindow*>(w)    ? "voltammetry"
                            : qobject_cast<ChromWindow*>(w)   ? "chromatography"
+                           : qobject_cast<PeaksWindow*>(w)   ? "peaks"
                                                              : (w ? w->metaObject()->className() : "?");
             out << "  " << kind << " \"" << sw->windowTitle() << "\" " << sw->geometry().width() << "x"
                 << sw->geometry().height() << (sw->isMinimized() ? " minimized" : "")
@@ -270,6 +272,8 @@ QString write(MainWindow& mw, QString* where) {
             if (auto* v = qobject_cast<VoltWindow*>(w))
                 for (const QString& l : v->debugState().split('\n')) out << "      " << l << "\n";
             if (auto* c = qobject_cast<ChromWindow*>(w))
+                for (const QString& l : c->debugState().split('\n')) out << "      " << l << "\n";
+            if (auto* c = qobject_cast<PeaksWindow*>(w))
                 for (const QString& l : c->debugState().split('\n')) out << "      " << l << "\n";
             if (auto* c = qobject_cast<ChromTableWindow*>(w))
                 for (const QString& l : c->debugState().split('\n')) out << "      " << l << "\n";

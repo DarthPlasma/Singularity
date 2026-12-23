@@ -1,5 +1,8 @@
 // Core checks. Reference numbers come from the Python tools (IMPeDANCE,
 // voltammetria_integrazione.py, scipy) on the same data.
+#include <algorithm>
+#include <chrono>
+#include <functional>
 #include <random>
 #include <set>
 #include <cmath>
@@ -8,6 +11,7 @@
 #include <vector>
 
 #include "chrom/chrom.h"
+#include "peaks/peaks.h"
 #include "core/elements.h"
 #include "core/expr.h"
 #include "core/extrema.h"
@@ -1549,7 +1553,163 @@ static void testField() {
     CHECK(sing::makeField({1, 1}, {1, 2}, {1, 2}).empty());
 }
 
+// ---------------------------------------------------------------- peaks
+
+static void testPeaks() {
+    std::printf("Picchi\n");
+    namespace pk = sing::peaks;
+    std::mt19937 random(11);
+    std::normal_distribution<double> gauss(0, 1);
+    struct P {
+        double x, h, w, eta;
+    };
+    auto curve = [&](double lo, double hi, int n, const std::vector<P>& ps, const std::function<double(double)>& base, double sd) {
+        pk::Curve c;
+        for (int i = 0; i < n; ++i) {
+            const double x = lo + (hi - lo) * i / (n - 1);
+            double y = base(x) + sd * gauss(random);
+            for (const P& p : ps) y += p.h * pk::shape(x - p.x, p.w, p.eta);
+            c.x.push_back(x);
+            c.y.push_back(y);
+        }
+        return c;
+    };
+    const double pi = 3.14159265358979;
+    NEAR(pk::shape(0.5, 1, 0.3), 0.5, 1e-12);
+    NEAR(pk::shapeArea(2, 1), pi, 1e-12);
+    NEAR(pk::shapeArea(1, 0), 1.0644670194312, 1e-12);
+
+    // three overlapped Gaussians with no noise: exactly theirs
+    auto none = [](double) { return 0.0; };
+    auto c = curve(0, 100, 1001, {{40, 10, 6, 0}, {47, 5, 8, 0}, {70, 2, 5, 0}}, none, 0);
+    pk::Options o;
+    o.baseline = pk::Baseline::None;
+    o.shape = pk::Shape::Gaussian;
+    auto f = pk::fit(c, {39, 48, 71}, o);
+    CHECK(f.peaks.size() == 3);
+    NEAR(f.peaks[0].x, 40, 1e-6);
+    NEAR(f.peaks[0].height, 10, 1e-6);
+    NEAR(f.peaks[1].fwhm, 8, 1e-5);
+    NEAR(f.peaks[1].area, 5 * 8 * 1.0644670194312, 1e-5);
+    CHECK(f.r2 > 0.999999);
+    // they point down
+    auto d = c;
+    for (double& y : d.y) y = 100 - y;
+    o.down = true;
+    o.baseline = pk::Baseline::Line;
+    f = pk::fit(d, {39, 48, 71}, o);
+    NEAR(f.peaks[1].height, -5, 1e-4);
+    NEAR(f.peaks[2].area, -10 * 1.0644670194312, 1e-4);
+    NEAR(f.base[500], 100, 1e-4);
+    // the same width for all, wrong here: one number
+    o.down = false;
+    o.baseline = pk::Baseline::None;
+    o.sharedWidth = true;
+    f = pk::fit(c, {39, 48, 71}, o);
+    CHECK(f.peaks[0].fwhm == f.peaks[1].fwhm && f.peaks[1].fwhm == f.peaks[2].fwhm);
+
+    // Raman of a carbon: D and G on a fluorescence that bends, with noise
+    auto glow = [](double x) { return 800 + 600 * std::exp(-x / 900) + 1e-4 * (x - 1500) * (x - 1500); };
+    c = curve(800, 2000, 1200, {{1345, 900, 120, 0.8}, {1590, 1000, 70, 0.7}}, glow, 12);
+    o = {};
+    o.stiffness = 0.5;
+    auto found = pk::find(c, o);
+    CHECK(found.size() == 2);
+    if (found.size() == 2) {
+        NEAR(found[0], 1345, 0.01);
+        NEAR(found[1], 1590, 0.01);
+        o.baseline = pk::Baseline::Auto;
+        f = pk::fit(c, found, o);
+        std::printf("  Raman: D %.1f h %.0f w %.0f, G %.1f h %.0f w %.0f, sd %.1f\n", f.peaks[0].x, f.peaks[0].height, f.peaks[0].fwhm, f.peaks[1].x, f.peaks[1].height, f.peaks[1].fwhm, f.sd);
+        NEAR(f.peaks[0].x, 1345, 0.002);
+        NEAR(f.peaks[1].x, 1590, 0.002);
+        NEAR(f.peaks[0].height / f.peaks[1].height, 0.9, 0.05);
+        CHECK(f.sd < 16);
+    }
+    // only noise: no peaks
+    CHECK(pk::find(curve(0, 100, 2000, {}, [](double x) { return 5 + x / 50; }, 1), o).empty());
+
+    // the errors declared are those that the noise makes
+    o = {};
+    o.baseline = pk::Baseline::Line;
+    o.shape = pk::Shape::PseudoVoigt;
+    double sx = 0, sa = 0, ex = 0, ea = 0;
+    const double area = 100 * pk::shapeArea(4, 0.4);
+    for (int k = 0; k < 60; ++k) {
+        f = pk::fit(curve(0, 60, 600, {{30, 100, 4, 0.4}}, [](double x) { return 20 + x / 10; }, 3), {29}, o);
+        sx += std::pow(f.peaks[0].x - 30, 2), sa += std::pow(f.peaks[0].area - area, 2);
+        ex += std::pow(f.peaks[0].seX, 2), ea += std::pow(f.peaks[0].seArea, 2);
+    }
+    std::printf("  errori: posizione %.2f, area %.2f volte quelli dichiarati\n", std::sqrt(sx / ex), std::sqrt(sa / ea));
+    NEAR(std::sqrt(sx / ex), 1, 0.3);
+    NEAR(std::sqrt(sa / ea), 1, 0.3);
+
+    // silicon with a copper tube: a = 5.4310 angstrom, both lines, crystallites of 40 nm
+    const pk::Radiation& cu = pk::radiations()[0];
+    pk::Doublet two{cu.a2 / cu.a1, pi / 180, 0.5};
+    std::vector<P> lines;
+    std::vector<double> ds;
+    for (auto [n, h] : std::vector<std::pair<double, double>>{{3, 1000}, {8, 550}, {11, 300}, {16, 60}, {19, 110}, {24, 120}}) {
+        ds.push_back(5.4310 / std::sqrt(n));
+        const double t = 2 * std::asin(cu.a1 / 2 / ds.back()), w = 0.9 * cu.a1 / (400 * std::cos(t / 2)) * 180 / pi;
+        lines.push_back({t * 180 / pi, h, w, 1});
+        lines.push_back({two.second(t * 180 / pi), h / 2, w, 1});
+    }
+    c = curve(20, 95, 3751, lines, [](double x) { return 60 + 200 * std::exp(-x / 15); }, 2);
+    o = {};
+    o.doublet = two;
+    o.baseline = pk::Baseline::Auto;
+    o.shape = pk::Shape::Lorentzian;
+    const auto begin = std::chrono::steady_clock::now();
+    found = pk::find(c, o);
+    CHECK(found.size() == 6);
+    if (found.size() == 6) {
+        f = pk::fit(c, found, o);
+        std::printf("  XRD: %zu picchi in %.2f s\n", found.size(), std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count());
+        for (size_t k = 0; k < 6; ++k) {
+            const auto s = pk::spacing(f.peaks[k].x * pi / 180, f.peaks[k].seX * pi / 180, cu.a1);
+            const auto size = pk::scherrer(f.peaks[k].x * pi / 180, f.peaks[k].fwhm * pi / 180, f.peaks[k].seFwhm * pi / 180, 1, cu.a1, 0.9, 0);
+            NEAR(s.v, ds[k], 2e-4);
+            NEAR(size.v, 400, 0.12);
+        }
+    }
+    // Scherrer by hand, and the width of the instrument
+    NEAR(pk::spacing(28.442 * pi / 180, 0, 1.540593).v, 3.1356, 1e-4);
+    NEAR(pk::scherrer(0.5, 0.005, 0, 0, 1.54, 0.9, 0.003).v, 0.9 * 1.54 / (0.004 * std::cos(0.25)), 1e-9);
+    NEAR(pk::scherrer(0.5, 0.005, 0, 1, 1.54, 0.9, 0.003).v, 0.9 * 1.54 / (0.002 * std::cos(0.25)), 1e-9);
+    CHECK(std::isnan(pk::scherrer(0.5, 0.003, 0, 0, 1.54, 0.9, 0.003).v));
+
+    // the baseline through points, and what cannot be done
+    c = curve(0, 100, 501, {{50, 10, 6, 0}}, [](double x) { return 2 + 0.03 * x; }, 0);
+    o = {};
+    o.baseline = pk::Baseline::Points;
+    o.points = {5, 95};
+    o.shape = pk::Shape::Gaussian;
+    f = pk::fit(c, {50}, o);
+    NEAR(f.base[250], 3.5, 1e-6);
+    NEAR(f.peaks[0].height, 10, 1e-5);
+    std::reverse(c.x.begin(), c.x.end());
+    std::reverse(c.y.begin(), c.y.end());
+    o.lo = 30;
+    o.hi = 70;
+    const auto part = pk::prepare(c.x, c.y, o);
+    CHECK(part.x.front() == 30 && part.x.back() == 70 && part.x.size() == 201);
+    auto refused = [&](const std::function<void()>& g) {
+        try {
+            g();
+        } catch (const std::invalid_argument&) {
+            return true;
+        }
+        return false;
+    };
+    CHECK(refused([&] { pk::fit(part, {}, o); }));
+    CHECK(refused([&] { pk::fit(part, {90}, o); }));
+    o.points = {40};
+    CHECK(refused([&] { pk::fit(part, {50}, o); }));
+}
+
 int main() {
+    testPeaks();
     testBattery();
     testMethods();
     testModels();
