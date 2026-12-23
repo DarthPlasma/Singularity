@@ -364,6 +364,16 @@ bool mcp(MainWindow& mw, const QString& dir) {
         check(g.ok && g.json["fogli"].toArray().size() == 2, "confronto tra modelli");
         g = c.call("fit_globale", {{"curve", of("V", "Doppio")}, {"formula", "a*p*0+b+0*x"}, {"iniziali", QJsonObject{{"a", 1}, {"b", 1}}}, {"fissi", QJsonArray{"a"}}, {"comuni", QJsonArray{"b"}}});
         check(g.ok && std::abs(found(g.json["risultati"].toArray(), "b (" + tx("comune") + ")") - 0.1) < 0.01, "fit globale");
+        QJsonArray pe, pi;
+        for (int k = -40; k <= 40; ++k) pe.append(k * 0.005 + 0.0005), pi.append(std::exp(0.5 * 38.921738 * (k * 0.005 + 0.0005)) - std::exp(-0.5 * 38.921738 * (k * 0.005 + 0.0005)));
+        c.call("crea_foglio", {{"nome", "Polare"}, {"colonne", QJsonArray{column("E", "V", pe), column("I", "mA", pi)}}});
+        const QJsonArray polar{QJsonObject{{"foglio", "Polare"}, {"y", "I"}}};
+        g = c.call("tafel", {{"curve", polar}, {"finestra_anodica_mV", QJsonArray{100, 200}}, {"finestra_catodica_mV", QJsonArray{100, 200}}});
+        check(g.ok && std::abs(found(g.json["risultati"].toArray(), tx("α anodico") + ", I") - 0.5) < 0.01, "Tafel");
+        g = c.call("butler_volmer", {{"curve", polar}});
+        check(g.ok && std::abs(found(g.json["risultati"].toArray(), "i₀, I") - 1) < 0.01, "Butler-Volmer");
+        g = c.call("fit_su_curve", {{"curve", of("V", "Doppio")}, {"modello", "lineare"}});
+        check(g.ok && g.json["fogli"].toArray().size() == 2, "fit su piu' curve");
         check(!c.call("randles_sevcik", {{"curve", QJsonArray{QJsonObject{{"foglio", "V10"}, {"y", "Picco"}}}}, {"concentrazione_mM", 1}}).ok, "manca la velocita': detto");
         for (size_t k = p->sheets.size(); k-- > 0;) {  // the picture of the end stays simple
             const QString n = qs(p->sheets[k]->name);

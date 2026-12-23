@@ -5,6 +5,7 @@
 
 #include "app/Results.h"
 #include "electro/battery.h"
+#include "electro/kinetics.h"
 #include "electro/methods.h"
 
 namespace analysis {
@@ -71,5 +72,27 @@ struct RandlesChoices {
 };
 Done randles(MainWindow& mw, const RandlesChoices& c);
 void randlesAsking(MainWindow& mw);
+
+// Polarisation curves, a row of the table for each.
+struct TafelChoices {
+    double a0 = 50, a1 = 150, c0 = 50, c1 = 150;  // mV from the least current
+    int n = 1;
+    double celsius = 25;
+};
+struct ButlerChoices {
+    int n = 1;
+    double celsius = 25;
+    bool fitEeq = true;
+    double eEq = 0;     // V, when not from the fit
+    double window = 0;  // mV, 0: all the points
+    double alphaA = 0.5, alphaC = 0.5;
+};
+Done seriesTafel(MainWindow& mw, const QVector<CurveRef>& curves, const TafelChoices& c);
+void seriesTafelAsking(MainWindow& mw);
+Done seriesButler(MainWindow& mw, const QVector<CurveRef>& curves, const ButlerChoices& c);
+void seriesButlerAsking(MainWindow& mw);
+// Those of the last window, of one curve or of many: the next starts from them.
+TafelChoices& lastTafel();
+ButlerChoices& lastButler();
 
 }  // namespace analysis

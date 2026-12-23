@@ -49,4 +49,18 @@ struct GlobalChoices {
 Done globalFit(MainWindow& mw, const GlobalChoices& c);
 void globalFitAsking(MainWindow& mw);
 
+// One model on many curves, each with its own parameters: a row of the table
+// for each. Units are brought to those of the first curve.
+struct SeriesChoices {
+    QVector<CurveRef> curves;
+    QString model;  // "lineare", "polinomio 3", the name of a ready one or a formula
+    QMap<QString, double> init;
+    QStringList fixed;
+    bool guess = true;    // of a ready model: start values from each curve
+    bool chain = false;   // else: from the result of the curve before
+};
+Done seriesFit(MainWindow& mw, const SeriesChoices& c);
+void seriesFitAsking(MainWindow& mw);
+SeriesChoices& lastFit();  // the last single fit: the window above starts from it
+
 }  // namespace analysis

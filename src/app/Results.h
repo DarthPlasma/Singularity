@@ -61,6 +61,21 @@ struct CurveRef {
 };
 void points(const Project& p, const CurveRef& r, std::vector<double>& x, std::vector<double>& y);  // without those left out
 
+// Names for the curves: with their sheet where two are the same, the sheet
+// alone where all are.
+QStringList labelsOf(const Project& p, const QVector<CurveRef>& curves);
+
+// The same analysis on many curves: a row for each. Where it failed the values
+// are NaN and why says the reason; why may also be a remark on a good one.
+struct Row {
+    QString why;
+    QVector<AnalysisResult> values;
+};
+// A sheet with the rows, the log, and the same numbers in d.
+sing::Worksheet* rowsTable(MainWindow& mw, const QString& sheet, const QString& title, const QVector<CurveRef>& curves, const std::vector<Row>& rows, Done& d);
+// Points and model of many curves, two series for each, in colours that go together.
+void colourPairs(LayerSpec& L);
+
 // The curves of the project to be ticked, with a number for each if it has a
 // title (scan rate, rotation...), found in the names when it can be.
 class CurveTable : public QTreeWidget {

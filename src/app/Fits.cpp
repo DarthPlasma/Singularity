@@ -394,14 +394,10 @@ Done globalFit(MainWindow& mw, const GlobalChoices& c) {
     const QString xn = qs(X->displayName()), yn = qs(Y->displayName());
     const auto r = st::fitGlobal(formula, names, init, shared, fixed, curves, c.evenly);
 
-    QStringList labels;
+    const QStringList labels = labelsOf(*mw.project(), c.curves);
     std::vector<double> ps;
     bool numbered = false;
     for (const CurveRef& k : c.curves) {
-        QString l = k.name;
-        for (const CurveRef& other : c.curves)
-            if (&other != &k && other.name == k.name) l = k.name + " (" + qs(mw.project()->sheet(k.sheet)->name) + ")";
-        labels << l;
         ps.push_back(k.value);
         numbered = numbered || k.value != 0;
     }
@@ -443,14 +439,8 @@ Done globalFit(MainWindow& mw, const GlobalChoices& c) {
     finish(mw, cs);
     GraphWindow* g = graphOf(mw, cs, tx("Fit globale"), ser);
     redrawn(mw, g, [&](LayerSpec& L) {
-        L.title.clear();
+        colourPairs(L);
         L.y.title = titleWithUnit(yn, qs(sing::parseUnit(yu).unit.pretty()), L.unitStyle);
-        for (int k = 0; k < L.series.size(); ++k) {
-            L.series[k].color = seriesColor(k / 2);
-            L.series[k].inLegend = k % 2 == 0;
-            L.series[k].width = 1.5;
-            L.series[k].symbolSize = 4.5;
-        }
     });
     d.sheets << out->id << cs->id;
     d.graphs << g->graphId();
@@ -536,6 +526,236 @@ void globalFitAsking(MainWindow& mw) {
         c.guess = guess->isChecked();
         c.evenly = evenly->isChecked();
         globalFit(mw, c);
+    });
+    d.exec();
+}
+
+// ==================================================== one model, many curves
+
+SeriesChoices& lastFit() {
+    static SeriesChoices c;
+    return c;
+}
+
+namespace {
+// 0: not a polynomial
+int orderOf(const QString& model) {
+    static const QRegularExpression poly("^polinomio\\s+(\\d+)$", QRegularExpression::CaseInsensitiveOption);
+    const QString m = model.trimmed();
+    if (m.compare("lineare", Qt::CaseInsensitive) == 0) return 1;
+    const auto k = poly.match(m);
+    return k.hasMatch() ? std::clamp(k.captured(1).toInt(), 1, 12) : 0;
+}
+
+void convertTo(std::vector<double>& v, const Column& from, const Column& to) {
+    if (from.unit == to.unit) return;
+    const auto a = from.parsedUnit(), b = to.parsedUnit();
+    if (from.unit.empty() || to.unit.empty() || !a.ok || !b.ok || !a.unit.compatible(b.unit))
+        refuse(QString(tx("«%1» non è nella stessa grandezza della prima curva.")).arg(qs(from.axisLabel())));
+    for (double& x : v) x = sing::convertValue(x, a.unit, b.unit);
+}
+}  // namespace
+
+Done seriesFit(MainWindow& mw, const SeriesChoices& c) {
+    if (c.curves.isEmpty()) refuse(tx("Scegli almeno una curva."));
+    const Project& p = *mw.project();
+    const int order = orderOf(c.model);
+    const st::FitPreset* ready = order ? nullptr : preset(c.model.trimmed());
+    const std::string formula = order ? std::string() : ready ? ready->formula : ss(c.model.trimmed());
+    std::vector<std::string> names;
+    std::vector<bool> fixed;
+    if (!order) {
+        std::string err;
+        names = st::formulaParameters(formula, &err);
+        if (!err.empty()) refuse(qs(err));
+        if (names.empty()) refuse(tx("La formula non ha parametri."));
+        for (const QString& s : c.fixed + c.init.keys())
+            if (std::find(names.begin(), names.end(), ss(s)) == names.end()) refuse(QString(tx("«%1» non è un parametro della formula.")).arg(s));
+        for (const auto& n : names) fixed.push_back(c.fixed.contains(qs(n)));
+    }
+    const Worksheet& first = *p.sheet(c.curves[0].sheet);
+    const Column X = first.columns[static_cast<size_t>(c.curves[0].x)], Y = first.columns[static_cast<size_t>(c.curves[0].y)];
+
+    struct Drawn {
+        std::vector<double> x, y, gx, gy;
+    };
+    std::vector<Drawn> drawn(static_cast<size_t>(c.curves.size()));
+    std::vector<Row> rows;
+    std::vector<double> before;  // the result of the last curve that went well
+    bool any = false;
+    for (int j = 0; j < c.curves.size(); ++j) {
+        const CurveRef& r = c.curves[j];
+        const Worksheet& w = *p.sheet(r.sheet);
+        Drawn& g = drawn[static_cast<size_t>(j)];
+        points(p, r, g.x, g.y);
+        convertTo(g.x, w.columns[static_cast<size_t>(r.x)], X);  // not the same quantity: a mistake in the choice, not in a curve
+        convertTo(g.y, w.columns[static_cast<size_t>(r.y)], Y);
+        clean(g.x, g.y);
+        Row row;
+        try {
+            const size_t free = order ? static_cast<size_t>(order) + 1 : static_cast<size_t>(std::count(fixed.begin(), fixed.end(), false));
+            if (g.x.size() < std::max<size_t>(free + 1, 3)) refuse(tx("troppi pochi punti"));
+            const auto gx = grid(g.x);
+            if (order) {
+                const auto f = st::polynomialRegression(g.x, g.y, order);
+                if (f.coeffs.empty()) refuse(tx("la funzione non si calcola su questi dati"));
+                const sing::Unit ux = X.parsedUnit().unit, uy = Y.parsedUnit().unit;
+                for (size_t k = f.coeffs.size(); k-- > 0;) {
+                    const QString n = order == 1 ? (k ? tx("Pendenza") : tx("Intercetta")) : "c" + QString::number(k);
+                    row.values.append({n, k ? qs((uy / ux.pow(static_cast<int>(k))).symbol()) : qs(Y.unit), f.coeffs[k], f.se[k]});
+                }
+                row.values.append({"R²", "", f.r2, NAN});
+                for (double v : gx) g.gy.push_back(f.eval(v));
+            } else {
+                std::vector<double> start(names.size(), 1.0);
+                const bool guessed = ready && c.guess;
+                if (guessed) start = ready->guess(g.x, g.y);
+                else if (c.chain && !before.empty()) start = before;
+                for (size_t k = 0; k < names.size(); ++k)
+                    if (const auto it = c.init.find(qs(names[k])); it != c.init.end() && (fixed[k] || (!guessed && !(c.chain && !before.empty())))) start[k] = *it;
+                const auto f = st::fitUserFunction(formula, names, start, g.x, g.y, nullptr, &fixed);
+                if (!std::isfinite(f.chi2) || f.chi2 >= 1e15 * static_cast<double>(g.x.size())) refuse(tx("la funzione non si calcola su questi dati"));
+                for (size_t k = 0; k < f.names.size(); ++k) row.values.append({qs(f.names[k]), "", f.values[k], fixed[k] ? NAN : f.stderr_[k]});
+                row.values.append({"R²", "", f.r2, NAN});
+                row.values.append({tx("χ² ridotto"), "", f.chi2Reduced, NAN});
+                g.gy = st::evalUserFunction(formula, f.names, f.values, gx);
+                if (f.success) before = f.values;
+                else row.why = qs(f.message);
+            }
+            row.values.append({tx("Punti"), "", static_cast<double>(g.x.size()), NAN});
+            g.gx = gx;
+            any = true;
+        } catch (const std::exception& e) {
+            row.values.clear();
+            row.why = failure(e);
+        }
+        rows.push_back(row);
+    }
+    if (!any) {
+        QStringList why;
+        const QStringList labels = labelsOf(p, c.curves);
+        for (int j = 0; j < labels.size(); ++j) why << labels[j] + ": " + rows[static_cast<size_t>(j)].why;
+        refuse(why.mid(0, 10).join("\n"));
+    }
+    const QString name = order == 1 ? tx("Lineare") : order ? QString(tx("Polinomio di grado %1")).arg(order) : ready ? tx(ready->name) : "y = " + qs(formula);
+    const QStringList labels = labelsOf(p, c.curves);
+    Done d;
+    Worksheet* out = rowsTable(mw, tx("Fit su più curve"), tx("Fit su più curve — ") + name, c.curves, rows, d);
+    const quint64 table = out->id;
+    Worksheet* cs = mw.project()->addSheet(tx("Curve dei fit"));
+    QList<std::tuple<int, int, SeriesStyle>> ser;
+    for (size_t j = 0; j < drawn.size(); ++j) {
+        const Drawn& g = drawn[j];
+        const std::string label = ss(labels[static_cast<int>(j)]);
+        const int at = static_cast<int>(cs->columns.size());
+        addCol(cs, ColumnRole::X, qs(X.displayName()), X.unit, g.x).comment = label;
+        addCol(cs, ColumnRole::Y, qs(Y.displayName()), Y.unit, g.y).comment = label;
+        addCol(cs, ColumnRole::X, qs(X.displayName()), X.unit, g.gx).comment = label;
+        addCol(cs, ColumnRole::Y, tx("Modello"), Y.unit, g.gy).comment = label;
+        ser.append({at, at + 1, SeriesStyle::Scatter});
+        ser.append({at + 2, at + 3, SeriesStyle::Line});
+    }
+    finish(mw, cs);
+    d.sheets << cs->id;
+    GraphWindow* g = graphOf(mw, cs, tx("Fit su più curve"), ser);
+    redrawn(mw, g, [&](LayerSpec& L) {
+        colourPairs(L);
+        L.y.title = titleWithUnit(qs(Y.displayName()), qs(Y.parsedUnit().unit.pretty()), L.unitStyle);
+    });
+    d.graphs << g->graphId();
+    mw.openSheet(table);
+    return d;
+}
+
+void seriesFitAsking(MainWindow& mw) {
+    QDialog d(&mw);
+    d.setWindowTitle(tx("Lo stesso fit su più curve"));
+    auto* f = new QFormLayout(&d);
+    f->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    const SeriesChoices& last = lastFit();
+    auto* list = new CurveTable(mw, tx("Valore"));
+    auto* model = new QComboBox;
+    model->addItem(tx("Lineare"), "lineare");
+    for (int k = 2; k <= 6; ++k) model->addItem(QString(tx("Polinomio di grado %1")).arg(k), QString("polinomio %1").arg(k));
+    for (size_t k = 1; k < st::fitPresets().size(); ++k) {  // the first is the line
+        const auto& p = st::fitPresets()[k];
+        model->addItem(QString("%1:  %2").arg(tx(p.name), p.formula), QString::fromUtf8(p.formula));
+    }
+    model->addItem(tx("Funzione personalizzata"), "");
+    auto* formula = new QLineEdit("a*exp(-x/t) + y0");
+    auto* params = new QTableWidget(0, 3);
+    params->setHorizontalHeaderLabels({tx("Parametro"), tx("Valore iniziale"), tx("Fisso")});
+    params->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+    params->setMinimumHeight(130);
+    auto* start = new QComboBox;
+    start->addItems({tx("stimati su ogni curva"), tx("quelli scritti, per tutte le curve"), tx("il risultato della curva precedente")});
+    auto* problem = new QLabel;
+    problem->setWordWrap(true);
+    auto refresh = [=] {
+        const QString chosen = model->currentData().toString();
+        const bool poly = orderOf(chosen) > 0;
+        if (!chosen.isEmpty() && !poly) formula->setText(chosen);
+        for (QWidget* x : std::initializer_list<QWidget*>{formula, params, start}) x->setEnabled(!poly);
+        formula->setReadOnly(!chosen.isEmpty());
+        problem->clear();
+        if (poly) return params->setRowCount(0);
+        std::string err;
+        const auto names = st::formulaParameters(ss(formula->text()), &err);
+        if (!err.empty()) problem->setText("<span style='color:#b00'>" + qs(err).toHtmlEscaped() + "</span>");
+        QMap<QString, QPair<QString, bool>> old;
+        for (int r = 0; r < params->rowCount(); ++r) old[params->item(r, 0)->text()] = {params->item(r, 1)->text(), params->item(r, 2)->checkState() == Qt::Checked};
+        params->setRowCount(static_cast<int>(names.size()));
+        for (int r = 0; r < params->rowCount(); ++r) {
+            const QString n = qs(names[static_cast<size_t>(r)]);
+            const auto was = old.value(n, {last.init.contains(n) ? num(last.init[n], 6) : QString("1"), last.fixed.contains(n)});
+            auto* it = new QTableWidgetItem(n);
+            it->setFlags(Qt::ItemIsEnabled);
+            params->setItem(r, 0, it);
+            params->setItem(r, 1, new QTableWidgetItem(was.first));
+            auto* tick = new QTableWidgetItem;
+            tick->setFlags(Qt::ItemIsEnabled | Qt::ItemIsUserCheckable);
+            tick->setCheckState(was.second ? Qt::Checked : Qt::Unchecked);
+            params->setItem(r, 2, tick);
+        }
+        const bool ready = preset(formula->text()) != nullptr;
+        if (ready) start->setCurrentIndex(0);
+        else if (start->currentIndex() == 0) start->setCurrentIndex(1);
+    };
+    if (!last.model.isEmpty()) {  // after a fit on one curve: the same
+        const auto* p = preset(last.model);
+        const int at = model->findData(p ? QString::fromUtf8(p->formula) : last.model);
+        if (at < 0 && orderOf(last.model) == 0) formula->setText(last.model);
+        model->setCurrentIndex(at >= 0 ? at : model->count() - 1);
+    }
+    QObject::connect(model, &QComboBox::currentIndexChanged, &d, refresh);
+    QObject::connect(formula, &QLineEdit::editingFinished, &d, refresh);
+    refresh();
+    auto* text = new QLabel(tx("<span style='color:gray'>Ogni curva ha i suoi parametri, e una riga nella tabella dei risultati. Il <b>valore</b> accanto a ogni curva, per esempio la temperatura, diventa la X della tabella; si può lasciare vuoto.</span>"));
+    text->setWordWrap(true);
+    f->addRow(text);
+    f->addRow(list);
+    f->addRow(tx("Modello:"), model);
+    f->addRow("y =", formula);
+    f->addRow(params);
+    f->addRow(tx("Valori iniziali:"), start);
+    f->addRow(problem);
+    finishForm(&d, f, [&] {
+        refresh();
+        SeriesChoices c;
+        c.curves = list->curves(false);
+        const QString chosen = model->currentData().toString();
+        c.model = chosen.isEmpty() ? formula->text() : chosen;
+        c.guess = start->currentIndex() == 0;
+        c.chain = start->currentIndex() == 2;
+        if (c.guess && !orderOf(c.model) && !preset(c.model.trimmed())) refuse(tx("I valori iniziali si stimano solo per i modelli pronti: scrivili nella tabella."));
+        for (int r = 0; r < params->rowCount(); ++r) {
+            const QString n = params->item(r, 0)->text();
+            bool ok = false;
+            c.init[n] = params->item(r, 1)->text().trimmed().replace(',', '.').toDouble(&ok);
+            if (!ok) refuse(QString(tx("Il valore iniziale di %1 non è un numero.")).arg(n));
+            if (params->item(r, 2)->checkState() == Qt::Checked) c.fixed << n;
+        }
+        seriesFit(mw, c);
     });
     d.exec();
 }

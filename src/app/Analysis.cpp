@@ -283,6 +283,7 @@ void linearFit(MainWindow& mw) {
         if (col(s, yc).role == ColumnRole::X) continue;
         std::vector<double> x, y;
         if (!xyOf(*s.w, yc, x, y)) continue;
+        lastFit() = {{}, "lineare", {}, {}};
         st::LinearFit f = st::linearRegression(x, y);
         int xc = s.w->xFor(yc);
         sing::Unit uy = col(s, yc).parsedUnit().unit, ux = xc >= 0 ? s.w->columns[static_cast<size_t>(xc)].parsedUnit().unit : sing::Unit{};
@@ -309,6 +310,7 @@ void polyFit(MainWindow& mw) {
         if (!xyOf(*s.w, yc, x, y)) continue;
         st::PolyFit f = st::polynomialRegression(x, y, order);
         if (f.coeffs.empty()) continue;
+        lastFit() = {{}, QString("polinomio %1").arg(order), {}, {}};
         QList<QStringList> rows;
         for (size_t k = 0; k < f.coeffs.size(); ++k)
             rows << QStringList{QString(tx("c%1 (x<sup>%1</sup>)")).arg(k), num(f.coeffs[k], 6) + " ± " + num(f.se[k], 3)};
@@ -421,6 +423,11 @@ void nonlinearFit(MainWindow& mw) {
     } catch (const std::exception& e) {
         QMessageBox::warning(&mw, tx("Fit non lineare"), QString::fromStdString(e.what()));
         return;
+    }
+    SeriesChoices& last = lastFit() = {{}, qs(formula), {}, {}};
+    for (size_t k = 0; k < r.names.size(); ++k) {
+        if (std::isfinite(r.values[k])) last.init[qs(r.names[k])] = r.values[k];
+        if (fixed[k]) last.fixed << qs(r.names[k]);
     }
     QList<QStringList> rows;
     for (size_t k = 0; k < r.names.size(); ++k)
@@ -641,13 +648,15 @@ void tafelAnalysis(MainWindow& mw) {
     if (!polarisation(mw, s, p)) return;
     QDialog d(&mw);
     d.setWindowTitle(tx("Analisi di Tafel"));
-    auto* a0 = spin(0, 2000, 50, 1, " mV");
-    auto* a1 = spin(0, 2000, 150, 1, " mV");
-    auto* c0 = spin(0, 2000, 50, 1, " mV");
-    auto* c1 = spin(0, 2000, 150, 1, " mV");
+    const TafelChoices last = lastTafel();
+    auto* a0 = spin(0, 2000, last.a0, 1, " mV");
+    auto* a1 = spin(0, 2000, last.a1, 1, " mV");
+    auto* c0 = spin(0, 2000, last.c0, 1, " mV");
+    auto* c1 = spin(0, 2000, last.c1, 1, " mV");
     auto* n = new QSpinBox;
     n->setRange(1, 10);
-    auto* T = spin(1, 2000, 25, 2, " °C");
+    n->setValue(last.n);
+    auto* T = spin(-200, 2000, last.celsius, 2, " °C");
     auto* f = new QFormLayout(&d);
     f->addRow(new QLabel(tx("Le finestre sono sovratensioni dal potenziale di corrente minima (circa E<sub>corr</sub>).")));
     auto* ar = new QHBoxLayout;
@@ -667,6 +676,7 @@ void tafelAnalysis(MainWindow& mw) {
     QObject::connect(bb, &QDialogButtonBox::accepted, &d, &QDialog::accept);
     QObject::connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
     if (d.exec() != QDialog::Accepted) return;
+    lastTafel() = {a0->value(), a1->value(), c0->value(), c1->value(), n->value(), T->value()};
     double TK = T->value() + 273.15;
     auto r = sing::kin::tafel(p.E, p.I, a0->value() / 1e3, a1->value() / 1e3, c0->value() / 1e3, c1->value() / 1e3, n->value(), TK);
     if (!r.anodic.ok && !r.cathodic.ok) {
@@ -727,17 +737,19 @@ void butlerVolmerFit(MainWindow& mw) {
     d.setWindowTitle(tx("Fit di Butler-Volmer"));
     auto* n = new QSpinBox;
     n->setRange(1, 10);
-    auto* T = spin(-100, 2000, 25, 2, " °C");
+    const ButlerChoices last = lastButler();
+    n->setValue(last.n);
+    auto* T = spin(-200, 2000, last.celsius, 2, " °C");
     auto* fitE = new QCheckBox(tx("Ricava anche E_eq dal fit"));
-    fitE->setChecked(true);
+    fitE->setChecked(last.fitEeq);
     size_t k0 = 0;
     for (size_t k = 1; k < p.I.size(); ++k)
         if (std::fabs(p.I[k]) < std::fabs(p.I[k0])) k0 = k;
     auto* eq = spin(-100, 100, p.E[k0], 5, " V");
-    auto* win = spin(0, 5000, 0, 1, " mV");
+    auto* win = spin(0, 5000, last.window, 1, " mV");
     win->setSpecialValueText(tx("tutti i punti"));
-    auto* aa = spin(0.01, 3, 0.5, 3, "");
-    auto* ac = spin(0.01, 3, 0.5, 3, "");
+    auto* aa = spin(0.01, 3, last.alphaA, 3, "");
+    auto* ac = spin(0.01, 3, last.alphaC, 3, "");
     auto* f = new QFormLayout(&d);
     f->addRow(new QLabel(tx("i = i₀ [exp(αa·n·F·η/RT) − exp(−αc·n·F·η/RT)],  η = E − E_eq<br>"
                          "<i>Residui relativi: i punti vicini all'equilibrio pesano quanto quelli lontani.</i>")));
@@ -753,6 +765,7 @@ void butlerVolmerFit(MainWindow& mw) {
     QObject::connect(bb, &QDialogButtonBox::accepted, &d, &QDialog::accept);
     QObject::connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
     if (d.exec() != QDialog::Accepted) return;
+    lastButler() = {n->value(), T->value(), fitE->isChecked(), eq->value(), win->value(), aa->value(), ac->value()};
     sing::kin::BVOptions o;
     o.nElectrons = n->value();
     o.temperatureK = T->value() + 273.15;
@@ -840,6 +853,7 @@ void buildMenus(MainWindow& mw, QMenuBar* bar) {
     fit->addAction(tx("Fit non lineare…"), m, [m] { nonlinearFit(*m); });
     fit->addSeparator();
     fit->addAction(tx("Confronto tra modelli…"), m, [m] { compareAsking(*m); });
+    fit->addAction(tx("Lo stesso fit su più curve…"), m, [m] { seriesFitAsking(*m); });
     fit->addAction(tx("Fit globale su più curve…"), m, [m] { globalFitAsking(*m); });
     bandMenu(fit);
     QMenu* sig = an->addMenu(tx("Segnale"));
@@ -858,6 +872,8 @@ void buildMenus(MainWindow& mw, QMenuBar* bar) {
     el->addSeparator();
     el->addAction(tx("Analisi di Tafel…"), m, [m] { tafelAnalysis(*m); });
     el->addAction(tx("Fit di Butler-Volmer…"), m, [m] { butlerVolmerFit(*m); });
+    el->addAction(tx("Tafel su più curve…"), m, [m] { seriesTafelAsking(*m); });
+    el->addAction(tx("Butler-Volmer su più curve…"), m, [m] { seriesButlerAsking(*m); });
     el->addAction(tx("Correzione della caduta ohmica (iR)…"), m, [m] { ohmicDropAsking(*m); });
     el->addSeparator();
     el->addAction("Randles-Ševčík…", m, [m] { randlesAsking(*m); });
@@ -892,6 +908,9 @@ void run(MainWindow& mw, const char* action) {
     else if (a == "randles") randlesAsking(mw);
     else if (a == "compare") compareAsking(mw);
     else if (a == "global") globalFitAsking(mw);
+    else if (a == "series") seriesFitAsking(mw);
+    else if (a == "tafels") seriesTafelAsking(mw);
+    else if (a == "bvs") seriesButlerAsking(mw);
 }
 
 }  // namespace analysis

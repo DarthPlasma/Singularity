@@ -95,6 +95,12 @@ const QList<Tool>& tools() {
          R"J({"properties":{"foglio":{"type":"string"},"y":{"type":"string"},"modelli":{"type":"array","items":{"type":"string"}}},"required":["foglio","y","modelli"]})J"},
         {"fit_globale", Effect::Change, "Una formula su più curve, con alcuni parametri comuni a tutte. Nella formula p è il valore della curva.",
          R"J({"properties":{"curve":{"type":"array","items":{"type":"object","properties":{"foglio":{"type":"string"},"y":{"type":"string"},"valore":{"type":"number","description":"il numero p della curva"}},"required":["foglio","y"]}},"formula":{"type":"string","description":"in x, o il nome di un modello pronto"},"iniziali":{"type":"object","additionalProperties":{"type":"number"}},"comuni":{"type":"array","items":{"type":"string"}},"fissi":{"type":"array","items":{"type":"string"}},"peso_uguale":{"type":"boolean"}},"required":["curve","formula"]})J"},
+        {"fit_su_curve", Effect::Change, "Lo stesso modello su più curve, ognuna con i suoi parametri: una tabella con una riga per curva e un grafico con i dati e i modelli. Modello: 'lineare', 'polinomio 3', un modello pronto (riferimento fit) o una formula in x.",
+         R"J({"properties":{"curve":{"type":"array","items":{"type":"object","properties":{"foglio":{"type":"string"},"y":{"type":"string"},"valore":{"type":"number","description":"diventa la X della tabella: temperatura, concentrazione…"}},"required":["foglio","y"]}},"modello":{"type":"string"},"iniziali":{"type":"object","additionalProperties":{"type":"number"},"description":"senza, con un modello pronto: stimati su ogni curva"},"fissi":{"type":"array","items":{"type":"string"}},"dalla_precedente":{"type":"boolean","description":"ogni fit parte dal risultato del precedente"}},"required":["curve","modello"]})J"},
+        {"tafel", Effect::Change, "Analisi di Tafel di una o più curve di polarizzazione (corrente con X potenziale): pendenze, α, E_corr, i_corr, una riga per curva, e il grafico.",
+         R"J({"properties":{"curve":{"type":"array","items":{"type":"object","properties":{"foglio":{"type":"string"},"y":{"type":"string"},"valore":{"type":"number","description":"diventa la X della tabella: temperatura, concentrazione…"}},"required":["foglio","y"]}},"finestra_anodica_mV":{"type":"array","items":{"type":"number"},"description":"due sovratensioni positive dal potenziale di corrente minima; senza: 50 e 150"},"finestra_catodica_mV":{"type":"array","items":{"type":"number"}},"n":{"type":"integer"},"temperatura_C":{"type":"number"}},"required":["curve"]})J"},
+        {"butler_volmer", Effect::Change, "Fit di Butler-Volmer di una o più curve di polarizzazione: corrente di scambio, αa, αc ed E_eq, una riga per curva, e il grafico.",
+         R"J({"properties":{"curve":{"type":"array","items":{"type":"object","properties":{"foglio":{"type":"string"},"y":{"type":"string"},"valore":{"type":"number","description":"diventa la X della tabella: temperatura, concentrazione…"}},"required":["foglio","y"]}},"n":{"type":"integer"},"temperatura_C":{"type":"number"},"E_eq":{"type":"number","description":"V, fisso; senza: dal fit"},"finestra_mV":{"type":"number","description":"usa solo |η| fino a questo valore"}},"required":["curve"]})J"},
         {"ripeti_analisi", Effect::Change, "Ripete un'analisi già fatta su altri fogli con le stesse scelte e crea una tabella riassuntiva.",
          R"J({"properties":{"analisi":{"type":"string"},"fogli":{"type":"array","items":{"type":"string"}},"stima_da_capo":{"type":"boolean"}},"required":["analisi","fogli"]})J"},
         {"tabella_riassuntiva", Effect::Change, "Un foglio con una riga per ogni analisi, tutte dello stesso tipo.",
@@ -167,6 +173,9 @@ QString title(const QString& name) {
         {"randles_sevcik", tx("Analisi di Randles-Ševčík")},
         {"confronta_modelli", tx("Confrontare modelli")},
         {"fit_globale", tx("Fare un fit globale")},
+        {"fit_su_curve", tx("Fare un fit su più curve")},
+        {"tafel", tx("Analisi di Tafel")},
+        {"butler_volmer", tx("Fit di Butler-Volmer")},
         {"ripeti_analisi", tx("Ripetere un'analisi su più fogli")},
         {"tabella_riassuntiva", tx("Creare una tabella riassuntiva")},
         {"grafico_impedenza", tx("Creare un grafico di impedenza")},
@@ -1242,6 +1251,36 @@ Reply Runner::run(const QString& name) {
         c.guess = init.isEmpty();
         c.evenly = a_["peso_uguale"].toBool();
         return done(analysis::globalFit(mw_, c));
+    }
+    if (name == "fit_su_curve") {
+        analysis::SeriesChoices c;
+        c.curves = curves(false);
+        c.model = text("modello");
+        const QJsonObject init = a_["iniziali"].toObject();
+        for (auto it = init.begin(); it != init.end(); ++it) c.init[it.key()] = it->toDouble();
+        c.fixed = list("fissi");
+        for (const QString& k : c.fixed)
+            if (!c.init.contains(k)) refuse("Manca il valore del parametro fisso " + k + ".");
+        c.chain = a_["dalla_precedente"].toBool();
+        c.guess = !c.chain && c.init.size() == c.fixed.size();
+        return done(analysis::seriesFit(mw_, c));
+    }
+    if (name == "tafel") {
+        analysis::TafelChoices c;
+        range("finestra_anodica_mV", c.a0, c.a1);
+        range("finestra_catodica_mV", c.c0, c.c1);
+        c.n = std::clamp(a_["n"].toInt(1), 1, 10);
+        c.celsius = real("temperatura_C", 25);
+        return done(analysis::seriesTafel(mw_, curves(false), c));
+    }
+    if (name == "butler_volmer") {
+        analysis::ButlerChoices c;
+        c.n = std::clamp(a_["n"].toInt(1), 1, 10);
+        c.celsius = real("temperatura_C", 25);
+        c.fitEeq = !a_.contains("E_eq");
+        c.eEq = real("E_eq", 0);
+        c.window = std::max(0.0, real("finestra_mV", 0));
+        return done(analysis::seriesButler(mw_, curves(false), c));
     }
     if (name == "ripeti_analisi") {
         const AnalysisSpec* s = analysis(text("analisi"));

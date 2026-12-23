@@ -381,7 +381,7 @@ void repeatAsking(MainWindow& mw, quint64 source) {
     if (source && p->analysis(source) && !hasResult(*p, *p->analysis(source))) source = 0;
     if (std::none_of(p->analyses.begin(), p->analyses.end(), [&](const auto& a) { return hasResult(*p, *a); })) {
         QMessageBox::information(&mw, tx("Ripeti su più fogli"),
-                                 tx("Fai prima l'analisi su un foglio: un fit di impedenza, un picco di voltammetria o i picchi di un cromatogramma. Poi si ripete sugli altri."));
+                                 tx("Fai prima l'analisi su un foglio: un fit di impedenza, un picco di voltammetria o i picchi di un cromatogramma. Poi si ripete sugli altri. Per i fit, Tafel e Butler-Volmer ci sono i comandi «su più curve»."));
         return;
     }
     RepeatDialog dlg(*p, source, &mw);

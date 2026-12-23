@@ -847,4 +847,229 @@ void randlesAsking(MainWindow& mw) {
     d->exec();
 }
 
+// ================================================== kinetics on many curves
+
+TafelChoices& lastTafel() {
+    static TafelChoices c;
+    return c;
+}
+ButlerChoices& lastButler() {
+    static ButlerChoices c;
+    return c;
+}
+
+namespace {
+
+struct Polarisations {
+    std::vector<ec::Curve> curves;  // V, and A or A/m²
+    std::string unit;               // of the current in the results
+    double k = 1;                   // from SI to it
+    QString versus;                 // " vs RHE"
+};
+
+Polarisations polarisations(MainWindow& mw, const QVector<CurveRef>& refs) {
+    if (refs.isEmpty()) refuse(tx("Scegli almeno una curva."));
+    Polarisations p;
+    bool density = false;
+    p.curves = curvesOf(mw, refs, 1, density);
+    p.unit = shown(mw, refs, density);
+    p.k = 1 / sing::parseUnit(p.unit).unit.factor;
+    std::string electrode;
+    for (const CurveRef& r : refs) {
+        const auto& ref = column(*sheetOf(mw, r.sheet), r.x).reference;
+        if (!ref) continue;
+        if (!electrode.empty() && ref->shown.name != electrode) refuse(tx("I potenziali sono contro elettrodi diversi: portali prima allo stesso riferimento."));
+        electrode = ref->shown.name;
+    }
+    if (!electrode.empty()) p.versus = " vs " + qs(electrode);
+    for (ec::Curve& c : p.curves) {
+        size_t n = 0;
+        for (size_t j = 0; j < c.E.size(); ++j)
+            if (std::isfinite(c.E[j]) && std::isfinite(c.i[j])) c.E[n] = c.E[j], c.i[n++] = c.i[j] * p.k;
+        c.E.resize(n);
+        c.i.resize(n);
+    }
+    return p;
+}
+
+struct Model {
+    std::vector<double> E, i;  // |i|
+};
+
+// The table, the sheet of the curves and the graph of log |i|.
+Done drawKinetics(MainWindow& mw, const QString& name, const QVector<CurveRef>& refs, const Polarisations& p, const std::vector<Row>& rows, const std::vector<Model>& models) {
+    const QStringList labels = labelsOf(*mw.project(), refs);
+    if (std::all_of(rows.begin(), rows.end(), [](const Row& r) { return r.values.isEmpty(); })) {
+        QStringList why;
+        for (int j = 0; j < labels.size(); ++j) why << labels[j] + ": " + rows[static_cast<size_t>(j)].why;
+        refuse(why.mid(0, 10).join("\n"));
+    }
+    Done d;
+    const quint64 table = rowsTable(mw, name, name, refs, rows, d)->id;
+    Worksheet* cs = mw.project()->addSheet(tx("Curve ") + name);
+    QList<std::tuple<int, int, SeriesStyle>> ser;
+    for (size_t j = 0; j < p.curves.size(); ++j) {
+        const std::string label = ss(labels[static_cast<int>(j)]);
+        const int at = static_cast<int>(cs->columns.size());
+        std::vector<double> size;
+        for (double i : p.curves[j].i) size.push_back(std::fabs(i));
+        addCol(cs, ColumnRole::X, tx("Potenziale") + p.versus, "V", p.curves[j].E).comment = label;
+        addCol(cs, ColumnRole::Y, "|i|", p.unit, size).comment = label;
+        addCol(cs, ColumnRole::X, tx("Potenziale") + p.versus, "V", models[j].E).comment = label;
+        addCol(cs, ColumnRole::Y, tx("Modello"), p.unit, models[j].i).comment = label;
+        ser.append({at, at + 1, SeriesStyle::Scatter});
+        ser.append({at + 2, at + 3, SeriesStyle::Line});
+    }
+    finish(mw, cs);
+    d.sheets << cs->id;
+    GraphWindow* g = graphOf(mw, cs, name, ser, true);
+    redrawn(mw, g, [&](LayerSpec& L) {
+        colourPairs(L);
+        L.y.title = titleWithUnit("|i|", qs(sing::parseUnit(p.unit).unit.pretty()), L.unitStyle);
+    });
+    d.graphs << g->graphId();
+    mw.openSheet(table);
+    return d;
+}
+
+}  // namespace
+
+Done seriesTafel(MainWindow& mw, const QVector<CurveRef>& refs, const TafelChoices& c) {
+    const Polarisations p = polarisations(mw, refs);
+    std::vector<Row> rows;
+    std::vector<Model> models;
+    for (const ec::Curve& k : p.curves) {
+        Row row;
+        Model m;
+        const auto r = sing::kin::tafel(k.E, k.i, c.a0 / 1e3, c.a1 / 1e3, c.c0 / 1e3, c.c1 / 1e3, c.n, c.celsius + 273.15);
+        row.why = qs(r.message);
+        if (r.anodic.ok || r.cathodic.ok) {
+            const double none = NAN;
+            row.values.append({"E_corr", "V", r.eCorr, none});
+            row.values.append({"i_corr", qs(p.unit), r.iCorr, none});
+            for (int s = 0; s < 2; ++s) {
+                const auto& b = s ? r.cathodic : r.anodic;
+                if (!b.ok) continue;
+                row.values.append({s ? tx("Pendenza catodica per decade") : tx("Pendenza anodica per decade"), "mV", 1e3 * b.bVdec, 1e3 * b.seB});
+                row.values.append({s ? tx("α catodico") : tx("α anodico"), "", b.alpha, none});
+                row.values.append({s ? tx("R², catodico") : tx("R², anodico"), "", b.r2, none});
+                // from the far end of the window to E_corr; the two branches in one line
+                const double end = s ? b.eLo : b.eHi;
+                std::vector<double> e, i;
+                for (int j = 0; j <= 50; ++j) {
+                    e.push_back(end + (r.eCorr - end) * j / 50);
+                    i.push_back(std::pow(10.0, b.intercept + b.slope * e.back()));
+                }
+                if (s && r.anodic.ok) std::reverse(e.begin(), e.end()), std::reverse(i.begin(), i.end());
+                m.E.insert(m.E.end(), e.begin(), e.end());
+                m.i.insert(m.i.end(), i.begin(), i.end());
+            }
+            if (r.anodic.ok && r.cathodic.ok) row.values.append({tx("B di Stern-Geary"), "mV", 1e3 * r.anodic.bVdec * r.cathodic.bVdec / (std::log(10.0) * (r.anodic.bVdec + r.cathodic.bVdec)), none});
+        }
+        rows.push_back(row);
+        models.push_back(m);
+    }
+    return drawKinetics(mw, "Tafel", refs, p, rows, models);
+}
+
+Done seriesButler(MainWindow& mw, const QVector<CurveRef>& refs, const ButlerChoices& c) {
+    const Polarisations p = polarisations(mw, refs);
+    std::vector<Row> rows;
+    std::vector<Model> models;
+    sing::kin::BVOptions o;
+    o.nElectrons = c.n;
+    o.temperatureK = c.celsius + 273.15;
+    o.fitEeq = c.fitEeq;
+    if (!c.fitEeq) o.eEq = c.eEq;  // else the least current of each curve
+    o.window = c.window / 1e3;
+    o.alphaA = c.alphaA;
+    o.alphaC = c.alphaC;
+    for (const ec::Curve& k : p.curves) {
+        Row row;
+        Model m;
+        const auto r = k.E.empty() ? sing::kin::BVResult() : sing::kin::fitButlerVolmer(k.E, k.i, o);
+        if (k.E.empty() || r.n == 0 || !std::isfinite(r.i0) || !(r.i0 > 0)) {
+            row.why = r.message.empty() ? tx("troppi pochi punti") : qs(r.message);
+        } else {
+            if (!r.ok) row.why = qs(r.message);
+            row.values.append({"i₀", qs(p.unit), r.i0, r.seI0});
+            row.values.append({"αa", "", r.alphaA, r.seAlphaA});
+            row.values.append({"αc", "", r.alphaC, r.seAlphaC});
+            row.values.append({"E_eq", "V", r.eEq, r.seEEq});
+            row.values.append({tx("Residuo relativo rms"), "%", 100 * r.rmsRel, NAN});
+            row.values.append({tx("Punti"), "", static_cast<double>(r.n), NAN});
+            if (row.why.isEmpty() && r.rmsRel > 0.2) row.why = tx("il modello non segue bene i dati");
+            const auto [lo, hi] = std::minmax_element(k.E.begin(), k.E.end());
+            const double from = o.window > 0 ? std::max(*lo, r.eEq - o.window) : *lo, to = o.window > 0 ? std::min(*hi, r.eEq + o.window) : *hi;
+            for (int j = 0; j <= 300; ++j) {
+                const double e = from + (to - from) * j / 300;
+                m.E.push_back(e);
+                m.i.push_back(std::fabs(sing::kin::butlerVolmer(e, r.i0, r.alphaA, r.alphaC, r.eEq, c.n, o.temperatureK)));
+            }
+        }
+        rows.push_back(row);
+        models.push_back(m);
+    }
+    return drawKinetics(mw, "Butler-Volmer", refs, p, rows, models);
+}
+
+void seriesTafelAsking(MainWindow& mw) {
+    QFormLayout* f;
+    const std::unique_ptr<QDialog> d(form(mw, tx("Tafel su più curve"), f));
+    auto* list = new CurveTable(mw, tx("Valore"), voltammogram);
+    const TafelChoices last = lastTafel();
+    QDoubleSpinBox* at[4];
+    const double was[4] = {last.a0, last.a1, last.c0, last.c1};
+    for (int k = 0; k < 4; ++k) at[k] = number(0, 2000, was[k], 1, " mV");
+    auto* n = new QSpinBox;
+    n->setRange(1, 10);
+    n->setValue(last.n);
+    auto* T = number(-200, 2000, last.celsius, 2, " °C");
+    f->addRow(hint(tx("Una riga di risultati per ogni curva. Le finestre sono sovratensioni dal potenziale di corrente minima di ciascuna. Il <b>valore</b> accanto a ogni curva, per esempio la concentrazione, diventa la X della tabella; si può lasciare vuoto.")));
+    f->addRow(list);
+    f->addRow(tx("Ramo anodico (+):"), pair(at[0], "…", at[1]));
+    f->addRow(tx("Ramo catodico (−):"), pair(at[2], "…", at[3]));
+    f->addRow(tx("Elettroni scambiati n:"), n);
+    f->addRow(tx("Temperatura:"), T);
+    finishForm(d.get(), f, [&] {
+        const TafelChoices c{at[0]->value(), at[1]->value(), at[2]->value(), at[3]->value(), n->value(), T->value()};
+        seriesTafel(mw, list->curves(false), c);
+        lastTafel() = c;
+    });
+    d->exec();
+}
+
+void seriesButlerAsking(MainWindow& mw) {
+    QFormLayout* f;
+    const std::unique_ptr<QDialog> d(form(mw, tx("Butler-Volmer su più curve"), f));
+    auto* list = new CurveTable(mw, tx("Valore"), voltammogram);
+    const ButlerChoices last = lastButler();
+    auto* n = new QSpinBox;
+    n->setRange(1, 10);
+    n->setValue(last.n);
+    auto* T = number(-200, 2000, last.celsius, 2, " °C");
+    auto* fixed = new QCheckBox(tx("E_eq fisso, uguale per tutte:"));
+    fixed->setChecked(!last.fitEeq);
+    auto* eq = number(-100, 100, last.eEq, 5, " V");
+    eq->setEnabled(fixed->isChecked());
+    QObject::connect(fixed, &QCheckBox::toggled, eq, &QWidget::setEnabled);
+    auto* win = optional(last.window, 1, " mV", tx("tutti i punti"));
+    auto* aa = number(0.01, 3, last.alphaA, 3);
+    auto* ac = number(0.01, 3, last.alphaC, 3);
+    f->addRow(hint(tx("Una riga di risultati per ogni curva. Senza la spunta E_eq si ricava dal fit di ciascuna. Il <b>valore</b> accanto a ogni curva, per esempio la concentrazione, diventa la X della tabella; si può lasciare vuoto.")));
+    f->addRow(list);
+    f->addRow(tx("Elettroni scambiati n:"), n);
+    f->addRow(tx("Temperatura:"), T);
+    f->addRow(fixed, eq);
+    f->addRow(tx("Usa solo |η| ≤"), win);
+    f->addRow(tx("αa iniziale:"), aa);
+    f->addRow(tx("αc iniziale:"), ac);
+    finishForm(d.get(), f, [&] {
+        const ButlerChoices c{n->value(), T->value(), !fixed->isChecked(), eq->value(), win->value(), aa->value(), ac->value()};
+        seriesButler(mw, list->curves(false), c);
+        lastButler() = c;
+    });
+    d->exec();
+}
+
 }  // namespace analysis

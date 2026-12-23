@@ -5,6 +5,8 @@
 #include <QHeaderView>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QSet>
+#include <algorithm>
 #include <cmath>
 #include <stdexcept>
 
@@ -276,6 +278,88 @@ void points(const Project& p, const CurveRef& r, std::vector<double>& x, std::ve
     const size_t n = std::min(x.size(), y.size());
     x.resize(n);
     y.resize(n);
+}
+
+QStringList labelsOf(const Project& p, const QVector<CurveRef>& curves) {
+    QStringList out;
+    QSet<QString> names;
+    QSet<quint64> sheets;
+    for (const CurveRef& k : curves) names.insert(k.name), sheets.insert(k.sheet);
+    if (curves.size() > 1 && names.size() == 1 && sheets.size() == curves.size()) {
+        for (const CurveRef& k : curves) out << qs(p.sheet(k.sheet)->name);
+        return out;
+    }
+    for (const CurveRef& k : curves) {
+        QString l = k.name;
+        for (const CurveRef& other : curves)
+            if (&other != &k && other.name == k.name) l = k.name + " (" + qs(p.sheet(k.sheet)->name) + ")";
+        out << l;
+    }
+    return out;
+}
+
+Worksheet* rowsTable(MainWindow& mw, const QString& sheet, const QString& title, const QVector<CurveRef>& curves, const std::vector<Row>& rows, Done& d) {
+    Project* p = mw.project();
+    const QStringList labels = labelsOf(*p, curves);
+    struct Quantity {
+        QString name, unit;
+        std::vector<double> v, e;
+    };
+    std::vector<Quantity> all;
+    QStringList from, why;
+    std::vector<double> count, value;
+    bool numbered = false;
+    for (size_t j = 0; j < rows.size(); ++j) {
+        const CurveRef& c = curves[static_cast<int>(j)];
+        from << qs(p->sheet(c.sheet)->name);
+        why << rows[j].why;
+        count.push_back(static_cast<double>(j + 1));
+        value.push_back(c.value);
+        numbered = numbered || c.value != 0;
+        if (!rows[j].why.isEmpty()) d.notes << labels[static_cast<int>(j)] + ": " + rows[j].why;
+        for (const AnalysisResult& r : rows[j].values) {
+            auto q = std::find_if(all.begin(), all.end(), [&](const Quantity& x) { return x.name == r.name; });
+            if (q == all.end()) q = all.insert(all.end(), {r.name, r.unit, std::vector<double>(rows.size(), NAN), std::vector<double>(rows.size(), NAN)});
+            q->v[j] = r.value;
+            q->e[j] = r.error;
+            d.add(r.name + ", " + labels[static_cast<int>(j)], r.unit, r.value, r.error);
+        }
+    }
+    Worksheet* w = p->addSheet(sheet);
+    addCol(w, ColumnRole::X, numbered ? tx("Valore") : QString("N"), "", numbered ? value : count);
+    addText(w, tx("Curva"), labels);
+    addText(w, tx("Foglio"), from);
+    if (std::any_of(why.begin(), why.end(), [](const QString& s) { return !s.isEmpty(); })) addText(w, tx("Nota"), why);
+    QStringList head{""};
+    for (const Quantity& q : all) {
+        addCol(w, ColumnRole::Y, q.name, ss(q.unit), q.v);
+        const bool known = std::any_of(q.e.begin(), q.e.end(), [](double v) { return std::isfinite(v); });
+        if (known) addCol(w, ColumnRole::YErr, tx("Errore ") + q.name, ss(q.unit), q.e);
+        const QString u = qs(sing::parseUnit(ss(q.unit)).unit.pretty());
+        head << "<b>" + q.name.toHtmlEscaped() + (u.isEmpty() ? QString() : " (" + u + ")") + "</b>";
+    }
+    finish(mw, w);
+    QList<QStringList> lines{head};
+    for (size_t j = 0; j < rows.size(); ++j) {
+        QStringList l{labels[static_cast<int>(j)].toHtmlEscaped()};
+        for (const Quantity& q : all) l << num(q.v[j], 4) + (std::isfinite(q.e[j]) ? " ± " + num(q.e[j], 2) : QString());
+        lines << l;
+    }
+    QString html = table(lines);
+    for (const QString& n : d.notes) html += "<span style='color:#a60'>" + n.toHtmlEscaped() + "</span><br>";
+    mw.log(title, html);
+    d.sheets << w->id;
+    return w;
+}
+
+void colourPairs(LayerSpec& L) {
+    L.title.clear();
+    for (int k = 0; k < L.series.size(); ++k) {
+        L.series[k].color = seriesColor(k / 2);
+        L.series[k].inLegend = k % 2 == 0;
+        L.series[k].width = 1.5;
+        L.series[k].symbolSize = 4.5;
+    }
 }
 
 }  // namespace analysis

@@ -133,6 +133,7 @@ def convert(lines):
 # name: file of raw/, and the part of it to keep
 FULL = (0, 0, 1, 0.78)
 FIGURES = {
+    "finestra-serie": ("m-serie-fit-finestra",), "serie-fit": ("m-serie-fit",), "serie-tabella": ("m-serie-tabella",), "serie-tafel": ("m-serie-tafel",),
     "foglio-filtrato": ("filtrato",),
     "unisci-fogli": ("unisci",),
     "pivot": ("pivot",),
@@ -149,7 +150,7 @@ FIGURES = {
     "esempio": ("../../esempi/cella-a-combustibile",),
 }
 # The pictures of small windows: not stretched across the page.
-SMALL = {"caratteri", "menu", "singola", "intervallo", "elettrodo", "calcolatrice", "finestra-layout", "precisione", "colonna", "proprieta", "importa", "cursori", "interrotto", "mappa", "banda", "confronto", "globale", "batteria", "dqdv", "finestra-randles", "koutecky", "unisci-fogli", "pivot"}
+SMALL = {"caratteri", "menu", "singola", "intervallo", "elettrodo", "calcolatrice", "finestra-layout", "precisione", "colonna", "proprieta", "importa", "cursori", "interrotto", "mappa", "banda", "confronto", "globale", "batteria", "dqdv", "finestra-randles", "koutecky", "unisci-fogli", "pivot", "finestra-serie", "serie-fit", "serie-tafel"}
 
 
 def table_of(kind):

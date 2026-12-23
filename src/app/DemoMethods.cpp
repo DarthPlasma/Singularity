@@ -1,6 +1,7 @@
 // Check of the analyses on columns (--demo-methods <dir>), on made-up data
 // whose answer is known: each by its window, with a picture, then the numbers.
 #include <QAbstractButton>
+#include <QComboBox>
 #include <QApplication>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -14,6 +15,7 @@
 #include <cstdio>
 #include <cstring>
 #include <random>
+#include <stdexcept>
 
 #include "app/Analysis.h"
 #include "app/Demo.h"
@@ -321,6 +323,100 @@ bool methods(MainWindow& mw, const QString& dir) {
         for (int r = 0; r < t->rowCount(); ++r)
             if (t->item(r, 0)->text() != "A") t->item(r, 2)->setCheckState(Qt::Checked);
     });
+
+    // ---- the same analysis on many curves: decays at four temperatures, in sheets of their own
+    fresh();
+    analysis::SeriesChoices sf;
+    for (int k = 0; k < 4; ++k) {
+        const double celsius = 25 + 10 * k;
+        w = p->addSheet(QString("Decadimento %1 °C").arg(celsius));
+        std::vector<double> x, y;
+        const double scale = k == 1 ? 1e3 : 1;  // one of them in mV
+        for (int j = 0; j <= 60; ++j) {
+            x.push_back(j * 0.5);
+            y.push_back(scale * ((2 + k) * std::exp(-x.back() / (8 - k)) + 0.5 + 0.02 * noise(random)));
+        }
+        column(w, ColumnRole::X, "Tempo", "s", x);
+        column(w, ColumnRole::Y, "Tensione", k == 1 ? "mV" : "V", y);
+        w->recalc();
+        sf.curves.append({w->id, 0, 1, celsius, "Tensione"});
+    }
+    const quint64 firstDecay = p->sheets[0]->id;
+    sf.model = "Esponenziale (decadimento)";
+    d = analysis::seriesFit(mw, sf);
+    {
+        const sing::Worksheet* t = p->sheet(d.sheets[0]);
+        const sing::Column *tau = t->byName("t"), *A = nullptr;
+        for (const auto& c : t->columns) {
+            if (c.longName == "t") tau = &c;
+            if (c.longName == "A" || c.longName == "a") A = &c;
+        }
+        check(t->rowCount() == 4 && t->columns[0].data == std::vector<double>({25, 35, 45, 55}) && tau && near(tau->data[0], 8, 0.05) && near(tau->data[3], 5, 0.05) && A &&
+                  near(A->data[1], 3, 0.03),
+              "stesso fit su piu' fogli, unita' convertite");
+        check(t->columns[1].text[0].find("25") != std::string::npos && p->graphs.back()->layers[0].series.size() == 8, "nomi delle curve e grafico");
+    }
+    picture(d.graphs[0], "serie-fit");
+    const size_t made = p->sheets.size();
+    bool no = false;
+    sf.model = "k*x+", sf.guess = false;
+    try {
+        analysis::seriesFit(mw, sf);
+    } catch (const std::invalid_argument&) {
+        no = p->sheets.size() == made;
+    }
+    check(no, "formula sbagliata: niente resta");
+    sf.model = "k*exp(-x/tau)+c", sf.init = {{"k", 2}, {"tau", 5}, {"c", 0.5}}, sf.fixed = QStringList{"c"}, sf.chain = true;
+    d = analysis::seriesFit(mw, sf);
+    check(near(value(d, "tau, Decadimento 55"), 5, 0.05) && value(d, "c, ") == 0.5, "formula propria, un parametro fisso, dalla curva precedente");
+    sf.model = "lineare", sf.init = {}, sf.fixed = QStringList();
+    p->sheet(sf.curves[2].sheet)->columns[1].data.assign(61, std::nan(""));
+    d = analysis::seriesFit(mw, sf);
+    check(d.notes.size() == 1 && p->sheet(d.sheets[0])->columns[3].text[2].size() > 3 && std::isnan(p->sheet(d.sheets[0])->columns[4].data[2]) &&
+              p->sheet(d.sheets[0])->columns[4].unit == "V/s",
+          "una curva senza dati: resta vuota, con la nota");
+    for (size_t k = p->sheets.size(); k-- > 4;) mw.remove(1, p->sheets[k]->id);
+    while (!p->graphs.empty()) mw.remove(2, p->graphs.back()->id);
+    mw.remove(1, sf.curves[2].sheet);
+    mw.openSheet(firstDecay);
+    window("series", "serie-fit", [](QDialog* x) {
+        for (auto* c : x->findChildren<QComboBox*>())
+            if (const int at = c->findData("y0 + A*exp(-x/t)"); at >= 0) c->setCurrentIndex(at);
+    });
+
+    // ---- kinetics at three concentrations: i0 = 1, 2, 4 µA, 0.6 and 0.4
+    fresh();
+    QVector<analysis::CurveRef> polar;
+    for (int k = 0; k < 3; ++k) {
+        w = p->addSheet(QString("Fe %1 mM").arg(5 << k));
+        std::vector<double> e, i;
+        for (int j = 0; j <= 80; ++j) {
+            e.push_back(0.1 * k + (j - 40) * 5.0 + 0.5);  // mV
+            i.push_back(sing::kin::butlerVolmer(e.back() / 1e3, 1 << k, 0.6, 0.4, 0.1e-3 * k, 1, 298.15) * (1 + 0.004 * noise(random)));
+        }
+        column(w, ColumnRole::X, "Potenziale", "mV", e);
+        column(w, ColumnRole::Y, "Corrente", "µA", i);
+        w->recalc();
+        polar.append({w->id, 0, 1, static_cast<double>(5 << k), "Corrente"});
+    }
+    const quint64 firstPolar = p->sheets[0]->id;
+    d = analysis::seriesTafel(mw, polar, {100, 200, 100, 200, 1, 25});
+    check(near(value(d, tx("Pendenza anodica per decade")), 98.6, 0.02) && near(value(d, tx("α catodico")), 0.4, 0.02) && near(value(d, "i_corr, Fe 20 mM"), 4, 0.05) &&
+              p->sheet(d.sheets[0])->columns[0].data[2] == 20,
+          "Tafel su piu' curve");
+    picture(d.graphs[0], "serie-tafel");
+    d = analysis::seriesButler(mw, polar, {});
+    check(near(value(d, "i₀, Fe 5 mM"), 1, 0.03) && near(value(d, "i₀, Fe 20 mM"), 4, 0.03) && near(value(d, "αa"), 0.6, 0.02) && d.notes.isEmpty(), "Butler-Volmer su piu' curve");
+    picture(d.graphs[0], "serie-butler");
+    mw.openSheet(d.sheets[0])->parentWidget()->resize(900, 260);
+    QApplication::processEvents();
+    mw.openSheet(d.sheets[0])->parentWidget()->grab().save(out.filePath("m-serie-tabella.png"));
+    for (size_t k = p->sheets.size(); k-- > 3;) mw.remove(1, p->sheets[k]->id);
+    mw.openSheet(firstPolar);
+    window("tafels", "serie-tafel");
+    for (size_t k = p->sheets.size(); k-- > 3;) mw.remove(1, p->sheets[k]->id);
+    mw.openSheet(firstPolar);
+    window("bvs", "serie-butler");
     QApplication::processEvents();
     mw.grab().save(out.filePath("m-programma.png"));
     fresh();

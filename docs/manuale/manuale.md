@@ -481,6 +481,20 @@ Nella formula **p** è il numero scritto accanto a ogni curva, come una temperat
 
 ![Quattro decadimenti con la stessa costante di tempo.](globale)
 
+### Lo stesso fit su più curve
+
+*Analisi → Fit → Lo stesso fit su più curve…* ripete un modello su molte curve, anche in fogli diversi. Ogni curva ha i **suoi** parametri, e una riga nella tabella dei risultati; un grafico mostra tutti i dati con i loro modelli.
+
+![Le curve da adattare, il modello e i valori iniziali.](finestra-serie)
+
+- Se hai appena fatto un fit su una curva, la finestra propone lo stesso modello, con i valori trovati.
+- Il **valore** accanto a ogni curva, letto dai nomi, diventa la X della tabella: per esempio la temperatura. Si può lasciare vuoto.
+- **Valori iniziali:** stimati su ogni curva (solo per i modelli pronti), quelli scritti, oppure il risultato della curva precedente, utile quando le curve cambiano poco alla volta.
+- Le unità si portano a quelle della prima curva spuntata.
+- Una curva che non si riesce ad adattare lascia la riga vuota, e la colonna **Nota** dice perché.
+
+![Quattro decadimenti a temperature diverse, ognuno con la sua costante di tempo.](serie-fit)
+
 ## Segnale
 
 *Analisi → Segnale* offre derivata, integrale cumulativo, media mobile, Savitzky-Golay e normalizzazione. Derivata, integrale, media mobile e normalizzazione aggiungono colonne con una formula, che si aggiornano con i dati.
@@ -521,6 +535,8 @@ Quando hai molte misure uguali, fai l'analisi su una sola: un fit di impedenza, 
 - Nell'impedenza ogni fit parte dai parametri dell'analisi scelta, oppure da una stima nuova. Nei picchi parte da quelli dell'analisi scelta, oppure li cerca di nuovo.
 - Alla fine una **tabella** riporta i risultati, una riga per foglio, pronta per un grafico. La colonna X è il numero che cambia nei nomi dei fogli (`CV 10 mV`, `CV 20 mV`…), oppure 1, 2, 3…
 - La colonna **Nota** compare se c'è qualcosa da controllare: una scansione che manca, punti fuori dai dati, un fit che non converge.
+
+Per i fit, Tafel e Butler-Volmer ci sono comandi a parte: *Lo stesso fit su più curve…*, *Tafel su più curve…* e *Butler-Volmer su più curve…*.
 
 La tabella non si aggiorna da sola. Dopo una correzione, *Analisi → Tabella riassuntiva delle analisi…* ne fa una nuova.
 
@@ -592,6 +608,16 @@ Seleziona la colonna della corrente; la X deve essere un potenziale.
 **Fit di Butler-Volmer** ricava la corrente di scambio, αa e αc e, se vuoi, il potenziale di equilibrio.
 
 ![Il fit di Butler-Volmer, in scala lineare e di Tafel.](butler)
+
+### Su più curve
+
+*Tafel su più curve…* e *Butler-Volmer su più curve…*, nello stesso menù, fanno l'analisi su tutte le curve spuntate, anche di fogli diversi, con le stesse scelte. Partono da quelle dell'ultima analisi. Il risultato è una **tabella** con una riga per curva e un grafico con dati e modelli.
+
+![Tre concentrazioni: la tabella dei risultati di Butler-Volmer.](serie-tabella)
+
+![L'analisi di Tafel delle tre curve.](serie-tafel)
+
+Il **valore** accanto a ogni curva, per esempio la concentrazione, diventa la X della tabella. Le finestre di Tafel si contano dal potenziale di corrente minima di ciascuna curva. La colonna **Nota** segnala i rami poco lineari e i fit da controllare.
 
 ## Correzione della caduta ohmica (iR)
 
