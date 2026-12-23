@@ -152,6 +152,9 @@ void writeGraph(QTextStream& out, const Project& p, const GraphSpec& g) {
         auto font = [](const TextStyle& t) {
             return (t.family.isEmpty() ? QString("default") : t.family) + " " + num(t.size) + (t.bold ? " bold" : "") + (t.italic ? " italic" : "");
         };
+        if (const SpaceSpec& s = L.space; s.on)
+            out << "    in space: view " << num(s.azimuth) << ", " << num(s.elevation) << " zoom " << num(s.zoom) << ", sides " << num(s.depth) << " " << num(s.height) << ", colour " << static_cast<int>(s.colour)
+                << ", surface " << static_cast<int>(s.surface) << (s.floorMap ? ", floor map" : "") << (s.perY ? ", a curve each y" : "") << (s.curtain ? ", closed" : "") << "\n";
         for (const AxisSpec* a : {&L.x, &L.y, &L.y2})
             if (a->numbers != TextStyle{} || a->titleStyle != TextStyle{}) out << "    fonts: numbers " << font(a->numbers) << ", title " << font(a->titleStyle) << "\n";
         if (L.legendAt || L.legendStyle != TextStyle{})

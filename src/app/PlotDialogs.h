@@ -169,6 +169,26 @@ private:
     QCheckBox *region_, *links_, *numbers_;
 };
 
+// How a graph in space is looked at, and what it looks like.
+class SpaceDialog : public QDialog {
+    Q_OBJECT
+public:
+    SpaceDialog(PlotWidget* plot, int layer, QWidget* parent = nullptr);
+    void reject() override;
+
+private:
+    PlotWidget* plot_;
+    int layer_;
+    SpaceSpec before_;
+    QDoubleSpinBox *azimuth_, *elevation_, *zoom_, *depth_, *height_;
+    QComboBox *colour_, *surface_;
+    QSpinBox* lines_;
+    QCheckBox *light_, *floor_, *curtain_, *apart_, *walls_;
+
+    void preview(const SpaceSpec& s);
+    SpaceSpec chosen() const;
+};
+
 class ColorScaleDialog : public QDialog {
     Q_OBJECT
 public:

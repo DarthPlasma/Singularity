@@ -1,4 +1,4 @@
-// What a colour map is made of: three columns, or a table with a column for
+// What a colour map or a graph in space is made of: three columns, or a table with a column for
 // each value of Y.
 #pragma once
 
@@ -17,14 +17,16 @@ class QStackedWidget;
 class MapDialog : public QDialog {
     Q_OBJECT
 public:
-    MapDialog(const sing::Worksheet& w, const QList<int>& selected, QWidget* parent = nullptr);
+    // space: a graph in space, of the kind chosen in the window
+    MapDialog(const sing::Worksheet& w, const QList<int>& selected, QWidget* parent = nullptr, bool space = false);
     void accept() override;
     // A layer with the map alone.
     LayerSpec layer() const;
 
 private:
     const sing::Worksheet& w_;
-    QComboBox *kind_, *x_, *y_, *z_;
+    bool space_;
+    QComboBox *form_, *kind_, *x_, *y_, *z_;
     QStackedWidget* pages_;
     QListWidget* columns_;
     QLineEdit *values_, *title_, *colors_;

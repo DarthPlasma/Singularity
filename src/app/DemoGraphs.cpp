@@ -7,6 +7,7 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -31,6 +32,7 @@
 #include "app/GraphWindow.h"
 #include "app/Lang.h"
 #include "app/MainWindow.h"
+#include "app/LayoutWindow.h"
 #include "app/MapDialog.h"
 #include "app/PlotDialogs.h"
 #include "app/WorksheetWindow.h"
@@ -433,6 +435,158 @@ bool graphs(MainWindow& mw, const QString& dir) {
     });
     check(L().series[0].zCol == w->columns[2].id && L().hasColors(), "simboli colorati");
     picture(g, "simboli");
+
+    // ---- in space
+    const size_t flatOnes = p->graphs.size();
+    mw.openSheet(w->id);
+    settle();
+    during([&] {
+        for (QAction* a : mw.findChildren<QAction*>())
+            if (a->text() == tx("Grafico 3D…")) {
+                a->trigger();
+                break;
+            }
+    }, "3d", nullptr);
+    check(p->graphs.size() == flatOnes + 1, "3D: grafico");
+    if (p->graphs.size() == flatOnes) return false;
+    g = mw.openGraph(p->graphs.back()->id);
+    g->setSize(GraphSize::SingleColumn);
+    settle();
+    plot = g->plot();
+    check(L().space.on && L().series[0].style == SeriesStyle::Map && plot->inSpace(0), "3D: superficie");
+    picture(g, "3d-superficie");
+    {
+        const QPointF mid(plot->width() / 2.0, plot->height() / 2.0);
+        const SpaceSpec before = L().space;
+        mouse(plot, QEvent::MouseButtonPress, mid);
+        mouse(plot, QEvent::MouseMove, mid + QPointF(100, 20));
+        const SpaceSpec turned = L().space;
+        mouse(plot, QEvent::MouseButtonRelease, mid + QPointF(100, 20));
+        check(std::fabs(turned.azimuth - before.azimuth - 45) < 1e-6 && std::fabs(turned.elevation - before.elevation - 9) < 1e-6, "3D: ruota");
+        auto wheel = [&](QPointF at) {
+            QWheelEvent e(at, plot->mapToGlobal(at), QPoint(), QPoint(0, 120), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+            QApplication::sendEvent(plot, &e);
+            settle();
+        };
+        wheel(mid);
+        check(L().space.zoom > 1.1 && L().x.autoRange, "3D: ingrandisce");
+        plot->repaint();
+        const QPolygonF zone = plot->spaceAxis(0, 0);
+        QPointF at;
+        for (const QPointF& q : zone) at += q / zone.size();
+        double lo, hi, lo2, hi2;
+        plot->shownRange(0, 0, lo, hi);
+        wheel(at);
+        plot->shownRange(0, 0, lo2, hi2);
+        check(!zone.isEmpty() && !L().x.autoRange && L().y.autoRange && lo2 > lo && hi2 < hi, "3D: ingrandisce un asse");
+        picture(g, "3d-girata");
+        mouse(plot, QEvent::MouseButtonDblClick, mid);
+        settle();
+        check(L().space.zoom == 1 && L().x.autoRange && L().space.azimuth == turned.azimuth, "3D: vista intera");
+    }
+    during([&] { emit plot->spaceRequested(0); }, "3d-aspetto", [](QDialog* d) {
+        for (QCheckBox* c : d->findChildren<QCheckBox*>())
+            if (c->text() == tx("Mappa di colore anche sul piano")) c->setChecked(true);
+    });
+    check(L().space.floorMap && L().space.azimuth != -35, "3D: aspetto");
+    L().space.azimuth = -35;
+    L().scale.contours = 6;
+    L().space.surface = SpaceSpec::Filled;
+    picture(g, "3d-livelli");
+    L().space.floorMap = false;
+    L().scale.contours = 0;
+    L().space.surface = SpaceSpec::Mesh;
+    picture(g, "3d-reticolo");
+    L().space.surface = SpaceSpec::FilledMesh;
+    for (auto way : {QPointF(0, 90), QPointF(0, 0), QPointF(-90, 0), QPointF(140, 20), QPointF(-35, -30)}) {
+        L().space.azimuth = way.x();
+        L().space.elevation = way.y();
+        picture(g, qPrintable(QString("3d-vista%1_%2").arg(way.x()).arg(way.y())));
+    }
+    L().space = SpaceSpec();
+    L().space.on = true;
+    {
+        // turning it must follow the hand, on a large window
+        QElapsedTimer clock;
+        g->setSize(GraphSize::Custom);
+        plot->resize(1400, 900);
+        settle();
+        clock.start();
+        for (int k = 0; k < 10; ++k) L().space.azimuth = 10 * k, plot->grab();
+        std::printf("[demo] grafici 3D: %.0f ms a immagine, finestra intera\n", clock.elapsed() / 10.0);
+        L().space.azimuth = -35;
+        plot->grab().save(out.filePath("g-3d-grande.png"));
+        std::printf("[demo] grafici 3D: %d x %d\n", plot->width(), plot->height());
+        g->setSize(GraphSize::SingleColumn);
+        settle();
+    }
+    check(plot->exportTo(out.filePath("g-3d.svg"), g->graph()->pageSize(), 300) && plot->exportTo(out.filePath("g-3d.pdf"), g->graph()->pageSize(), 300), "3D: esportato");
+    during([&] { g->properties(0); }, "3d-proprieta", nullptr);
+    during([&] { AxisRangeDialog(plot, 0, &mw).exec(); }, "3d-intervallo", nullptr);
+    {
+        LayoutSpec* l = p->addLayout();
+        LayoutItem one;
+        one.graph = g->graphId();
+        l->items.append(one);
+        const quint64 id = l->id;
+        LayoutWindow* window = mw.openLayout(id);
+        settle();
+        window->grab().save(out.filePath("g-3d-layout.png"));
+        window->parentWidget()->close();
+        p->removeLayout(id);
+        settle();
+    }
+    check(L().space.on && L().series[0].style == SeriesStyle::Map, "3D: proprietà");
+    // spectra one behind the other, from the table and from three columns
+    const sing::Worksheet* spectra = nullptr;
+    for (const auto& s : p->sheets)
+        if (s->name == "Spettri nel tempo") spectra = s.get();
+    auto from = [&](const sing::Worksheet& ws, const QList<int>& cols, int form, const char* name) {
+        MapDialog dlg(ws, cols, nullptr, true);
+        dlg.findChild<QComboBox*>("form")->setCurrentIndex(form);
+        for (QLineEdit* e : dlg.findChildren<QLineEdit*>())
+            if (e->placeholderText().contains("Temperatura")) e->setText("Tempo [min]");
+            else if (e->placeholderText().contains("Assorbanza")) e->setText("Assorbanza");
+        GraphSpec* made = p->addGraph(name);
+        made->layers[0] = dlg.layer();
+        p->notifyGraph(made->id);
+        g = mw.openGraph(made->id);
+        g->setSize(GraphSize::SingleColumn);
+        settle();
+        plot = g->plot();
+        picture(g, name);
+    };
+    from(*spectra, {0, 1, 2, 3, 4, 5, 6, 7}, 5, "3d-affiancate");
+    check(L().space.perY && L().space.curtain && L().y2.title == "Assorbanza", "3D: curve affiancate");
+    from(*spectra, {0, 1, 2, 3, 4, 5, 6, 7}, 0, "3d-tabella");
+    from(*w, {0, 1, 2}, 2, "3d-punti");
+    from(*w, {0, 1, 2}, 6, "3d-steli");
+    sing::Worksheet* helix = p->addSheet("Elica");
+    {
+        std::vector<double> x, y, z;
+        for (int k = 0; k <= 300; ++k) x.push_back(std::cos(k * 0.08)), y.push_back(std::sin(k * 0.08)), z.push_back(k * 0.02);
+        column(helix, ColumnRole::X, "x", "mm", x);
+        column(helix, ColumnRole::Y, "y", "mm", y);
+        column(helix, ColumnRole::Z, "Quota", "mm", z);
+        helix->recalc();
+    }
+    from(*helix, {0, 1, 2}, 3, "3d-linea");
+    L().legend = true;
+    L().series[0].name = "Percorso";
+    L().title = "Un'elica";
+    L().space.colour = SpaceSpec::Single;
+    L().y2.reversed = false;
+    picture(g, "3d-linea-serie");
+    {
+        QString err;
+        const QString path = out.filePath("g-3d.sgp");
+        const QJsonObject before = toJson(*g->graph());
+        const quint64 id = g->graphId();
+        check(p->save(path, &err), "3D: salvato");
+        mdi->closeAllSubWindows();
+        p->clear();
+        check(p->load(path, &err) && p->graph(id) && toJson(*p->graph(id)) == before && p->graph(id)->layers[0].space.on, "3D: riletto");
+    }
     std::printf("[demo] grafici: %d errori\n", bad);
     return bad == 0;
 }

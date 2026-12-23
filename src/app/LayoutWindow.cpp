@@ -734,7 +734,8 @@ void LayoutWindow::fillMenu(QMenu& m, QPointF at) {
         QMenu* fonts = m.addMenu(tx("Caratteri degli assi"));
         add(fonts, tx("Asse X…"), axis(0));
         add(fonts, tx("Asse Y…"), axis(1));
-        if (right) add(fonts, tx("Asse Y destro…"), axis(2));
+        if (right) add(fonts, L.space.on ? tx("Asse Z…") : tx("Asse Y destro…"), axis(2));
+        if (L.space.on) add(&m, tx("Aspetto 3D…"), [this, layer] { SpaceDialog(editor_, layer, this).exec(); });
         add(&m, tx("Intervallo degli assi…"), [this, layer] { AxisRangeDialog(editor_, layer, this).exec(); });
         add(&m, tx("Caratteri della legenda…"), [this, layer] { LegendStyleDialog(editor_, layer, this).exec(); })->setEnabled(L.legend);
         add(&m, tx("Proprietà del grafico…"), [this, layer] {

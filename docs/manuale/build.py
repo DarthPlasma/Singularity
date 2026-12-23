@@ -150,14 +150,14 @@ FIGURES = {
     "cursori": ("32-cursori",), "menu": ("33-menu-grafico",), "caratteri": ("34-caratteri",),
     "proprieta": ("43-proprieta",), "singola": ("45-singola-7pt",), "intervallo": ("48-intervallo-assi",),
     "esporta": ("21-esporta-immagine",), "layout": ("37-layout-quadrato",), "xrd": ("p-xrd",), "raman": ("p-raman",), "finestra-layout": ("36-finestra-layout",),
-    "nyquist": ("2-impedenza-nyquist",), "excel": ("36-importa-excel",), "mcp-json": ("mcp/json",), "mcp-consenso": ("mcp/consenso",), "riquadro": ("g-riquadro",), "interrotto": ("g-interrotto",), "mappa": ("g-mappa",), "banda": ("m-banda",), "gruppi": ("m-gruppi",), "filtro": ("m-filtro-rete-finestra",), "duevie": ("m-duevie",), "pca": ("m-pca-punteggi",), "confronto": ("m-confronto",), "globale": ("m-globale",), "batteria": ("m-batteria-cicli",), "dqdv": ("m-batteria-dqdv",), "finestra-randles": ("m-randles-finestra",), "koutecky": ("m-koutecky",), "ripeti": ("87-ripeti",), "spettri": ("81-nyquist-sovrapposti",), "kk": ("4-impedenza-kk", FULL), "voltammetria": ("5-voltammetria",),
+    "nyquist": ("2-impedenza-nyquist",), "excel": ("36-importa-excel",), "mcp-json": ("mcp/json",), "mcp-consenso": ("mcp/consenso",), "riquadro": ("g-riquadro",), "interrotto": ("g-interrotto",), "mappa": ("g-mappa",), "spazio": ("g-3d-superficie",), "affiancate": ("g-3d-affiancate",), "banda": ("m-banda",), "gruppi": ("m-gruppi",), "filtro": ("m-filtro-rete-finestra",), "duevie": ("m-duevie",), "pca": ("m-pca-punteggi",), "confronto": ("m-confronto",), "globale": ("m-globale",), "batteria": ("m-batteria-cicli",), "dqdv": ("m-batteria-dqdv",), "finestra-randles": ("m-randles-finestra",), "koutecky": ("m-koutecky",), "ripeti": ("87-ripeti",), "spettri": ("81-nyquist-sovrapposti",), "kk": ("4-impedenza-kk", FULL), "voltammetria": ("5-voltammetria",),
     "tafel": ("6-tafel",), "butler": ("7-butler-volmer",), "tarature": ("24-tarature",), "retta-taratura": ("34-retta-di-taratura",), "retta-interno": ("34-retta-standard-interno",), "tabella-aree": ("35-tabella-aree",),
     "cromatografia": ("26-cromatografia-concentrazioni",), "elettrodo": ("31-cambia-elettrodo",),
     "calcolatrice": ("41-calcolatrice",), "tavola": ("42-tavola-periodica",),
     "esempio": ("../../esempi/cella-a-combustibile",),
 }
 # The pictures of small windows: not stretched across the page.
-SMALL = {"gruppi", "duevie", "pca", "caratteri", "menu", "singola", "intervallo", "elettrodo", "calcolatrice", "finestra-layout", "precisione", "colonna", "proprieta", "importa", "cursori", "interrotto", "mappa", "banda", "confronto", "globale", "batteria", "dqdv", "finestra-randles", "koutecky", "unisci-fogli", "pivot", "finestra-serie", "serie-fit", "serie-tafel", "versione", "pagina-report"}
+SMALL = {"gruppi", "duevie", "pca", "caratteri", "menu", "singola", "intervallo", "elettrodo", "calcolatrice", "finestra-layout", "precisione", "colonna", "proprieta", "importa", "cursori", "interrotto", "mappa", "spazio", "affiancate", "banda", "confronto", "globale", "batteria", "dqdv", "finestra-randles", "koutecky", "unisci-fogli", "pivot", "finestra-serie", "serie-fit", "serie-tafel", "versione", "pagina-report"}
 
 
 def table_of(kind):

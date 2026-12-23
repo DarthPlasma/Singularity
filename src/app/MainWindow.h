@@ -58,7 +58,7 @@ public:
     // A new graph with the given columns of a sheet (Y columns, X found as in Origin).
     GraphWindow* plotColumns(quint64 sheetId, const QList<int>& cols, SeriesStyle style, GraphWindow* into = nullptr);
     void plotSelection(int style, bool addToActive = false);
-    void plotMap();
+    void plotMap(bool space = false);
 
     // In Risultati; record: also among the results that a report can take.
     void log(const QString& title, const QString& html, bool record = true);

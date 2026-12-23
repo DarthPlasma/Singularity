@@ -350,6 +350,31 @@ Un doppio clic sulla barra dei colori, o *Scala di colori…* con il tasto destr
 
 Per colorare i **simboli** di un grafico a dispersione secondo una terza colonna, scegli *Colore da (Z)* nelle proprietà del grafico.
 
+## Grafici 3D
+
+*Grafico → Grafico 3D…* disegna Z come altezza su X e Y. I dati sono quelli delle mappe di colore: tre colonne, oppure una tabella con una colonna per ogni valore di Y. In *Tipo* scegli:
+
+- **Superficie** o **Reticolo**, anche da punti sparsi, con le curve di livello se servono.
+- **Punti**, **Linea**, **Linea + simboli** o **Steli**, che scendono fino al piano.
+- **Curve affiancate:** una curva per ogni valore di Y, una dietro l'altra. Va bene per spettri a tempi diversi o cicli in serie.
+
+![Una superficie da punti sparsi.](spazio)
+
+![Spettri a tempi diversi, uno dietro l'altro.](affiancate)
+
+Per cambiare la vista:
+
+- **Trascina** per ruotare, con **Maiusc** per spostare.
+- **Rotella** per ingrandire. Sopra i numeri di un asse, la rotella cambia l'intervallo di quell'asse.
+- **Doppio clic** per tornare alla vista intera. Su un asse apre i suoi caratteri e il titolo.
+- **Tasto destro → Vista 3D** per le viste pronte: di tre quarti, dall'alto, di fronte e di lato.
+
+*Tasto destro → Aspetto 3D…* cambia rotazione e proporzioni con i numeri esatti, il colore (secondo Z, secondo Y o quello della serie), il reticolo, la luce e la mappa di colore proiettata sul piano. Passando il mouse su una superficie leggi in basso x, y e z.
+
+> Nei grafici 3D non ci sono cursori, riquadri ingranditi, assi interrotti ed esclusione dei punti con il mouse. I testi e le frecce restano fermi sulla pagina quando giri il grafico.
+
+> In SVG e PDF le superfici sono immagini ad alta risoluzione; assi, testi, linee e simboli restano vettoriali.
+
 ## Escludere punti
 
 Un punto sbagliato si può lasciare fuori **senza cancellarlo**:

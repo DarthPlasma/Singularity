@@ -114,6 +114,25 @@ struct ColorScaleSpec {
     int contours = 0;    // about how many lines, 0 = none
 };
 
+// A graph in space: X and Y on the floor, the number (zCol, zCols) for height.
+// Its axis is y2: a graph is either flat or in space, never with both. A Map
+// is a surface; lines and symbols are where their three numbers say.
+struct SpaceSpec {
+    bool on = false;
+    double azimuth = -35, elevation = 28;  // degrees, see sing::Camera
+    double zoom = 1;
+    QPointF shift;                      // of the box, as a part of the page
+    double depth = 1, height = 0.7;     // of the box: Y and Z, for an X of 1
+    enum Colour { ByZ, ByY, Single } colour = ByZ;
+    enum Surface { Filled, FilledMesh, Mesh } surface = FilledMesh;
+    int meshLines = 25;    // about how many a side
+    bool light = true;     // the slopes are lighter or darker
+    bool floorMap = false; // the surface as a flat map, on the floor
+    bool perY = false;     // a curve of its own for each Y
+    bool curtain = false;  // closed down to the floor: what is behind is hidden
+    bool walls = true;     // lines on the floor and on the two walls behind
+};
+
 // How the automatic titles of the axes write the unit: E (V), E [V], E / V.
 enum class UnitStyle { Round, Square, Slash };
 QString titleWithUnit(const QString& name, const QString& unit, UnitStyle s);
@@ -141,6 +160,7 @@ struct LayerSpec {
     QVector<AnnotationSpec> annotations;
     QVector<InsetSpec> insets;
     ColorScaleSpec scale;
+    SpaceSpec space;
     bool cursorDelta = true;  // Δx and Δy between the free cursors
     void removeSeries(int index);  // with its cursors
     bool hasColors() const {  // there is a scale to show
@@ -149,6 +169,7 @@ struct LayerSpec {
         return false;
     }
     bool hasY2() const {
+        if (space.on) return true;  // it is Z
         for (const auto& s : series)
             if (s.y2) return true;
         return false;

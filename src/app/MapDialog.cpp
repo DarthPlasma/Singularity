@@ -32,8 +32,12 @@ bool isValue(const Column& c) {
 }
 }  // namespace
 
-MapDialog::MapDialog(const sing::Worksheet& w, const QList<int>& selected, QWidget* parent) : QDialog(parent), w_(w) {
-    setWindowTitle(tx("Mappa di colore — ") + QString::fromStdString(w.name));
+MapDialog::MapDialog(const sing::Worksheet& w, const QList<int>& selected, QWidget* parent, bool space) : QDialog(parent), w_(w), space_(space) {
+    setWindowTitle((space ? tx("Grafico 3D — ") : tx("Mappa di colore — ")) + QString::fromStdString(w.name));
+    form_ = new QComboBox(this);
+    form_->setObjectName("form");
+    form_->addItems({tx("Superficie"), tx("Reticolo"), tx("Punti"), tx("Linea"), tx("Linea + simboli"), tx("Curve affiancate"), tx("Steli")});
+    form_->setVisible(space);
     kind_ = new QComboBox;
     kind_->addItems({tx("Tre colonne: X, Y e Z"), tx("Tabella: una colonna per ogni valore di Y")});
     x_ = new QComboBox;
@@ -87,8 +91,8 @@ MapDialog::MapDialog(const sing::Worksheet& w, const QList<int>& selected, QWidg
     fa->setContentsMargins(0, 0, 0, 0);
     fa->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
     fa->addRow("Y:", y_);
-    fa->addRow(tx("Z (colore):"), z_);
-    auto* note = new QLabel(tx("I punti possono stare su una griglia o essere sparsi: in questo caso il colore fra l'uno e l'altro è interpolato."));
+    fa->addRow(space ? tx("Z (altezza):") : tx("Z (colore):"), z_);
+    auto* note = new QLabel(space ? tx("Una superficie si fa anche con punti sparsi: fra l'uno e l'altro è interpolata. Le curve affiancate sono una per ogni valore di Y.") : tx("I punti possono stare su una griglia o essere sparsi: in questo caso il colore fra l'uno e l'altro è interpolato."));
     note->setWordWrap(true);
     fa->addRow(note);
     values_ = new QLineEdit;
@@ -102,8 +106,8 @@ MapDialog::MapDialog(const sing::Worksheet& w, const QList<int>& selected, QWidg
     fb->addRow(tx("Y di ogni colonna:"), values_);
     fb->addRow(tx("Titolo asse Y:"), title_);
     colors_ = new QLineEdit;
-    colors_->setPlaceholderText(tx("quello della barra, per esempio Assorbanza"));
-    fb->addRow(tx("Titolo dei colori:"), colors_);
+    colors_->setPlaceholderText(space ? tx("per esempio Assorbanza") : tx("quello della barra, per esempio Assorbanza"));
+    fb->addRow(space ? tx("Titolo asse Z:") : tx("Titolo dei colori:"), colors_);
     values_->setToolTip(tx("Un numero per ogni colonna spuntata, separati da spazi. Se i nomi delle colonne contengono un numero è proposto quello."));
     pages_ = new QStackedWidget;
     pages_->addWidget(a);
@@ -114,6 +118,7 @@ MapDialog::MapDialog(const sing::Worksheet& w, const QList<int>& selected, QWidg
 
     auto* top = new QFormLayout;
     top->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
+    if (space) top->addRow(tx("Tipo:"), form_);
     top->addRow(tx("Dati:"), kind_);
     top->addRow("X:", x_);
     auto* end = new QFormLayout;
@@ -126,6 +131,7 @@ MapDialog::MapDialog(const sing::Worksheet& w, const QList<int>& selected, QWidg
     lay->addWidget(pages_, 1);
     lay->addLayout(end);
     lay->addWidget(bb);
+    connect(form_, &QComboBox::currentIndexChanged, this, [this](int form) { contours_->setEnabled(form < 2); });
     connect(kind_, &QComboBox::currentIndexChanged, pages_, &QStackedWidget::setCurrentIndex);
     connect(columns_, &QListWidget::itemChanged, this, [this] { guess(); });
     connect(values_, &QLineEdit::textEdited, this, [this] { byHand_ = true; });
@@ -206,9 +212,17 @@ LayerSpec MapDialog::layer() const {
         bool ok;
         for (double v : written(&ok)) s.zAt << v;
         L.y.title = title_->text();
-        L.scale.title = colors_->text();
+        (space_ ? L.y2.title : L.scale.title) = colors_->text();
     }
-    L.scale.contours = contours_->value();
+    const int form = form_->currentIndex();
+    if (!space_ || form < 2) L.scale.contours = contours_->value();
+    if (space_) {
+        L.space.on = true;
+        const SeriesStyle styles[] = {SeriesStyle::Map, SeriesStyle::Map, SeriesStyle::Scatter, SeriesStyle::Line, SeriesStyle::LineSymbol, SeriesStyle::Line, SeriesStyle::Columns};
+        s.style = styles[std::clamp(form, 0, 6)];
+        if (form == 1) L.space.surface = SpaceSpec::Mesh;
+        if (form == 5) L.space.perY = L.space.curtain = true, L.space.colour = SpaceSpec::ByY;
+    }
     L.series.append(s);
     return L;
 }

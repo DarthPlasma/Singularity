@@ -257,6 +257,13 @@ bool mcp(MainWindow& mw, const QString& dir) {
         g = c.call("crea_grafico", {{"nome", "Mappa"}, {"serie", QJsonArray{QJsonObject{{"foglio", "Scarica"}, {"colonne_z", QJsonArray{"B", "C"}}, {"valori_y", QJsonArray{1, 2}}}}}});
         check(g.ok && p->graphs.size() == 2 && p->graphs[1]->layers[0].series[0].style == SeriesStyle::Map && c.call("immagine", {{"nome", "Mappa"}}).ok, "mappa da una tabella");
         check(!c.call("crea_grafico", {{"nome", "Mappa 2"}, {"serie", QJsonArray{QJsonObject{{"foglio", "Scarica"}, {"y", "B"}, {"stile", "mappa"}}}}}).ok && p->graphs.size() == 2, "mappa senza z: no");
+        const QJsonObject table{{"foglio", "Scarica"}, {"colonne_z", QJsonArray{"B", "C"}}, {"valori_y", QJsonArray{1, 2}}, {"stile", "linea"}};
+        g = c.call("crea_grafico", {{"nome", "Spazio"}, {"serie", QJsonArray{table}}, {"grafico_3d", QJsonObject{{"rotazione", 20}, {"curve_separate", true}}}, {"z", QJsonObject{{"titolo", "Altezza"}}}});
+        const LayerSpec S = p->graphs.back()->layers[0];
+        check(g.ok && S.space.on && S.space.azimuth == 20 && S.space.perY && S.series[0].style == SeriesStyle::Line && S.y2.title == "Altezza" && c.call("immagine", {{"nome", "Spazio"}}).ok, "grafico 3D");
+        const QJsonObject solid = g.json["riquadri"].toArray()[0].toObject();
+        check(solid["grafico_3d"].toObject()["rotazione"] == 20 && solid["z"].toObject()["titolo"] == "Altezza", "3D descritto");
+        check(!c.call("crea_grafico", {{"nome", "Piatto"}, {"serie", QJsonArray{table}}}).ok && !c.call("modifica_grafico", {{"grafico", "Corrente"}, {"grafico_3d", QJsonObject{}}, {"serie", QJsonArray{QJsonObject{{"foglio", "Scarica"}, {"y", "B"}}}}}).ok, "3D senza z: no");
     }
     for (const char* k : {"g.png", "g.svg", "g.pdf"})
         check(c.call("esporta_grafico", {{"nome", "Corrente"}, {"percorso", out.filePath(k)}}).ok && QFile(out.filePath(k)).size() > 1000, k);

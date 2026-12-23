@@ -91,6 +91,9 @@ public:
     void exportText();
     static bool writeText(const sing::Worksheet& w, const QString& path, QString* err);  // .csv: semicolons, else tabs
 
+public:
+    static constexpr int kInSpace = 100;  // asked with plotRequested, besides the styles
+
 signals:
     void plotRequested(int style);  // SeriesStyle
     void statusMessage(const QString& text);

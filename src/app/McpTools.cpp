@@ -66,11 +66,12 @@ const QList<Tool>& tools() {
          R"J({"properties":{"foglio":{"type":"string"},"colonne":{"type":"array","items":{"type":"string"}}},"required":["foglio","colonne"]})J"},
         {"crea_grafico", Effect::Change,
          "Crea un grafico con le serie date (colonne dei fogli). I titoli degli assi vuoti vengono da nomi e unità delle colonne. Nei testi: /d pedice /d, /u apice /u.",
-         R"J({"properties":{"nome":{"type":"string"},"serie":{"type":"array","items":{"type":"object","properties":{"foglio":{"type":"string"},"x":{"type":"string"},"y":{"type":"string"},"errore":{"type":"string"},"errore_x":{"type":"string"},"z":{"type":"string","description":"colonna che dà il colore: dei simboli, o di una mappa"},"colonne_z":{"type":"array","items":{"type":"string"},"description":"mappa da una tabella: una colonna per ogni valore di Y, al posto di y e z"},"valori_y":{"type":"array","items":{"type":"number"},"description":"la Y di ognuna delle colonne_z"},"nome":{"type":"string"},"stile":{"type":"string","enum":["linea","simboli","linea_simboli","colonne","mappa"]},"colore":{"type":"string","description":"#rrggbb"},"spessore":{"type":"number"},"simbolo":{"type":"string","enum":["cerchio","quadrato","triangolo","rombo","croce","piu","cerchio_vuoto","quadrato_vuoto","triangolo_vuoto","rombo_vuoto"]},"grandezza_simbolo":{"type":"number"},"asse_destro":{"type":"boolean"},"in_legenda":{"type":"boolean"}},"required":["foglio"]}},"titolo":{"type":"string"},"x":{"type":"object","description":"titolo, min, max, automatico, passo, log, invertito, interruzione: [da, a] è il tratto da saltare ([] la toglie)"},"y":{"type":"object"},"y_destro":{"type":"object"},"legenda":{"type":"boolean"},"griglia":{"type":"boolean"},"stessa_scala":{"type":"boolean","description":"per i Nyquist"},"dimensione":{"type":"string","enum":["singola","doppia"],"description":"colonna di un articolo"},"circuito":{"type":"string","description":"circuito equivalente in un riquadro, R0-p(R1,CPE1)"},)J"
-         R"J("testi":{"type":"array","items":{"type":"object","properties":{"testo":{"type":"string"},"x":{"type":"number"},"y":{"type":"number"},"freccia":{"type":"string","enum":["nessuna","punta","doppia","linea"]},"x_punta":{"type":"number"},"y_punta":{"type":"number"},"fisso":{"type":"boolean","description":"coordinate da 0 a 1 del riquadro, dall'alto a sinistra, invece dei dati"},"colore":{"type":"string"},"spessore":{"type":"number"},"dimensione":{"type":"number","description":"pt"},"bordo":{"type":"boolean"}},"required":["x","y"]},"description":"testi e frecce sul grafico; x e y sono il centro del testo o l'inizio della freccia"},"ingrandimenti":{"type":"array","items":{"type":"object","properties":{"x":{"type":"array","items":{"type":"number"}},"y":{"type":"array","items":{"type":"number"}},"posizione":{"type":"array","items":{"type":"number"},"description":"[0..1, 0..1] dello spazio libero, dall'alto a sinistra"},"larghezza":{"type":"number","description":"0.1..1 del grafico"},"altezza":{"type":"number"},"segna_zona":{"type":"boolean"},"linee":{"type":"boolean"},"numeri":{"type":"boolean"}},"required":["x","y"]},"description":"riquadri che mostrano ingrandita la zona x: [da, a], y: [da, a]"},"scala_colori":{"type":"object","properties":{"colori":{"type":"string","enum":["viridis","inferno","blu_rosso","arcobaleno","grigi"]},"invertita":{"type":"boolean"},"log":{"type":"boolean"},"min":{"type":"number"},"max":{"type":"number"},"automatico":{"type":"boolean"},"titolo":{"type":"string"},"barra":{"type":"boolean"},"sfumata":{"type":"boolean"},"curve_di_livello":{"type":"integer"}},"description":"per le serie con z"}},"required":["serie"]})J"},
+         R"J({"properties":{"nome":{"type":"string"},"serie":{"type":"array","items":{"type":"object","properties":{"foglio":{"type":"string"},"x":{"type":"string"},"y":{"type":"string"},"errore":{"type":"string"},"errore_x":{"type":"string"},"z":{"type":"string","description":"colonna che dà il colore: dei simboli, o di una mappa; in un grafico 3D l'altezza"},"colonne_z":{"type":"array","items":{"type":"string"},"description":"mappa da una tabella: una colonna per ogni valore di Y, al posto di y e z"},"valori_y":{"type":"array","items":{"type":"number"},"description":"la Y di ognuna delle colonne_z"},"nome":{"type":"string"},"stile":{"type":"string","enum":["linea","simboli","linea_simboli","colonne","mappa"]},"colore":{"type":"string","description":"#rrggbb"},"spessore":{"type":"number"},"simbolo":{"type":"string","enum":["cerchio","quadrato","triangolo","rombo","croce","piu","cerchio_vuoto","quadrato_vuoto","triangolo_vuoto","rombo_vuoto"]},"grandezza_simbolo":{"type":"number"},"asse_destro":{"type":"boolean"},"in_legenda":{"type":"boolean"}},"required":["foglio"]}},"titolo":{"type":"string"},"x":{"type":"object","description":"titolo, min, max, automatico, passo, log, invertito, interruzione: [da, a] è il tratto da saltare ([] la toglie)"},"y":{"type":"object"},"y_destro":{"type":"object"},"legenda":{"type":"boolean"},"griglia":{"type":"boolean"},"stessa_scala":{"type":"boolean","description":"per i Nyquist"},"dimensione":{"type":"string","enum":["singola","doppia"],"description":"colonna di un articolo"},"circuito":{"type":"string","description":"circuito equivalente in un riquadro, R0-p(R1,CPE1)"},)J"
+         R"J("testi":{"type":"array","items":{"type":"object","properties":{"testo":{"type":"string"},"x":{"type":"number"},"y":{"type":"number"},"freccia":{"type":"string","enum":["nessuna","punta","doppia","linea"]},"x_punta":{"type":"number"},"y_punta":{"type":"number"},"fisso":{"type":"boolean","description":"coordinate da 0 a 1 del riquadro, dall'alto a sinistra, invece dei dati"},"colore":{"type":"string"},"spessore":{"type":"number"},"dimensione":{"type":"number","description":"pt"},"bordo":{"type":"boolean"}},"required":["x","y"]},"description":"testi e frecce sul grafico; x e y sono il centro del testo o l'inizio della freccia"},"ingrandimenti":{"type":"array","items":{"type":"object","properties":{"x":{"type":"array","items":{"type":"number"}},"y":{"type":"array","items":{"type":"number"}},"posizione":{"type":"array","items":{"type":"number"},"description":"[0..1, 0..1] dello spazio libero, dall'alto a sinistra"},"larghezza":{"type":"number","description":"0.1..1 del grafico"},"altezza":{"type":"number"},"segna_zona":{"type":"boolean"},"linee":{"type":"boolean"},"numeri":{"type":"boolean"}},"required":["x","y"]},"description":"riquadri che mostrano ingrandita la zona x: [da, a], y: [da, a]"},"scala_colori":{"type":"object","properties":{"colori":{"type":"string","enum":["viridis","inferno","blu_rosso","arcobaleno","grigi"]},"invertita":{"type":"boolean"},"log":{"type":"boolean"},"min":{"type":"number"},"max":{"type":"number"},"automatico":{"type":"boolean"},"titolo":{"type":"string"},"barra":{"type":"boolean"},"sfumata":{"type":"boolean"},"curve_di_livello":{"type":"integer"}},"description":"per le serie con z"},)J"
+         R"J("grafico_3d":{"type":"object","properties":{"attivo":{"type":"boolean"},"rotazione":{"type":"number","description":"gradi, attorno all'asse Z"},"altezza_sguardo":{"type":"number","description":"gradi: 0 di fronte, 90 dall'alto"},"ingrandimento":{"type":"number"},"lunghezza_y":{"type":"number","description":"del lato Y rispetto a X"},"lunghezza_z":{"type":"number"},"colore":{"type":"string","enum":["z","y","serie"]},"superficie":{"type":"string","enum":["piena","piena_reticolo","reticolo"]},"linee_reticolo":{"type":"integer"},"luce":{"type":"boolean"},"mappa_sul_piano":{"type":"boolean"},"curve_separate":{"type":"boolean","description":"una curva per ogni valore di Y"},"chiuse_al_piano":{"type":"boolean","description":"le curve nascondono quelle dietro"},"griglia":{"type":"boolean"}},"description":"disegna il grafico nello spazio: la z di ogni serie è l'altezza, mappa è una superficie, colonne sono steli. {} basta"},"z":{"type":"object","description":"asse Z di un grafico 3D, come x"}},"required":["serie"]})J"},
         {"modifica_grafico", Effect::Change,
          "Cambia un grafico: solo i campi dati, scritti come in crea_grafico. serie: con 'indice' (da 1) cambia quella serie, senza ne aggiunge una. togli_serie: indici da togliere. testi e ingrandimenti sostituiscono tutti quelli che ci sono. riquadro: quale, se il grafico ne ha più d'uno (da 1).",
-         R"J({"properties":{"grafico":{"type":"string"},"riquadro":{"type":"integer"},"serie":{"type":"array","items":{"type":"object"}},"togli_serie":{"type":"array","items":{"type":"integer"}},"titolo":{"type":"string"},"x":{"type":"object"},"y":{"type":"object"},"y_destro":{"type":"object"},"legenda":{"type":"boolean"},"griglia":{"type":"boolean"},"stessa_scala":{"type":"boolean"},"dimensione":{"type":"string","enum":["singola","doppia"]},"circuito":{"type":"string"},"testi":{"type":"array","items":{"type":"object"}},"ingrandimenti":{"type":"array","items":{"type":"object"}},"scala_colori":{"type":"object"}},"required":["grafico"]})J"},
+         R"J({"properties":{"grafico":{"type":"string"},"riquadro":{"type":"integer"},"serie":{"type":"array","items":{"type":"object"}},"togli_serie":{"type":"array","items":{"type":"integer"}},"titolo":{"type":"string"},"x":{"type":"object"},"y":{"type":"object"},"y_destro":{"type":"object"},"legenda":{"type":"boolean"},"griglia":{"type":"boolean"},"stessa_scala":{"type":"boolean"},"dimensione":{"type":"string","enum":["singola","doppia"]},"circuito":{"type":"string"},"testi":{"type":"array","items":{"type":"object"}},"ingrandimenti":{"type":"array","items":{"type":"object"}},"scala_colori":{"type":"object"},"grafico_3d":{"type":"object"},"z":{"type":"object"}},"required":["grafico"]})J"},
         {"analisi_impedenza", Effect::Change,
          "Fit di uno spettro con un circuito equivalente. Circuito: '-' in serie, p(…,…) in parallelo; elementi R, C, L, CPE, W, Wo, Ws, G, per esempio 'R0-p(R1,CPE1)'. Resta nel progetto come analisi.",
          R"J({"properties":{"foglio":{"type":"string"},"frequenza":{"type":"string"},"z_reale":{"type":"string"},"z_immaginaria":{"type":"string"},"circuito":{"type":"string"},"iniziali":{"type":"object","additionalProperties":{"type":"number"},"description":"senza: stimati dai dati"},"fissi":{"type":"array","items":{"type":"string"}},"avvii":{"type":"integer","description":"fit ripetuti da valori casuali"}},"required":["foglio","frequenza","z_reale","z_immaginaria","circuito"]})J"},
@@ -458,7 +459,8 @@ private:
         if (o.contains("nome")) s.name = o["nome"].toString();
         if (o.contains("stile")) s.style = static_cast<SeriesStyle>(pick(o["stile"], {"linea", "simboli", "linea_simboli", "colonne", "mappa"}, "Stile"));
         if (s.style == SeriesStyle::Map && !s.zCol && s.zCols.isEmpty()) refuse("Una mappa ha bisogno di z (una colonna) o di colonne_z e valori_y.");
-        if (!s.zCols.isEmpty() && s.style != SeriesStyle::Map) refuse("Una serie con colonne_z è una mappa.");
+        if (!L.space.on && !s.zCols.isEmpty() && s.style != SeriesStyle::Map) refuse("Una serie con colonne_z è una mappa.");
+        if (L.space.on && !s.zCol && s.zCols.isEmpty()) refuse("In un grafico 3D ogni serie ha bisogno di z (una colonna) o di colonne_z e valori_y.");
         if (o.contains("simbolo"))
             s.symbol = static_cast<SymbolShape>(pick(o["simbolo"], {"cerchio", "quadrato", "triangolo", "rombo", "croce", "piu", "cerchio_vuoto", "quadrato_vuoto", "triangolo_vuoto", "rombo_vuoto"}, "Simbolo"));
         if (o.contains("colore")) {
@@ -537,7 +539,35 @@ private:
         if (o.contains("sfumata")) c.smooth = o["sfumata"].toBool();
         if (o.contains("curve_di_livello")) c.contours = std::clamp(o["curve_di_livello"].toInt(), 0, 100);
     }
+    static constexpr const char* kSpaceColours[] = {"z", "y", "serie"};
+    static constexpr const char* kSurfaces[] = {"piena", "piena_reticolo", "reticolo"};
+    static void space(SpaceSpec& s, const QJsonObject& o) {
+        s.on = o["attivo"].toBool(true);
+        auto number = [&o](const char* k, double& v, double lo, double hi) {
+            if (!o.contains(k)) return;
+            const double q = o[k].toDouble(NAN);
+            if (!(q >= lo && q <= hi)) refuse(QString("%1 deve essere fra %2 e %3.").arg(k).arg(lo).arg(hi));
+            v = q;
+        };
+        number("rotazione", s.azimuth, -360, 360);
+        s.azimuth = std::remainder(s.azimuth, 360);
+        number("altezza_sguardo", s.elevation, -90, 90);
+        number("ingrandimento", s.zoom, 0.2, 20);
+        number("lunghezza_y", s.depth, 0.1, 10);
+        number("lunghezza_z", s.height, 0.1, 10);
+        double lines = s.meshLines;
+        number("linee_reticolo", lines, 2, 200);
+        s.meshLines = static_cast<int>(lines);
+        if (o.contains("colore")) s.colour = static_cast<SpaceSpec::Colour>(oneOf(kSpaceColours, o["colore"].toString(), "colore"));
+        if (o.contains("superficie")) s.surface = static_cast<SpaceSpec::Surface>(oneOf(kSurfaces, o["superficie"].toString(), "superficie"));
+        s.light = o["luce"].toBool(s.light);
+        s.floorMap = o["mappa_sul_piano"].toBool(s.floorMap);
+        s.perY = o["curve_separate"].toBool(s.perY);
+        s.curtain = o["chiuse_al_piano"].toBool(s.curtain);
+        s.walls = o["griglia"].toBool(s.walls);
+    }
     void look(GraphSpec& g, LayerSpec& L) const {
+        if (a_.contains("grafico_3d")) space(L.space, a_["grafico_3d"].toObject());
         // the last first: the numbers of the others do not change
         QList<int> gone;
         for (const auto& v : a_["togli_serie"].toArray()) gone << v.toInt();
@@ -555,12 +585,21 @@ private:
         axis(L.x, a_["x"].toObject());
         axis(L.y, a_["y"].toObject());
         axis(L.y2, a_["y_destro"].toObject());
+        if (a_.contains("z") && !L.space.on) refuse("L'asse z c'è solo nei grafici 3D: serve grafico_3d.");
+        axis(L.y2, a_["z"].toObject());
+        for (const SeriesSpec& s : L.series) {
+            if (L.space.on && !s.zCol && s.zCols.isEmpty()) refuse("In un grafico 3D ogni serie ha bisogno di z.");
+            if (!L.space.on && !s.zCols.isEmpty() && s.style != SeriesStyle::Map) refuse("Una serie con colonne_z è una mappa.");
+        }
+        if (L.space.on && (!a_["ingrandimenti"].toArray().isEmpty() || !text("circuito").isEmpty())) refuse("In un grafico 3D non ci sono riquadri ingranditi né circuiti.");
         if (a_.contains("legenda")) L.legend = a_["legenda"].toBool();
         if (a_.contains("griglia")) L.grid = a_["griglia"].toBool();
         if (a_.contains("stessa_scala")) L.equalAspect = a_["stessa_scala"].toBool();
         if (a_.contains("testi")) {
             L.annotations.clear();
             for (const auto& v : a_["testi"].toArray()) L.annotations.append(annotation(v.toObject()));
+            if (L.space.on)
+                for (AnnotationSpec& n : L.annotations) n.fixed = true;
         }
         if (a_.contains("ingrandimenti")) {
             L.insets.clear();
@@ -613,8 +652,12 @@ private:
                 if (x->log) o["log"] = true;
                 if (!x->autoRange) o["min"] = x->min, o["max"] = x->max;
                 if (x->hasBreak()) o["interruzione"] = QJsonArray{x->breakFrom, x->breakTo};
-                if (!o.isEmpty()) l[k == 0 ? "x" : k == 1 ? "y" : "y_destro"] = o;
+                if (!o.isEmpty()) l[k == 0 ? "x" : k == 1 ? "y" : L.space.on ? "z" : "y_destro"] = o;
             }
+            if (const SpaceSpec& q = L.space; q.on)
+                l["grafico_3d"] = QJsonObject{{"rotazione", q.azimuth}, {"altezza_sguardo", q.elevation}, {"ingrandimento", q.zoom}, {"lunghezza_y", q.depth}, {"lunghezza_z", q.height},
+                                              {"colore", kSpaceColours[q.colour]}, {"superficie", kSurfaces[q.surface]}, {"linee_reticolo", q.meshLines}, {"luce", q.light},
+                                              {"mappa_sul_piano", q.floorMap}, {"curve_separate", q.perY}, {"chiuse_al_piano", q.curtain}, {"griglia", q.walls}};
             if (!L.circuit.isEmpty()) l["circuito"] = L.circuit;
             QJsonArray notes, larger;
             for (const AnnotationSpec& a : L.annotations) {

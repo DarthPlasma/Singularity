@@ -840,7 +840,8 @@ GraphPropertiesDialog::GraphPropertiesDialog(const GraphSpec& g, int layer, cons
 
     auto* axes = new QGroupBox(tx("Assi"));
     auto* grid = new QGridLayout(axes);
-    const QString names[] = {"X", "Y", tx("Y destra")};
+    const bool solid = g_.layers[layer_].space.on;
+    const QString names[] = {"X", "Y", solid ? QString("Z") : tx("Y destra")};
     grid->addWidget(new QLabel(tx("Titolo (vuoto = automatico)")), 0, 1);
     grid->addWidget(new QLabel(tx("Auto")), 0, 2);
     grid->addWidget(new QLabel(tx("Min")), 0, 3);
@@ -876,6 +877,7 @@ GraphPropertiesDialog::GraphPropertiesDialog(const GraphSpec& g, int layer, cons
     equal_ = new QCheckBox(tx("Stessa scala su X e Y (Nyquist)"));
     legend_ = new QCheckBox(tx("Legenda"));
     grid_ = new QCheckBox(tx("Griglia"));
+    grid_->setVisible(!solid);  // in space it is among the looks
     units_ = new QComboBox;
     for (UnitStyle s : {UnitStyle::Square, UnitStyle::Round, UnitStyle::Slash})
         units_->addItem(titleWithUnit(tx("Grandezza"), tx("unità"), s), static_cast<int>(s));
@@ -895,7 +897,7 @@ GraphPropertiesDialog::GraphPropertiesDialog(const GraphSpec& g, int layer, cons
     sName_->setPlaceholderText(tx("dal commento o dal nome lungo della colonna"));
     sName_->setToolTip(tx("Pedice: H/d2/dO. Apice: cm/u-2/u. Grassetto /b…/b, corsivo /i…/i, lettere greche /g…/g."));
     sStyle_ = new QComboBox;
-    sStyle_->addItems({tx("Linea"), tx("Dispersione"), tx("Linea + simboli"), tx("Colonne"), tx("Mappa di colore")});
+    sStyle_->addItems({tx("Linea"), tx("Dispersione"), tx("Linea + simboli"), solid ? tx("Steli") : tx("Colonne"), solid ? tx("Superficie") : tx("Mappa di colore")});
     sSymbol_ = new QComboBox;
     sSymbol_->addItems({tx("Nessuno"), tx("Cerchio"), tx("Quadrato"), tx("Triangolo"), tx("Rombo"), tx("Croce"), tx("Più"),
                        tx("Cerchio vuoto"), tx("Quadrato vuoto"), tx("Triangolo vuoto"), tx("Rombo vuoto")});
@@ -976,7 +978,11 @@ GraphPropertiesDialog::GraphPropertiesDialog(const GraphSpec& g, int layer, cons
     errors->addWidget(new QLabel(tx("su X:")));
     errors->addWidget(sErrX_, 1);
     sf->addRow(tx("Errore su Y:"), errors);
-    sf->addRow(tx("Colore da (Z):"), sZ_);
+    sf->addRow(solid ? tx("Altezza (Z):") : tx("Colore da (Z):"), sZ_);
+    if (solid) {
+        sf->setRowVisible(errors, false);
+        sY2_->hide();
+    }
     sf->addRow(tx("Righe, da – a:"), rowsLay);
     sf->addRow(tx("Nome:"), sName_);
     sf->addRow(tx("Stile:"), sStyle_);
@@ -1216,7 +1222,7 @@ void GraphPropertiesDialog::storeLayer() {
 void GraphPropertiesDialog::symbolFields() {
     const bool on = series_ >= 0;
     const bool map = sStyle_->currentIndex() == static_cast<int>(SeriesStyle::Map);
-    for (QWidget* w : std::initializer_list<QWidget*>{sColor_, sWidth_, sPen_, sLegend_}) w->setEnabled(on && !map);
+    for (QWidget* w : std::initializer_list<QWidget*>{sColor_, sWidth_, sPen_, sLegend_}) w->setEnabled(on && (!map || (w == sColor_ && g_.layers[layer_].space.on)));
     sSymbol_->setEnabled(on && !map && sStyle_->currentIndex() != static_cast<int>(SeriesStyle::Columns));
     sSize_->setEnabled(on && sSymbol_->currentIndex() > 0);
     sEvery_->setEnabled(on && sSymbol_->currentIndex() > 0);
@@ -1232,7 +1238,7 @@ void GraphPropertiesDialog::loadSeries() {
     // a map from a table has its Y and Z in many columns
     const bool table = on && !g_.layers[layer_].series[series_].zCols.isEmpty();
     if (table)
-        for (QWidget* w : std::initializer_list<QWidget*>{sY_, sErr_, sErrX_, sZ_, sStyle_}) w->setEnabled(false);
+        for (QWidget* w : std::initializer_list<QWidget*>{sY_, sErr_, sErrX_, sZ_, sStyle_}) w->setEnabled(w == sStyle_ && g_.layers[layer_].space.on);
     if (!on) {
         fillColumns(0);
         sSheet_->setCurrentIndex(-1);

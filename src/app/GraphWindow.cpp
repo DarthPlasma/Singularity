@@ -70,6 +70,9 @@ GraphWindow::GraphWindow(Project* p, quint64 id, QWidget* parent) : QWidget(pare
     connect(plot_, &PlotWidget::scaleRequested, this, [this, held](int layer) {
         held([&] { ColorScaleDialog(plot_, layer, this).exec(); });
     });
+    connect(plot_, &PlotWidget::spaceRequested, this, [this, held](int layer) {
+        held([&] { SpaceDialog(plot_, layer, this).exec(); });
+    });
     connect(plot_, &PlotWidget::insetModeChanged, this, [this](bool on) {
         status_->setText(on ? tx("Traccia con il mouse un rettangolo sulla zona da ingrandire · Esc: annulla") : QString(" "));
         status_->setStyleSheet(on ? "color:#084298; background:#cfe2ff; padding:2px 6px;" : "color:#555; padding:2px 6px;");

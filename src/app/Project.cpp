@@ -698,8 +698,12 @@ QStringList Project::mixedUnits(const GraphSpec& g) const {
             for (const SeriesSpec& s : L.series) {
                 const Worksheet* w = s.sheet ? sheet(s.sheet) : nullptr;
                 const bool table = !s.zCols.isEmpty();  // its Y are not in a column
-                const Column* y = w && !(table && axis > 0) ? w->byId(table ? s.zCols.first() : s.yCol) : nullptr;
-                if (!y || y->kind != ColumnKind::Number || (axis > 0 && s.y2 != (axis == 2))) continue;
+                if (L.space.on && axis > 0) {  // Y and Z have a column each
+                    const Column* c = !w ? nullptr : axis == 1 ? (table ? nullptr : w->byId(s.yCol)) : w->byId(table ? s.zCols.first() : s.zCol);
+                    if (!c || c->kind != ColumnKind::Number) continue;
+                }
+                const Column* y = L.space.on && w ? w->byId(axis == 1 ? s.yCol : table ? s.zCols.first() : s.zCol) : w && !(table && axis > 0) ? w->byId(table ? s.zCols.first() : s.yCol) : nullptr;
+                if (!y || y->kind != ColumnKind::Number || (axis > 0 && !L.space.on && s.y2 != (axis == 2))) continue;
                 const Column* c = axis > 0 ? y : s.xCol ? w->byId(s.xCol) : nullptr;
                 if (c && c->kind != ColumnKind::Number) c = nullptr;  // drawn against the row
                 Seen now;
@@ -727,7 +731,7 @@ QStringList Project::mixedUnits(const GraphSpec& g) const {
                 for (const Seen& o : seen)
                     if (u.parsed.ok && o.parsed.ok && !none && !o.parsed.unit.isPlain() && u.parsed.unit.dim != o.parsed.unit.dim) quantities = true;
             }
-            QString where = axis == 0 ? tx("Asse X") : axis == 1 ? tx("Asse Y") : tx("Asse Y destro");
+            QString where = axis == 0 ? tx("Asse X") : axis == 1 ? tx("Asse Y") : L.space.on ? tx("Asse Z") : tx("Asse Y destro");
             if (g.layers.size() > 1) where = QString(tx("Strato %1, ")).arg(li + 1) + where;
             const QString what = quantities ? tx("grandezze diverse") : missing ? tx("unità mancante in una serie") : tx("unità diverse");
             out << where + ": " + what + " (" + units.join(", ") + ")";

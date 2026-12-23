@@ -16,6 +16,7 @@
 #include "core/expr.h"
 #include "core/extrema.h"
 #include "core/field.h"
+#include "core/space.h"
 #include "core/richtext.h"
 #include "core/spline.h"
 #include "core/textio.h"
@@ -2105,6 +2106,56 @@ static void testModels() {
     NEAR(g.r2All, 1, 1e-9);
 }
 
+static void testSpace() {
+    sing::Camera c;
+    c.scale = 200, c.cx = 50, c.cy = 70;
+    // there and back, and lengths seen from the front
+    for (double az : {-35.0, 0.0, 90.0, 170.0})
+        for (double el : {-90.0, 0.0, 28.0, 90.0}) {
+            c.azimuth = az, c.elevation = el;
+            const sing::P3 p = c.project({0.2, 0.9, 0.4}), q = c.unproject(p.x, p.y, p.z), mid = c.project({0.5, 0.5, 0.5});
+            NEAR(q.x, 0.2, 1e-9);
+            NEAR(q.y, 0.9, 1e-9);
+            NEAR(q.z, 0.4, 1e-9);
+            NEAR(mid.x, 50, 1e-9);
+            NEAR(mid.y, 70, 1e-9);
+            for (double x : {0.0, 1.0})
+                for (double y : {0.0, 1.0})
+                    for (double z : {0.0, 1.0}) {
+                        const sing::P3 v = c.project({x, y, z});
+                        CHECK(std::fabs(v.x - 50) <= c.halfWidth() * 200 + 1e-9 && std::fabs(v.y - 70) <= c.halfHeight() * 200 + 1e-9);
+                    }
+        }
+    c.azimuth = c.elevation = 0;
+    const sing::P3 a = c.project({0, 0, 0}), b = c.project({1, 0, 0}), up = c.project({0, 0, 1}), far1 = c.project({0, 1, 0});
+    NEAR(b.x - a.x, 200, 1e-9);
+    NEAR(a.y - up.y, 140, 1e-9);
+    CHECK(far1.z < a.z);
+    c.elevation = 90;
+    CHECK(c.project({0, 1, 0}).y < c.project({0, 0, 0}).y && c.project({0, 0, 1}).z > c.project({0, 0, 0}).z);
+
+    sing::P3 u{-1, 0.5, 0.5}, v{3, 0.5, 0.5};
+    CHECK(sing::clipToBox(u, v));
+    NEAR(u.x, 0, 1e-12);
+    NEAR(v.x, 1, 1e-12);
+    u = {-1, 2, 0.5}, v = {3, 2, 0.5};
+    CHECK(!sing::clipToBox(u, v));
+
+    // the nearer hides the farther, whatever comes first; outside the box nothing
+    sing::DepthPicture d(0, 0, 20, 20, 2);
+    CHECK(!d.drawn() && d.visible({5, 5, -100}, 0));
+    auto at = [](double x, double y, double z, double ux) { sing::DepthPicture::Vertex w; w.at = {x, y, z}; w.unit = {ux, 0.5, 0.5}; return w; };
+    d.triangle(at(0, 0, 5, 0), at(20, 0, 5, 1), at(0, 20, 5, 0), [](double, double) { return 0xff0000ffu; });
+    d.triangle(at(0, 0, 1, 0), at(20, 0, 1, 1), at(0, 20, 1, 0), [](double, double) { return 0xffff0000u; });
+    CHECK(d.drawn() && d.width() == 40 && d.colours()[4 * 40 + 4] == 0xff0000ffu && d.colours()[39 * 40 + 39] == 0);
+    CHECK(!d.visible({3, 3, 4}, 0.5) && d.visible({3, 3, 4.8}, 0.5) && d.visible({3, 3, 6}, 0) && d.visible({19, 19, -9}, 0));
+    double z = 0;
+    CHECK(d.nearness(3, 3, z) && std::fabs(z - 5) < 1e-5 && !d.nearness(19, 19, z));
+    sing::DepthPicture cut(0, 0, 20, 20, 2);
+    cut.triangle(at(0, 0, 5, 0), at(20, 0, 5, 2), at(0, 20, 5, 0), [](double, double) { return 0xff0000ffu; });
+    CHECK(cut.colours()[2 * 40 + 4] != 0 && cut.colours()[2 * 40 + 30] == 0);
+}
+
 static void testField() {
     // a grid with a missing point and one given twice
     std::vector<double> x, y, z;
@@ -2330,6 +2381,7 @@ int main() {
     testMethods();
     testModels();
     testField();
+    testSpace();
     std::printf("Unità\n");
     testUnits();
     std::printf("Formule\n");

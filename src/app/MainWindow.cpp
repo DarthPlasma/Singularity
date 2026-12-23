@@ -387,6 +387,7 @@ void MainWindow::buildMenus() {
     gr->addAction(tx("Linea + simboli"), this, [this] { plotSelection(static_cast<int>(SeriesStyle::LineSymbol)); });
     gr->addAction(tx("Colonne"), this, [this] { plotSelection(static_cast<int>(SeriesStyle::Columns)); });
     gr->addAction(tx("Mappa di colore…"), this, [this] { plotMap(); });
+    gr->addAction(tx("Grafico 3D…"), this, [this] { plotMap(true); });
     gr->addAction(tx("Impedenza…"), this, [this] {
         impedance::SpectraDialog dlg(*project_, this);
         if (dlg.exec() == QDialog::Accepted) impedance::draw(*this, dlg.chosen(), dlg.kind(), dlg.fits(), dlg.circuit());
@@ -775,11 +776,11 @@ GraphWindow* MainWindow::plotColumns(quint64 sheetId, const QList<int>& cols, Se
     return openGraph(g->id);
 }
 
-void MainWindow::plotMap() {
+void MainWindow::plotMap(bool space) {
     WorksheetWindow* sw = lastSheetWindow();
     const Worksheet* w = sw ? project_->sheet(sw->sheetId()) : nullptr;
     if (!w) return status(tx("Apri un foglio e seleziona le colonne da disegnare."));
-    MapDialog dlg(*w, sw->selectedColumns(), this);
+    MapDialog dlg(*w, sw->selectedColumns(), this, space);
     if (dlg.exec() != QDialog::Accepted) return;
     GraphSpec* g = project_->addGraph();
     g->layers[0] = dlg.layer();
@@ -789,6 +790,7 @@ void MainWindow::plotMap() {
 
 void MainWindow::plotSelection(int style, bool addToActive) {
     if (style == static_cast<int>(SeriesStyle::Map)) return plotMap();
+    if (style == WorksheetWindow::kInSpace) return plotMap(true);
     WorksheetWindow* s = lastSheetWindow();
     if (!s) {
         status(tx("Apri un foglio e seleziona le colonne da disegnare."));

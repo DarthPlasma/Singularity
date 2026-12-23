@@ -944,6 +944,7 @@ void WorksheetWindow::headerMenu(const QPoint& pos) {
     plot->addAction(tx("Linea + simboli"), this, [this] { emit plotRequested(static_cast<int>(SeriesStyle::LineSymbol)); });
     plot->addAction(tx("Colonne"), this, [this] { emit plotRequested(static_cast<int>(SeriesStyle::Columns)); });
     plot->addAction(tx("Mappa di colore…"), this, [this] { emit plotRequested(static_cast<int>(SeriesStyle::Map)); });
+    plot->addAction(tx("Grafico 3D…"), this, [this] { emit plotRequested(kInSpace); });
     QMenu* roles = m.addMenu(tx("Imposta come"));
     for (ColumnRole r : {ColumnRole::X, ColumnRole::Y, ColumnRole::Z, ColumnRole::YErr, ColumnRole::XErr,
                          ColumnRole::Label, ColumnRole::None})

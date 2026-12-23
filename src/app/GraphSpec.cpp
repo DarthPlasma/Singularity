@@ -98,6 +98,34 @@ QVector<double> vecFrom(const QJsonValue& v) {
     return o;
 }
 
+QJsonObject spaceJson(const SpaceSpec& s) {
+    if (!s.on) return {};
+    return {{"azimuth", s.azimuth}, {"elevation", s.elevation}, {"zoom", s.zoom}, {"shiftX", s.shift.x()}, {"shiftY", s.shift.y()},
+            {"depth", s.depth}, {"height", s.height}, {"colour", s.colour}, {"surface", s.surface}, {"meshLines", s.meshLines},
+            {"light", s.light}, {"floorMap", s.floorMap}, {"perY", s.perY}, {"curtain", s.curtain}, {"walls", s.walls}};
+}
+
+SpaceSpec spaceFrom(const QJsonObject& o) {
+    SpaceSpec s;
+    if (o.isEmpty()) return s;
+    s.on = true;
+    s.azimuth = std::remainder(o["azimuth"].toDouble(s.azimuth), 360);
+    s.elevation = std::clamp(o["elevation"].toDouble(s.elevation), -90.0, 90.0);
+    s.zoom = std::clamp(o["zoom"].toDouble(1), 0.2, 20.0);
+    s.shift = {std::clamp(o["shiftX"].toDouble(), -5.0, 5.0), std::clamp(o["shiftY"].toDouble(), -5.0, 5.0)};
+    s.depth = std::clamp(o["depth"].toDouble(s.depth), 0.1, 10.0);
+    s.height = std::clamp(o["height"].toDouble(s.height), 0.1, 10.0);
+    s.colour = static_cast<SpaceSpec::Colour>(std::clamp(o["colour"].toInt(), 0, 2));
+    s.surface = static_cast<SpaceSpec::Surface>(std::clamp(o["surface"].toInt(1), 0, 2));
+    s.meshLines = std::clamp(o["meshLines"].toInt(s.meshLines), 2, 200);
+    s.light = o["light"].toBool(true);
+    s.floorMap = o["floorMap"].toBool();
+    s.perY = o["perY"].toBool();
+    s.curtain = o["curtain"].toBool();
+    s.walls = o["walls"].toBool(true);
+    return s;
+}
+
 }  // namespace
 
 QJsonObject toJson(const GraphSpec& g) {
@@ -166,6 +194,7 @@ QJsonObject toJson(const GraphSpec& g) {
                                   {"annotations", annotations},
                                   {"insets", insets},
                                   {"scale", scale},
+                                  {"space", spaceJson(l.space)},
                                   {"legendStyle", styleJson(l.legendStyle)},
                                   {"cursors", cursors},
                                   {"cursorDelta", l.cursorDelta},
@@ -300,6 +329,7 @@ GraphSpec graphFromJson(const QJsonObject& o) {
             l.scale.smooth = c["smooth"].toBool(true);
             l.scale.contours = std::clamp(c["contours"].toInt(), 0, 100);
         }
+        l.space = spaceFrom(lo["space"].toObject());
         g.layers.append(l);
     }
     if (g.layers.isEmpty()) g.layers.append(LayerSpec{});
@@ -335,7 +365,7 @@ QJsonObject graphPreset(const GraphSpec& g) {
     for (const auto& lv : all["layers"].toArray()) {
         const QJsonObject from = lv.toObject();
         QJsonObject to;
-        for (const char* k : {"equal", "legend", "legendStyle", "grid", "unitStyle"}) to[k] = from[k];
+        for (const char* k : {"equal", "legend", "legendStyle", "grid", "unitStyle", "space"}) to[k] = from[k];
         for (const char* k : {"x", "y", "y2"}) {
             QJsonObject a = from[k].toObject();
             for (const char* data : {"title", "auto", "min", "max", "step", "break"}) a.remove(data);
@@ -383,6 +413,11 @@ void applyGraphPreset(GraphSpec& g, const QJsonObject& preset) {
         L.legendStyle = P.legendStyle;
         L.grid = P.grid;
         L.unitStyle = P.unitStyle;
+        if (L.space.on && P.space.on) {  // not what kind of graph it is
+            const SpaceSpec was = L.space;
+            L.space = P.space;
+            L.space.perY = was.perY;
+        }
         if (L.hasColors()) {  // the look, not what belongs to the numbers
             L.scale.map = P.scale.map;
             L.scale.reversed = P.scale.reversed;

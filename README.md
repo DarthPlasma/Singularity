@@ -14,7 +14,7 @@ Analisi, calcolo e grafici per dati di laboratorio, in fogli a colonne che conos
 
 - **Fogli con unità:** prefissi, conversioni e unità derivate nei calcoli. Le colonne con una formula si ricalcolano da sole. Filtri, trova e sostituisci, unione di fogli e tabelle pivot.
 - **Formule:** oltre 100 funzioni, costanti fondamentali, costanti del progetto, numeri complessi e precisione fino a 128 bit.
-- **Grafici per articoli:** singola e doppia colonna, caratteri degli assi, cursori su massimi e minimi, testi e frecce, riquadri ingranditi, assi interrotti, mappe di colore, preset, più grafici in un layout con scala comune. Esporta in PNG, JPEG, SVG e PDF.
+- **Grafici per articoli:** singola e doppia colonna, caratteri degli assi, cursori su massimi e minimi, testi e frecce, riquadri ingranditi, assi interrotti, mappe di colore, grafici 3D (superfici, punti, linee, curve affiancate), preset, più grafici in un layout con scala comune. Esporta in PNG, JPEG, SVG e PDF.
 - **Elettrochimica:** fit di impedenza con circuiti equivalenti, verifica di Kramers-Kronig, picchi di voltammetria, Tafel e Butler-Volmer anche su più curve insieme, correzione iR, Randles-Ševčík, Koutecký-Levich, Mott-Schottky, area attiva da doppio strato, elettrodi di riferimento con pH e temperatura.
 - **Batterie:** capacità, efficienza coulombica, ritenzione ed energia per ciclo, curve di carica e scarica, dQ/dV.
 - **Picchi di spettri:** XRD, Raman e UV-Vis, con linea di base, ricerca e fit di picchi sovrapposti; distanza *d* di Bragg e cristalliti di Scherrer.

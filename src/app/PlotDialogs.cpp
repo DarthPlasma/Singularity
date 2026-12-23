@@ -210,7 +210,7 @@ AxisRangeDialog::AxisRangeDialog(PlotWidget* plot, int layer, QWidget* parent) :
     grid->addWidget(new QLabel(tx("a")), 0, 6);
     grid->addWidget(new QLabel(tx("Prima parte")), 0, 7);
     const AxisSpec* specs[] = {&L.x, &L.y, &L.y2};
-    const QString names[] = {"X", "Y", tx("Y destra")};
+    const QString names[] = {"X", "Y", L.space.on ? QString("Z") : tx("Y destra")};
     for (int k = 0; k < (L.hasY2() ? 3 : 2); ++k) {
         Row& r = rows_[k];
         double lo = specs[k]->min, hi = specs[k]->max;
@@ -248,6 +248,7 @@ AxisRangeDialog::AxisRangeDialog(PlotWidget* plot, int layer, QWidget* parent) :
         grid->addWidget(r.cutFrom, k + 1, 5);
         grid->addWidget(r.cutTo, k + 1, 6);
         grid->addWidget(r.share, k + 1, 7);
+        for (QWidget* w : std::initializer_list<QWidget*>{r.cutFrom, r.cutTo, r.share}) w->setEnabled(!L.space.on);  // an axis in space is whole
     }
     auto* bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     connect(bb, &QDialogButtonBox::accepted, this, &QDialog::accept);
@@ -365,7 +366,7 @@ AxisStyleDialog::AxisStyleDialog(PlotWidget* plot, int layer, int axis, QWidget*
     before_[0] = L.x;
     before_[1] = L.y;
     before_[2] = L.y2;
-    const QString names[] = {"X", "Y", tx("Y destra")};
+    const QString names[] = {"X", "Y", L.space.on ? QString("Z") : tx("Y destra")};
     setWindowTitle(QString(tx("Asse %1")).arg(names[axis]));
     title_ = new QLineEdit(before_[axis].title);
     title_->setPlaceholderText(tx("dal nome della colonna"));
@@ -486,6 +487,7 @@ AnnotationDialog::AnnotationDialog(PlotWidget* plot, int layer, int index, const
     where_->addItems({tx("Sui dati: si sposta con zoom e assi"), tx("Fermo nel riquadro")});
     where_->setObjectName("place");
     where_->setCurrentIndex(start.fixed ? 1 : 0);
+    where_->setEnabled(!plot->inSpace(layer));
     color_ = new QPushButton(tx("Colore…"));
     showColor(color_, start.color);
     width_ = new QDoubleSpinBox;
@@ -763,6 +765,124 @@ void ColorScaleDialog::accept() {
 }
 
 void ColorScaleDialog::reject() {
+    preview(before_);
+    QDialog::reject();
+}
+
+// ============================================================= SpaceDialog
+
+SpaceDialog::SpaceDialog(PlotWidget* plot, int layer, QWidget* parent) : QDialog(parent), plot_(plot), layer_(layer) {
+    const LayerSpec& L = plot->graph()->layers[layer];
+    before_ = L.space;
+    setWindowTitle(tx("Aspetto 3D"));
+    auto spin = [](double lo, double hi, double step, const QString& suffix, double v) {
+        auto* b = new QDoubleSpinBox;
+        b->setRange(lo, hi);
+        b->setDecimals(0);
+        b->setSingleStep(step);
+        b->setSuffix(suffix);
+        b->setValue(v);
+        return b;
+    };
+    azimuth_ = spin(-180, 180, 5, "°", before_.azimuth);
+    azimuth_->setWrapping(true);
+    elevation_ = spin(-90, 90, 5, "°", before_.elevation);
+    zoom_ = spin(20, 2000, 10, " %", before_.zoom * 100);
+    depth_ = spin(10, 1000, 10, " %", before_.depth * 100);
+    height_ = spin(10, 1000, 10, " %", before_.height * 100);
+    depth_->setEnabled(!L.equalAspect);
+    if (L.equalAspect) depth_->setToolTip(tx("X e Y hanno la stessa scala: la lunghezza viene dai loro intervalli."));
+    bool surface = false, line = false;
+    for (const SeriesSpec& s : L.series) {
+        if (s.style == SeriesStyle::Map) surface = true;
+        else if (s.style != SeriesStyle::Scatter && s.style != SeriesStyle::Columns) line = true;
+    }
+    colour_ = new QComboBox;
+    colour_->addItems({tx("Secondo Z"), tx("Secondo Y"), tx("Quello della serie")});
+    colour_->setCurrentIndex(before_.colour);
+    surface_ = new QComboBox;
+    surface_->addItems({tx("Piena"), tx("Piena con il reticolo"), tx("Solo il reticolo")});
+    surface_->setCurrentIndex(before_.surface);
+    lines_ = new QSpinBox;
+    lines_->setRange(2, 200);
+    lines_->setValue(before_.meshLines);
+    lines_->setToolTip(tx("Circa quante linee per lato: con più punti il reticolo ne salta alcuni, la superficie li usa tutti."));
+    light_ = new QCheckBox(tx("Luce: le pendenze sono più chiare o più scure"));
+    light_->setChecked(before_.light);
+    floor_ = new QCheckBox(tx("Mappa di colore anche sul piano"));
+    floor_->setChecked(before_.floorMap);
+    curtain_ = new QCheckBox(tx("Curve chiuse fino al piano: nascondono quelle dietro"));
+    curtain_->setChecked(before_.curtain);
+    apart_ = new QCheckBox(tx("Una curva separata per ogni valore di Y"));
+    apart_->setChecked(before_.perY);
+    walls_ = new QCheckBox(tx("Griglia sul piano e sulle pareti"));
+    walls_->setChecked(before_.walls);
+    auto* view = new QGroupBox(tx("Vista"));
+    auto* f1 = new QFormLayout(view);
+    f1->addRow(tx("Rotazione:"), azimuth_);
+    f1->addRow(tx("Altezza dello sguardo:"), elevation_);
+    f1->addRow(tx("Ingrandimento:"), zoom_);
+    auto* box = new QGroupBox(tx("Proporzioni, rispetto a X"));
+    auto* f2 = new QFormLayout(box);
+    f2->addRow(tx("Lunghezza di Y:"), depth_);
+    f2->addRow(tx("Lunghezza di Z:"), height_);
+    f2->addRow("", walls_);
+    auto* look = new QGroupBox(tx("Colori e forme"));
+    auto* f3 = new QFormLayout(look);
+    f3->addRow(tx("Colore:"), colour_);
+    if (surface) {
+        f3->addRow(tx("Superficie:"), surface_);
+        f3->addRow(tx("Linee del reticolo:"), lines_);
+        f3->addRow("", light_);
+        f3->addRow("", floor_);
+    }
+    if (line) {
+        f3->addRow("", apart_);
+        f3->addRow("", curtain_);
+    }
+    for (QWidget* w : std::initializer_list<QWidget*>{surface_, lines_, light_, floor_, apart_, curtain_})
+        if (!w->parentWidget()) w->setParent(this), w->hide();
+    auto* lay = new QVBoxLayout(this);
+    for (QWidget* w : {view, box, look}) lay->addWidget(w);
+    lay->addWidget(buttonsOf(this));
+    setMinimumWidth(400);
+    auto changed = [this] { preview(chosen()); };
+    for (QDoubleSpinBox* b : {azimuth_, elevation_, zoom_, depth_, height_}) connect(b, &QDoubleSpinBox::valueChanged, this, changed);
+    for (QComboBox* b : {colour_, surface_}) connect(b, &QComboBox::activated, this, changed);
+    connect(lines_, &QSpinBox::valueChanged, this, changed);
+    for (QCheckBox* b : {light_, floor_, curtain_, apart_, walls_}) connect(b, &QCheckBox::toggled, this, changed);
+}
+
+SpaceSpec SpaceDialog::chosen() const {
+    SpaceSpec s = before_;
+    // what was not touched keeps its decimals
+    auto take = [](double& v, const QDoubleSpinBox* b, double unit) {
+        if (std::fabs(b->value() - std::round(v / unit)) > 0.5) v = b->value() * unit;
+    };
+    take(s.azimuth, azimuth_, 1);
+    take(s.elevation, elevation_, 1);
+    take(s.zoom, zoom_, 0.01);
+    take(s.depth, depth_, 0.01);
+    take(s.height, height_, 0.01);
+    s.colour = static_cast<SpaceSpec::Colour>(colour_->currentIndex());
+    s.surface = static_cast<SpaceSpec::Surface>(surface_->currentIndex());
+    s.meshLines = lines_->value();
+    s.light = light_->isChecked();
+    s.floorMap = floor_->isChecked();
+    s.curtain = curtain_->isChecked();
+    s.perY = apart_->isChecked();
+    s.walls = walls_->isChecked();
+    return s;
+}
+
+void SpaceDialog::preview(const SpaceSpec& s) {
+    if (!plot_->graph() || layer_ >= plot_->graph()->layers.size()) return;
+    plot_->graph()->layers[layer_].space = s;
+    plot_->update();
+    emit plot_->edited();
+}
+
+void SpaceDialog::reject() {
     preview(before_);
     QDialog::reject();
 }

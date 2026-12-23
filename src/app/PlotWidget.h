@@ -12,6 +12,7 @@ class QMenu;
 
 #include "app/GraphSpec.h"
 #include "core/field.h"
+#include "core/space.h"
 
 // Something drawn on a white page: shown, exported and copied the same way.
 class Picture {
@@ -98,6 +99,9 @@ public:
     QRectF circuitRect(int layer) const { return layer >= 0 && layer < geo_.size() ? geo_[layer].circuit : QRectF(); }
     QRectF scaleRect(int layer) const { return layer >= 0 && layer < geo_.size() ? geo_[layer].bar : QRectF(); }
 
+    bool inSpace(int layer) const { return graph_ && layer >= 0 && layer < geo_.size() && layer < graph_->layers.size() && geo_[layer].space; }
+    QPolygonF spaceAxis(int layer, int axis) const { return inSpace(layer) ? geo_[layer].space->axis[axis] : QPolygonF(); }
+
     bool colorRange(int layer, double& lo, double& hi) const;
 
     // Texts and arrows. Which part is under the mouse: the text or the start of
@@ -147,6 +151,7 @@ signals:
     void annotationRequested(int layer, int index, const AnnotationSpec& start);  // -1: a new one
     void insetRequested(int layer, int index);
     void scaleRequested(int layer);
+    void spaceRequested(int layer);
     void insetModeChanged(bool on);
     void resized();
 
@@ -188,6 +193,14 @@ public:
         };
         QVector<Inset> insets;
         QVector<std::shared_ptr<const sing::Field>> fields;  // of the maps
+        // Of a graph in space: x, y and y2 (that is Z) go from 0 to 1 along
+        // the sides of its box.
+        struct Space {
+            sing::Camera camera;
+            sing::DepthPicture picture;
+            QPolygonF axis[3];  // around the numbers and the title of each
+        };
+        std::shared_ptr<const Space> space;
     };
 
 private:
@@ -198,11 +211,16 @@ private:
     QString hint_;
 
     // interaction
-    enum class Drag { None, Pan, Zoom, Cursor, Legend, Mask, Annotation, Inset, InsetSize } drag_ = Drag::None;
+    enum class Drag { None, Turn, Shift, Pan, Zoom, Cursor, Legend, Mask, Annotation, Inset, InsetSize } drag_ = Drag::None;
     int dragLayer_ = -1, dragPart_ = All;
     int hoverLayer_ = -1, hoverPart_ = None;  // the axis under the mouse, highlighted
     QPointF dragStart_, dragNow_;
     Geo dragGeo_;
+    SpaceSpec spaceStart_;
+    bool noFlat();  // only graphs in space: says so
+    static QString viewText(const SpaceSpec& s);
+    QString spaceText(int layer, QPointF px) const;
+    void viewMenu(QMenu& m, int layer);
     int cursorLayer_ = -1, cursor_ = -1;  // the selected one
     bool overCursor_ = false;  // or over the legend: something to drag
     QPointF cursorStart_;
@@ -254,6 +272,8 @@ private:
 
     void renderLayer(QPainter& p, const QRectF& page, LayerSpec& L, Geo& g, bool screen, const InsetSpec* inset = nullptr);
     void renderAnnotations(QPainter& p, const LayerSpec& L, Geo& g);
+    void drawLegend(QPainter& p, const LayerSpec& L, const QVector<Drawn>& ser, Geo& g) const;
+    void renderSpace(QPainter& p, const QRectF& page, const LayerSpec& L, Geo& g, bool screen);  // PlotSpace.cpp
     void applyRange(int layer, const Geo& g, int parts = All);
     void setHover(int layer, int part);
     void showCursor();
