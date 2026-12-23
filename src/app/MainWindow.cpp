@@ -334,6 +334,10 @@ void MainWindow::buildMenus() {
     gr->addAction(tx("Aggiungi serie…"), this, [this] {
         if (auto* g = activeGraphWindow()) g->properties(0, true);
     });
+    gr->addAction(tx("Escludi punti con il mouse"), this, [this] {
+        if (auto* g = activeGraphWindow()) g->plot()->setMaskMode(!g->plot()->maskMode());
+        else status(tx("Porta in primo piano il grafico di cui escludere i punti."));
+    });
     gr->addAction(tx("Intervallo degli assi…"), this, [this] {
         if (auto* g = activeGraphWindow()) AxisRangeDialog(g->plot(), 0, this).exec();
     });

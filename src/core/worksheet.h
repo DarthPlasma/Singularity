@@ -49,6 +49,7 @@ struct Column {
     std::vector<double> lo;  // low halves of data, only when wide()
     std::vector<CQuad> cx;   // complex numbers, where data is marked Mark::Complex
     std::vector<std::string> text;
+    std::set<size_t> masked;  // rows left out of graphs, fits and statistics; the numbers stay
     std::vector<std::string> cellFormulas;  // of single cells; only the constants sheet has them
 
     std::optional<ReferenceState> reference;  // potentials only
@@ -99,6 +100,12 @@ struct Column {
     std::string numberText(const Quad& q, bool full) const;
     void fitComplex();
     void copyCell(size_t row, const Column& from, size_t fromRow);  // same format
+    bool isMasked(size_t row) const { return masked.count(row) > 0; }
+    void setMasked(size_t row, bool on);
+    std::vector<double> kept() const;  // data, NaN where masked
+    // The masked rows alone follow: for columns whose numbers come from a formula.
+    void eraseMaskRow(size_t row);
+    void insertMaskRow(size_t row);
     void eraseRow(size_t row);
     void insertRow(size_t row);
     void clearCell(size_t row);

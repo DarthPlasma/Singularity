@@ -32,6 +32,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <set>
 
 #include "app/Calculator.h"
 #include "app/Demo.h"
@@ -45,6 +46,7 @@
 #include "app/PlotDialogs.h"
 #include "app/Presets.h"
 #include "app/Settings.h"
+#include "app/WorksheetWindow.h"
 
 using sing::Column;
 using sing::ColumnRole;
@@ -831,6 +833,97 @@ void figures(MainWindow& mw, const QString& dir) {
             if (a->shortcut() == QKeySequence(QKeySequence::Undo)) a->trigger();
         settle();
         r.check(same(moved), "dal menu Modifica");
+    }
+
+    {
+        Report r{"punti esclusi"};
+        sing::Worksheet* s = p->addSheet("Retta");
+        s->addColumn(ColumnRole::X, "t", "s");
+        s->addColumn(ColumnRole::Y, "v", "V");
+        s->addColumn(ColumnRole::Y, "doppio").formula = "B*2";
+        for (int k = 0; k < 20; ++k) {
+            s->columns[0].data.push_back(k);
+            s->columns[1].data.push_back(k == 7 ? 100 : k == 12 ? -60 : 2 * k + 1);
+        }
+        s->recalc();
+        const quint64 sid = s->id;
+        GraphWindow* h = mw.plotColumns(sid, {1}, SeriesStyle::LineSymbol);
+        settle();
+        PlotWidget* q = h->plot();
+        const quint64 id = h->graphId();
+        h->graph()->layers[0].series[0].firstRow = 3;  // rows drawn from the third: the cell must still be right
+        h->graph()->layers[0].series[0].symbolEvery = 1;
+        p->notifyGraph(id);
+        settle();
+        auto Y = [&]() -> sing::Column& { return p->sheet(sid)->columns[1]; };
+        auto at = [&](double x, double y) {
+            double x0, x1, y0, y1;
+            q->shownRange(0, 0, x0, x1);
+            q->shownRange(0, 1, y0, y1);
+            const QRectF xr = q->axisRect(0, PlotWidget::X), yr = q->axisRect(0, PlotWidget::Y);
+            return QPointF(xr.left() + (x - x0) / (x1 - x0) * xr.width(), yr.bottom() - (y - y0) / (y1 - y0) * yr.height());
+        };
+        auto click = [&](QPointF w) { mouse(q, QEvent::MouseButtonPress, w); mouse(q, QEvent::MouseButtonRelease, w); settle(); };
+        double lo, hi;
+        q->setMaskMode(true);
+        click(at(7, 100));
+        r.check(Y().masked == std::set<size_t>{7} && Y().data[7] == 100, "un clic: la cella giusta, il numero resta");
+        q->shownRange(0, 1, lo, hi);
+        r.check(hi >= 100, "mentre si sceglie resta in vista");
+        h->grab().save(file("71-punti-esclusi.png"));
+        click(at(7, 100));
+        r.check(Y().masked.empty(), "un altro clic lo include");
+        click(at(7, 100));
+        drag(q, at(11.5, -70), at(12.5, -50));
+        r.check(Y().masked == std::set<size_t>{7, 12}, "rettangolo");
+        key(q, Qt::Key_Escape);
+        q->shownRange(0, 1, lo, hi);
+        r.check(!q->maskMode() && hi < 60 && lo > -10, "la scala non li conta");
+        q->grab().save(file("72-punti-esclusi-scala.png"));
+        const QImage with = q->toImage(q->pictureSize(), 1);
+        Y().data[7] = 20;  // out of a picture, wherever it is
+        r.check(with == q->toImage(q->pictureSize(), 1), "non nelle immagini");
+        Y().data[7] = 100;
+        r.check(s->columns[2].data[7] == 200, "le formule lo usano");
+        // the rows move, and they follow
+        WorksheetWindow* sw = mw.openSheet(sid);
+        sw->selectColumn(0);
+        sw->sortBy(false);
+        r.check(Y().masked == std::set<size_t>{7, 12} && Y().data[7] == -60 && Y().data[12] == 100, "ordinando seguono i numeri");
+        p->undo(sid);
+        // a fit leaves them out
+        sw->selectColumn(1);
+        settle();
+        for (QAction* a : mw.findChildren<QAction*>())
+            if (a->text() == tx("Regressione lineare")) { a->trigger(); break; }
+        settle();
+        const sing::Worksheet* fit = p->sheets.back().get();
+        double worst = 0;
+        if (fit->columns.size() > 3)
+            for (double v : fit->columns[3].data) worst = std::max(worst, std::fabs(v));
+        r.check(fit->id != sid && fit->columns.size() == 6 && fit->columns[1].data.size() == 18 && worst < 1e-9, "il fit li ignora");
+        // undone from the graph, saved and read
+        r.check(p->undoGraph(id) && Y().masked == std::set<size_t>{7} && p->undoGraph(id) && Y().masked.empty(), "annulla dal grafico");
+        r.check(p->redoGraph(id) && Y().masked == std::set<size_t>{7}, "ripeti");
+        QTemporaryDir tmp;
+        QString err;
+        Project other;
+        r.check(p->save(tmp.filePath("m.sgp"), &err) && other.load(tmp.filePath("m.sgp"), &err) && other.sheet(sid)->columns[1].masked == Y().masked && Y().masked.size() == 1, "salvati");
+        QMenu m;
+        q->fillMenu(m, at(5, 11).toPoint());
+        QAction *one = nullptr, *all = nullptr;
+        for (QMenu* x : m.findChildren<QMenu*>())
+            for (QAction* a : x->actions()) {
+                if (a->text() == tx("Escludi questo punto")) one = a;
+                if (a->text() == tx("Includi di nuovo tutti")) all = a;
+            }
+        r.check(one && one->isEnabled() && all && all->isEnabled(), "nel menu");
+        if (one && all) {
+            all->trigger();
+            r.check(Y().masked.empty(), "inclusi tutti");
+            one->trigger();
+            r.check(Y().masked == std::set<size_t>{5}, "questo punto");
+        }
     }
 
     {

@@ -52,6 +52,9 @@ public:
     void copy();
     void paste();
     void clearSelection();
+    // Selected cells left out of graphs, fits and statistics, or taken in again.
+    void maskSelection(bool on);
+    bool canMask(bool on) const;
     void fillWith(const QModelIndex& from);  // "Riempi con questo valore"
     bool canFillWith(const QModelIndex& from) const;
     void addColumn();
@@ -84,6 +87,7 @@ private:
     QList<int> potentialColumns(bool change) const;
     void hideMeta();  // the constants sheet has no rows of names, units, formulas
     std::vector<std::pair<int, size_t>> fillTargets(const QModelIndex& from) const;
+    std::vector<std::pair<int, size_t>> maskTargets(bool on) const;
     void cellMenu(const QPoint& pos);
     void edit(const std::function<void(sing::Worksheet&)>& f);
 };

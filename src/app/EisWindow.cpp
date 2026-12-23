@@ -368,6 +368,7 @@ bool EisWindow::loadData(QString* err) {
     size_t n = std::min({cf.data.size(), cr.data.size(), ci.data.size()});
     std::vector<double> im;
     for (size_t i = 0; i < n; ++i) {
+        if (cf.isMasked(i) || cr.isMasked(i) || ci.isMasked(i)) continue;
         double f = cf.data[i] * kf, a = cr.data[i] * kr, b = ci.data[i] * ki;
         if (!std::isfinite(f) || !std::isfinite(a) || !std::isfinite(b) || f <= 0) continue;
         f_.push_back(f);

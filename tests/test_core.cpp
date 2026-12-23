@@ -682,6 +682,23 @@ static void testFormats() {
     c.eraseRow(1);
     c.insertRow(0);
     CHECK(c.numberText(0, true).empty() && c.numberText(1, true) == "0.1" && c.data.size() == c.lo.size());
+    // rows left out follow their numbers
+    sing::Column m;
+    m.data = {1, 2, 3, 4, 5};
+    m.setMasked(1, true);
+    m.setMasked(3, true);
+    CHECK(std::isnan(m.kept()[1]) && m.kept()[2] == 3 && m.data[1] == 2);
+    m.insertRow(0);
+    CHECK((m.masked == std::set<size_t>{2, 4}));
+    m.eraseRow(2);
+    CHECK((m.masked == std::set<size_t>{3}) && m.data[3] == 4);
+    m.clearCell(3);
+    CHECK(m.masked.empty());
+    m.setMasked(4, true);
+    m.clearCell(4);
+    m.setMasked(4, true);
+    m.trim();
+    CHECK(m.masked.empty() && m.data.size() == 3);
 }
 
 // Division by zero, NaN and complex numbers stay in the column, marked.

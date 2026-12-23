@@ -344,7 +344,33 @@ std::string Column::numberText(const Quad& q, bool full) const {
     return ascii::formatG(q.hi, last);
 }
 
+void Column::setMasked(size_t row, bool on) {
+    if (on) masked.insert(row);
+    else masked.erase(row);
+}
+
+std::vector<double> Column::kept() const {
+    std::vector<double> v = data;
+    for (size_t r : masked)
+        if (r < v.size()) v[r] = kNaN;
+    return v;
+}
+
+void Column::eraseMaskRow(size_t row) {
+    std::set<size_t> now;
+    for (size_t r : masked)
+        if (r != row) now.insert(r > row ? r - 1 : r);
+    masked = std::move(now);
+}
+
+void Column::insertMaskRow(size_t row) {
+    std::set<size_t> now;
+    for (size_t r : masked) now.insert(r >= row ? r + 1 : r);
+    masked = std::move(now);
+}
+
 void Column::eraseRow(size_t row) {
+    eraseMaskRow(row);
     auto cut = [row](auto& v) { if (row < v.size()) v.erase(v.begin() + static_cast<long>(row)); };
     cut(data);
     cut(lo);
@@ -355,6 +381,7 @@ void Column::eraseRow(size_t row) {
 }
 
 void Column::insertRow(size_t row) {
+    insertMaskRow(row);
     if (kind == ColumnKind::Text) {
         if (row <= text.size()) text.insert(text.begin() + static_cast<long>(row), "");
         return;
@@ -368,6 +395,7 @@ void Column::insertRow(size_t row) {
 }
 
 void Column::clearCell(size_t row) {
+    masked.erase(row);
     if (row < text.size()) text[row].clear();
     if (row < data.size()) data[row] = kNaN;
     if (row < lo.size()) lo[row] = 0.0;
@@ -380,6 +408,7 @@ void Column::trim() {
     if (cx.size() > data.size()) cx.resize(data.size());
     if (lo.size() > data.size()) lo.resize(data.size());
     while (!text.empty() && text.back().empty()) text.pop_back();
+    masked.erase(masked.lower_bound(size()), masked.end());
 }
 
 void Column::copyCell(size_t row, const Column& from, size_t fromRow) {

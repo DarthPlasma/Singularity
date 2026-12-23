@@ -35,9 +35,20 @@ GraphWindow::GraphWindow(Project* p, quint64 id, QWidget* parent) : QWidget(pare
     warning_->hide();
     lay->addWidget(warning_);
     lay->addWidget(status_);
-    connect(plot_, &PlotWidget::hover, status_, &QLabel::setText);
+    connect(plot_, &PlotWidget::hover, this, [this](const QString& t) {
+        if (!plot_->maskMode()) status_->setText(t);
+    });
+    connect(plot_, &PlotWidget::maskModeChanged, this, [this](bool on) {
+        status_->setText(on ? tx("Clic su un punto: lo esclude o lo include di nuovo · trascina: esclude un rettangolo (Maiusc: include) · Esc: fine") : QString(" "));
+        status_->setToolTip(on ? status_->text() : QString());  // a narrow window cuts it
+        status_->setStyleSheet(on ? "color:#084298; background:#cfe2ff; padding:2px 6px;" : "color:#555; padding:2px 6px;");
+    });
     connect(plot_, &PlotWidget::edited, this, [this] {
         project_->graphEdited(id_);
+    });
+    connect(plot_, &PlotWidget::maskRequested, this, [this](const QVector<PlotWidget::Pick>& points, bool on) {
+        project_->maskPoints(id_, points, on);
+        emit project_->notice(QString(on ? tx("Punti esclusi: %1. I numeri restano nel foglio, in grigio.") : tx("Punti inclusi di nuovo: %1.")).arg(points.size()));
     });
     connect(plot_, &PlotWidget::propertiesRequested, this, [this](int l) { properties(l); });
     connect(plot_, &PlotWidget::addSeriesRequested, this, [this](int l) { properties(l, true); });

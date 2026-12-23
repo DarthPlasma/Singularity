@@ -5,6 +5,7 @@
 
 #include <QWidget>
 #include <functional>
+#include <set>
 
 class QMenu;
 
@@ -37,6 +38,13 @@ public:
         QVector<double> x, y, err;
         QString xLabel, yLabel, name;
         QString xUnit, yUnit;
+        std::set<size_t> masked;  // indices of points left out; collect() takes them away
+    };
+    // A point of a curve, as the cells it comes from.
+    struct Pick {
+        quint64 sheet = 0, xCol = 0, yCol = 0;
+        int row = -1;
+        bool masked = false;
     };
     using Provider = std::function<bool(const SeriesSpec&, Data&)>;
 
@@ -47,6 +55,12 @@ public:
     void setProvider(Provider p) { provider_ = std::move(p); update(); }
     void setPickMode(bool on);
     bool pickMode() const { return pick_; }
+    // Points left out with the mouse: a click on one leaves it out or takes it
+    // in again, a rectangle leaves out all those inside (with Shift: takes in).
+    void setMaskMode(bool on);
+    bool maskMode() const { return mask_; }
+    Pick pointAt(int layer, QPointF px) const;  // row -1: none there
+    QVector<Pick> pointsIn(int layer, QRectF r, bool masked) const;  // r empty: all
     void setShowFrameHint(const QString& hint) { hint_ = hint; update(); }
 
     void render(QPainter& p, const QRectF& target) override;
@@ -87,6 +101,8 @@ signals:
     void pointPicked(int layer, double x, double y);
     void hover(const QString& text);
     void edited();
+    void maskRequested(const QVector<PlotWidget::Pick>& points, bool on);
+    void maskModeChanged(bool on);
     void propertiesRequested(int layer);
     void exportRequested();
     void addSeriesRequested(int layer);
@@ -127,11 +143,11 @@ private:
     GraphSpec* graph_ = nullptr;
     Provider provider_;
     QVector<Geo> geo_;
-    bool pick_ = false;
+    bool pick_ = false, mask_ = false;
     QString hint_;
 
     // interaction
-    enum class Drag { None, Pan, Zoom, Cursor, Legend } drag_ = Drag::None;
+    enum class Drag { None, Pan, Zoom, Cursor, Legend, Mask } drag_ = Drag::None;
     int dragLayer_ = -1, dragPart_ = All;
     int hoverLayer_ = -1, hoverPart_ = None;  // the axis under the mouse, highlighted
     QPointF dragStart_, dragNow_;
@@ -148,6 +164,11 @@ private:
         const SeriesSpec* spec;
         int index;
         Data d;
+        int firstRow = 0;       // in the sheet, of the first point
+        QVector<int> rows;      // of each point, when some are left out
+        QVector<double> outX, outY;  // those left out
+        QVector<int> outRows;
+        int row(int i) const { return rows.isEmpty() ? firstRow + i : rows[i]; }
     };
     QVector<Drawn> collect(const LayerSpec& L) const;
     static bool snapCursor(const QVector<Drawn>& ser, const Geo& g, CursorSpec& c, QPointF px, int only);

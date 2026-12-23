@@ -319,10 +319,68 @@ void PlotWidget::setPickMode(bool on) {
     showCursor();
 }
 
+void PlotWidget::setMaskMode(bool on) {
+    if (mask_ == on) return;
+    mask_ = on;
+    drag_ = Drag::None;
+    overCursor_ = false;
+    setHover(-1, None);
+    if (on) setFocus();
+    showCursor();
+    update();
+    emit maskModeChanged(on);
+}
+
+PlotWidget::Pick PlotWidget::pointAt(int li, QPointF px) const {
+    Pick best;
+    if (!graph_ || li < 0 || li >= graph_->layers.size() || li >= geo_.size() || !geo_[li].plot.adjusted(-6, -6, 6, 6).contains(px)) return best;
+    double near_ = 10;
+    const Geo& g = geo_[li];
+    for (const Drawn& s : collect(graph_->layers[li])) {
+        if (s.spec->sheet == 0) continue;
+        const Axis& ya = s.spec->y2 ? g.y2 : g.y;
+        auto look = [&](double x, double y, int row, bool masked) {
+            if (!isFiniteValue(x) || !isFiniteValue(y)) return;
+            const double away = std::hypot(g.x.toPix(x) - px.x(), ya.toPix(y) - px.y());
+            if (!(away <= near_)) return;  // the same distance: the one drawn above
+            near_ = away;
+            best = {s.spec->sheet, s.spec->xCol, s.spec->yCol, row, masked};
+        };
+        for (int i = 0; i < std::min(s.d.x.size(), s.d.y.size()); ++i) look(s.d.x[i], s.d.y[i], s.row(i), false);
+        for (int i = 0; i < s.outX.size(); ++i) look(s.outX[i], s.outY[i], s.outRows[i], true);
+    }
+    return best;
+}
+
+QVector<PlotWidget::Pick> PlotWidget::pointsIn(int li, QRectF r, bool masked) const {
+    QVector<Pick> out;
+    if (!graph_ || li < 0 || li >= graph_->layers.size() || li >= geo_.size()) return out;
+    const Geo& g = geo_[li];
+    for (const Drawn& s : collect(graph_->layers[li])) {
+        if (s.spec->sheet == 0) continue;
+        const Axis& ya = s.spec->y2 ? g.y2 : g.y;
+        const QVector<double>&x = masked ? s.outX : s.d.x, &y = masked ? s.outY : s.d.y;
+        for (int i = 0; i < std::min(x.size(), y.size()); ++i) {
+            if (!r.isEmpty()) {
+                if (!isFiniteValue(x[i]) || !isFiniteValue(y[i])) continue;
+                const QPointF q(g.x.toPix(x[i]), ya.toPix(y[i]));
+                if (!isFiniteValue(q.x()) || !isFiniteValue(q.y()) || !r.contains(q) || !g.plot.contains(q)) continue;
+            }
+            out << Pick{s.spec->sheet, s.spec->xCol, s.spec->yCol, masked ? s.outRows[i] : s.row(i), masked};
+        }
+    }
+    return out;
+}
+
 void PlotWidget::paintEvent(QPaintEvent*) {
     QPainter p(this);
     render(p, rect());
     if (hoverPart_ != None) p.fillRect(axisRect(hoverLayer_, static_cast<Part>(hoverPart_)), QColor(31, 119, 180, 28));
+    if (drag_ == Drag::Mask) {
+        p.setPen(QPen(QColor(120, 120, 120), 1, Qt::DashLine));
+        p.setBrush(QColor(120, 120, 120, 40));
+        p.drawRect(QRectF(dragStart_, dragNow_).normalized());
+    }
     if (drag_ == Drag::Zoom) {
         p.setPen(QPen(QColor(31, 119, 180), 1, Qt::DashLine));
         p.setBrush(QColor(31, 119, 180, 30));
@@ -394,6 +452,7 @@ QVector<PlotWidget::Drawn> PlotWidget::collect(const LayerSpec& L) const {
         } else if (!provider_ || !provider_(s, item.d)) {
             continue;
         }
+        item.firstRow = std::max(s.firstRow - 1, 0);
         if (s.firstRow > 1 || s.lastRow > 0) {
             for (QVector<double>* v : {&item.d.x, &item.d.y, &item.d.err}) {
                 if (s.lastRow > 0 && v->size() > s.lastRow) v->resize(s.lastRow);
@@ -402,13 +461,38 @@ QVector<PlotWidget::Drawn> PlotWidget::collect(const LayerSpec& L) const {
         }
         if (s.negateY)
             for (double& v : item.d.y) v = -v;
+        if (!item.d.masked.empty()) {
+            // taken away, not made empty: a line goes on from the point before to the one after
+            Data& d = item.d;
+            const int n = static_cast<int>(std::min(d.x.size(), d.y.size()));
+            const bool errors = !d.err.isEmpty();
+            d.err.resize(errors ? n : 0, NAN);
+            int to = 0;
+            for (int i = 0; i < n; ++i) {
+                const int row = item.firstRow + i;
+                if (d.masked.count(static_cast<size_t>(row))) {
+                    item.outX << d.x[i];
+                    item.outY << d.y[i];
+                    item.outRows << row;
+                    continue;
+                }
+                d.x[to] = d.x[i];
+                d.y[to] = d.y[i];
+                if (errors) d.err[to] = d.err[i];
+                item.rows << row;
+                ++to;
+            }
+            d.x.resize(to);
+            d.y.resize(to);
+            if (errors) d.err.resize(to);
+        }
         if (!s.name.isEmpty()) item.d.name = s.name;
         ser.append(item);
     }
     return ser;
 }
 
-void PlotWidget::renderLayer(QPainter& p, const QRectF& page, LayerSpec& L, Geo& g, bool) {
+void PlotWidget::renderLayer(QPainter& p, const QRectF& page, LayerSpec& L, Geo& g, bool screen) {
     using S = Drawn;
     const QVector<S> ser = collect(L);
 
@@ -429,6 +513,13 @@ void PlotWidget::renderLayer(QPainter& p, const QRectF& page, LayerSpec& L, Geo&
                 lo = std::min(lo, l);
                 hi = std::max(hi, h);
             }
+            if (screen && mask_)  // while choosing, those left out stay in view
+                for (int i = 0; i < s.outX.size(); ++i) {
+                    const double a = forX ? s.outX[i] : s.outY[i];
+                    if (!isFiniteValue(s.outX[i]) || !isFiniteValue(s.outY[i]) || (log && a <= 0)) continue;
+                    lo = std::min(lo, a);
+                    hi = std::max(hi, a);
+                }
             if (!forX && s.spec->style == SeriesStyle::Columns && !log) {
                 lo = std::min(lo, 0.0);
                 hi = std::max(hi, 0.0);
@@ -645,6 +736,17 @@ void PlotWidget::renderLayer(QPainter& p, const QRectF& page, LayerSpec& L, Geo&
             p.setPen(QPen(sp.color.darker(120), 1));
             p.setBrush(sp.color);
             for (int i : symbolPoints(v, sp, plot.width())) drawSymbol(p, sp.symbol, v[i], sp.symbolSize);
+        }
+    }
+    // the points left out: on the screen only, never in a picture
+    if (screen) {
+        p.setPen(QPen(QColor(165, 165, 165), 1.2));
+        p.setBrush(Qt::NoBrush);
+        for (const S& s : ser) {
+            const Axis& ya = s.spec->y2 ? g.y2 : g.y;
+            for (int i = 0; i < s.outX.size(); ++i)
+                if (isFiniteValue(s.outX[i]) && isFiniteValue(s.outY[i]))
+                    if (const QPointF q(g.x.toPix(s.outX[i]), ya.toPix(s.outY[i])); isFiniteValue(q.x()) && isFiniteValue(q.y())) drawSymbol(p, SymbolShape::Cross, q, 7);
         }
     }
     p.restore();
@@ -1198,6 +1300,7 @@ bool PlotWidget::removeSelectedCursor() {
 
 void PlotWidget::keyPressEvent(QKeyEvent* e) {
     if ((e->key() == Qt::Key_Delete || e->key() == Qt::Key_Backspace) && removeSelectedCursor()) return;
+    if (e->key() == Qt::Key_Escape && mask_) return setMaskMode(false);
     if (e->key() == Qt::Key_Escape && cursor_ >= 0) return selectCursor(-1, -1);
     QWidget::keyPressEvent(e);
 }
@@ -1311,7 +1414,7 @@ void PlotWidget::setHover(int layer, int part) {
 void PlotWidget::showCursor() {
     if ((drag_ == Drag::Pan && dragPart_ == All) || drag_ == Drag::Cursor || drag_ == Drag::Legend) setCursor(Qt::ClosedHandCursor);
     else if (overCursor_) setCursor(Qt::OpenHandCursor);
-    else if (pick_) setCursor(Qt::CrossCursor);
+    else if (pick_ || mask_) setCursor(Qt::CrossCursor);
     else if (hoverPart_ == X) setCursor(Qt::SizeHorCursor);
     else if (hoverPart_ == Y || hoverPart_ == Y2) setCursor(Qt::SizeVerCursor);
     else setCursor(Qt::ArrowCursor);
@@ -1378,6 +1481,12 @@ void PlotWidget::mousePressEvent(QMouseEvent* e) {
         return;
     }
     setFocus();
+    if (mask_) {
+        drag_ = Drag::Mask;
+        dragLayer_ = li;
+        dragStart_ = dragNow_ = pos;
+        return;
+    }
     int at = -1;
     if (const int c = cursorAt(pos, at); c >= 0) {
         selectCursor(at, c);
@@ -1415,12 +1524,12 @@ void PlotWidget::mouseMoveEvent(QMouseEvent* e) {
     }
     if (drag_ == Drag::None) {
         int at = -1;
-        if (const bool over = !pick_ && (cursorAt(pos, at) >= 0 || legendUnder(pos) >= 0); over != overCursor_) {
+        if (const bool over = !pick_ && !mask_ && (cursorAt(pos, at) >= 0 || legendUnder(pos) >= 0); over != overCursor_) {
             overCursor_ = over;
             showCursor();
         }
         const int part = overCursor_ ? static_cast<int>(None) : partAt(pos, at);
-        if (!pick_) setHover(at, part);
+        if (!pick_ && !mask_) setHover(at, part);
         return;
     }
     if (pos == dragNow_) return;
@@ -1479,7 +1588,23 @@ void PlotWidget::mouseMoveEvent(QMouseEvent* e) {
     }
 }
 
-void PlotWidget::mouseReleaseEvent(QMouseEvent*) {
+void PlotWidget::mouseReleaseEvent(QMouseEvent* e) {
+    if (drag_ == Drag::Mask) {
+        drag_ = Drag::None;
+        const QRectF r = QRectF(dragStart_, e->position()).normalized();
+        const bool in = e->modifiers() & Qt::ShiftModifier;
+        QVector<Pick> points;
+        bool on = !in;
+        if (r.width() > 4 || r.height() > 4) {
+            points = pointsIn(dragLayer_, r.adjusted(-0.5, -0.5, 0.5, 0.5), in);
+        } else if (const Pick p = pointAt(dragLayer_, e->position()); p.row >= 0) {
+            points << p;
+            on = !p.masked;
+        }
+        update();
+        if (!points.isEmpty()) emit maskRequested(points, on);
+        return;
+    }
     if (drag_ == Drag::Zoom && dragLayer_ >= 0) {
         QRectF r = QRectF(dragStart_, dragNow_).normalized();
         if (r.width() > 4 && r.height() > 4) {
@@ -1501,6 +1626,7 @@ void PlotWidget::mouseReleaseEvent(QMouseEvent*) {
 }
 
 void PlotWidget::mouseDoubleClickEvent(QMouseEvent* e) {
+    if (mask_) return mousePressEvent(e);  // two quick clicks
     if (pick_) return;
     int li = -1;
     if (cursorAt(e->position(), li) >= 0) return;
@@ -1629,6 +1755,17 @@ void PlotWidget::fillMenu(QMenu& m, QPoint at) {
             update();
             emit edited();
         })->setEnabled(!L.cursors.isEmpty());
+        QMenu* out = m.addMenu(tx("Punti esclusi"));
+        const Pick here = pointAt(li, at);
+        QAction* one = out->addAction(here.masked ? tx("Includi di nuovo questo punto") : tx("Escludi questo punto"), this,
+                                      [this, here] { emit maskRequested({here}, !here.masked); });
+        one->setEnabled(here.row >= 0);
+        QAction* mode = out->addAction(tx("Escludi con il mouse"));
+        mode->setCheckable(true);
+        mode->setChecked(mask_);
+        connect(mode, &QAction::triggered, this, &PlotWidget::setMaskMode);
+        const QVector<Pick> all = pointsIn(li, {}, true);
+        out->addAction(tx("Includi di nuovo tutti"), this, [this, all] { emit maskRequested(all, false); })->setEnabled(!all.isEmpty());
         m.addSeparator();
     }
     m.addAction(tx("Ridimensiona automaticamente"), this, [this, li] { autoscale(li); });

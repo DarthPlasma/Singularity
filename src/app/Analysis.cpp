@@ -18,6 +18,7 @@
 #include <QTableWidget>
 #include <QVBoxLayout>
 #include <cmath>
+#include <set>
 
 #include "app/EisWindow.h"
 #include "app/GraphWindow.h"
@@ -75,6 +76,7 @@ bool xyOf(const Worksheet& w, int yc, std::vector<double>& x, std::vector<double
     y.clear();
     for (size_t i = 0; i < Y.data.size(); ++i) {
         double xv = xc >= 0 ? w.columns[static_cast<size_t>(xc)].value(i) : static_cast<double>(i + 1);
+        if (Y.isMasked(i) || (xc >= 0 && w.columns[static_cast<size_t>(xc)].isMasked(i))) continue;
         if (std::isfinite(xv) && std::isfinite(Y.data[i])) {
             x.push_back(xv);
             y.push_back(Y.data[i]);
@@ -85,7 +87,7 @@ bool xyOf(const Worksheet& w, int yc, std::vector<double>& x, std::vector<double
 
 std::vector<double> finiteOf(const Column& c) {
     std::vector<double> v;
-    for (double x : c.data)
+    for (double x : c.kept())
         if (std::isfinite(x)) v.push_back(x);
     return v;
 }
@@ -161,7 +163,7 @@ void descriptive(MainWindow& mw) {
     rows << head;
     std::vector<st::Descriptive> ds;
     for (int c : s.cols) {
-        st::Descriptive d = st::describe(col(s, c).data);
+        st::Descriptive d = st::describe(col(s, c).kept());
         ds.push_back(d);
         addCol(out, ColumnRole::Y, qs(col(s, c).displayName()), col(s, c).unit,
                {double(d.n), double(d.missing), d.mean, d.sd, d.sem, d.variance, d.min, d.q1, d.median, d.q3, d.max, d.range,
@@ -210,7 +212,7 @@ void correlation(MainWindow& mw) {
     for (int a = 0; a < s.cols.size(); ++a)
         for (int b = a + 1; b < s.cols.size(); ++b) {
             const Column &A = col(s, s.cols[a]), &B = col(s, s.cols[b]);
-            st::Correlation p = st::pearson(A.data, B.data), r = st::spearman(A.data, B.data);
+            st::Correlation p = st::pearson(A.kept(), B.kept()), r = st::spearman(A.kept(), B.kept());
             rows << QStringList{qs(A.displayName()) + " – " + qs(B.displayName()), num(p.r, 4), num(p.p, 3), num(r.r, 4),
                                 num(r.p, 3), QString::number(p.n)};
         }
@@ -243,10 +245,10 @@ void tTest(MainWindow& mw) {
         QMessageBox::information(&mw, tx("Test t"), tx("Per questo test seleziona due colonne."));
         return;
     }
-    const auto& x = col(s, s.cols[0]).data;
+    const auto x = col(s, s.cols[0]).kept();
     st::TTest t = k == 0 ? st::tTestOneSample(x, mu->value())
-                 : k == 3 ? st::tTestPaired(x, col(s, s.cols[1]).data)
-                          : st::tTestTwoSample(x, col(s, s.cols[1]).data, k == 1);
+                 : k == 3 ? st::tTestPaired(x, col(s, s.cols[1]).kept())
+                          : st::tTestTwoSample(x, col(s, s.cols[1]).kept(), k == 1);
     QString verdict = t.p < 0.05 ? tx("differenza significativa al 5%") : tx("differenza non significativa al 5%");
     mw.log(tx("Test t — ") + kind->currentText(),
            table({{"t", num(t.t, 5)},
@@ -307,7 +309,10 @@ void fitResult(MainWindow& mw, const Sel& s, int yc, const QString& title, const
         g->graph()->layers[0].series[1].color = QColor(214, 39, 40);
         mw.project()->notifyGraph(g->graph()->id);
     }
-    mw.log(title + " — " + qs(Y.displayName()), htmlParams);
+    std::set<size_t> left = Y.masked;
+    if (xc >= 0) left.insert(s.w->columns[static_cast<size_t>(xc)].masked.begin(), s.w->columns[static_cast<size_t>(xc)].masked.end());
+    mw.log(title + " — " + qs(Y.displayName()),
+           htmlParams + (left.empty() ? QString() : "<br>" + QString(tx("Punti esclusi: %1")).arg(left.size())));
 }
 
 void linearFit(MainWindow& mw) {

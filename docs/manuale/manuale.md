@@ -215,6 +215,17 @@ Seleziona le colonne Y e scegli un tipo dal menu *Grafico*: linea, dispersione, 
 - **Simbolo:** scegliendone uno, i simboli compaiono anche su una linea; cerchio, quadrato, triangolo e rombo ci sono pieni e vuoti; *Nessuno* li toglie.
 - **Un simbolo ogni (righe):** 1 lo mette su ogni riga di dati, 10 su una ogni dieci. *Auto* li distanzia da solo secondo lo spazio, e li mostra tutti se sono pochi.
 
+## Escludere punti
+
+Un punto sbagliato si può lasciare fuori **senza cancellarlo**:
+
+- **Dal grafico:** *Grafico → Escludi punti con il mouse*. Un clic su un punto lo esclude o lo include di nuovo; trascinando si esclude tutto un rettangolo (con Maiusc si include). **Esc** termina. Il tasto destro su un punto offre gli stessi comandi, e *Includi di nuovo tutti*.
+- **Dal foglio:** seleziona le celle, tasto destro, *Escludi da grafici e analisi*.
+
+Nel foglio il numero resta, in grigio e barrato. Nel grafico al suo posto c'è una piccola × grigia, che non compare nelle immagini esportate; una linea prosegue fino al punto dopo. Il punto resta fuori da tutti i grafici che usano quella colonna, dalla scala automatica, dai fit, dalle statistiche e dalle analisi di elettrochimica e cromatografia. Per un'analisi di impedenza già aperta, ripeti il fit.
+
+> Le **formule** usano ancora i numeri esclusi, e quindi anche derivata, integrale, media mobile e normalizzazione. Lo stesso vale per Savitzky-Golay.
+
 ## Unità diverse sullo stesso asse
 
 I numeri sono disegnati come sono nel foglio, senza conversioni. Se sullo stesso asse ci sono unità diverse (mA e A) o grandezze diverse (mA e V), sotto il grafico compare un **avviso giallo**. Porta le colonne alla stessa unità, oppure sposta una serie sull'asse Y destro. L'avviso non compare nelle immagini esportate.

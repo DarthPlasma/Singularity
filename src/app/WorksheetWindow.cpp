@@ -72,6 +72,7 @@ const QColor kErrBg(253, 222, 222);
 const QColor kFormulaBg(255, 250, 230);
 const QColor kNotNumberBg(255, 205, 140);  // NaN, division by zero, infinite
 const QColor kComplexBg(205, 240, 205);
+const QColor kMaskedBg(232, 232, 232);  // left out of graphs and analyses
 
 }  // namespace
 
@@ -164,6 +165,16 @@ QVariant WorksheetModel::data(const QModelIndex& idx, int role) const {
     }
     if (role == Qt::TextAlignmentRole)
         return c.kind == ColumnKind::Text ? QVariant(Qt::AlignLeft | Qt::AlignVCenter) : QVariant(Qt::AlignRight | Qt::AlignVCenter);
+    if (c.kind == ColumnKind::Number && c.isMasked(row)) {
+        if (role == Qt::BackgroundRole) return kMaskedBg;
+        if (role == Qt::ForegroundRole) return QColor(150, 150, 150);
+        if (role == Qt::ToolTipRole) return tx("Escluso da grafici, fit e statistiche. Le formule lo usano ancora.");
+        if (role == Qt::FontRole) {
+            QFont f = QApplication::font();
+            f.setStrikeOut(true);
+            return f;
+        }
+    }
     if (c.kind == ColumnKind::Number && (role == Qt::BackgroundRole || role == Qt::ToolTipRole)) {
         const double v = c.value(row);
         const sing::Mark m = sing::markOf(v);
@@ -500,6 +511,31 @@ void WorksheetWindow::clearSelection() {
     });
 }
 
+// Selected cells with a number, that are not yet as wanted.
+std::vector<std::pair<int, size_t>> WorksheetWindow::maskTargets(bool on) const {
+    std::vector<std::pair<int, size_t>> out;
+    const Worksheet* w = sheet();
+    if (!w || project_->isConstants(id_)) return out;
+    for (const QModelIndex& i : view_->selectionModel()->selectedIndexes()) {
+        if (i.row() < WorksheetModel::kMeta || i.column() >= static_cast<int>(w->columns.size())) continue;
+        const Column& c = w->columns[static_cast<size_t>(i.column())];
+        const size_t row = static_cast<size_t>(i.row() - WorksheetModel::kMeta);
+        if (c.kind == ColumnKind::Number && c.isMasked(row) != on && (!on || std::isfinite(c.value(row)))) out.push_back({i.column(), row});
+    }
+    return out;
+}
+
+bool WorksheetWindow::canMask(bool on) const { return !maskTargets(on).empty(); }
+
+void WorksheetWindow::maskSelection(bool on) {
+    const auto cells = maskTargets(on);
+    if (cells.empty()) return;
+    edit([&](Worksheet& w) {
+        for (const auto& [c, row] : cells) w.columns[static_cast<size_t>(c)].setMasked(row, on);
+    });
+    emit statusMessage(QString(on ? tx("%1 celle escluse da grafici, fit e statistiche.") : tx("%1 celle incluse di nuovo.")).arg(cells.size()));
+}
+
 // The cells "Riempi con questo valore" writes: the selected ones if they are
 // more than one, else those below the cell, down to the last row of the sheet.
 std::vector<std::pair<int, size_t>> WorksheetWindow::fillTargets(const QModelIndex& from) const {
@@ -707,9 +743,9 @@ void WorksheetWindow::deleteRows() {
     if (rows.empty()) return;
     edit([&](Worksheet& w) {
         for (Column& c : w.columns) {
-            if (!c.formula.empty()) continue;
             for (auto it = rows.rbegin(); it != rows.rend(); ++it) {
-                c.eraseRow(static_cast<size_t>(*it));
+                if (c.formula.empty()) c.eraseRow(static_cast<size_t>(*it));
+                else c.eraseMaskRow(static_cast<size_t>(*it));
             }
         }
     });
@@ -721,8 +757,8 @@ void WorksheetWindow::insertRow() {
     size_t r = static_cast<size_t>(cur.row() - WorksheetModel::kMeta);
     edit([&](Worksheet& w) {
         for (Column& c : w.columns) {
-            if (!c.formula.empty()) continue;
-            c.insertRow(r);
+            if (c.formula.empty()) c.insertRow(r);
+            else c.insertMaskRow(r);
         }
     });
 }
@@ -744,6 +780,12 @@ void WorksheetWindow::sortBy(bool ascending) {
             return ascending ? x < y : x > y;
         });
         for (Column& c : ws.columns) {
+            if (!c.masked.empty()) {
+                std::set<size_t> now;
+                for (size_t i = 0; i < n; ++i)
+                    if (c.isMasked(idx[i])) now.insert(i);
+                c.masked = std::move(now);
+            }
             if (!c.formula.empty()) continue;
             if (c.kind == ColumnKind::Text) {
                 std::vector<std::string> t(n);
@@ -834,6 +876,9 @@ void WorksheetWindow::cellMenu(const QPoint& pos) {
     m.addAction(tx("Inserisci riga"), this, &WorksheetWindow::insertRow);
     m.addAction(tx("Elimina righe selezionate"), this, &WorksheetWindow::deleteRows);
     if (!project_->isConstants(id_)) {
+        m.addSeparator();
+        m.addAction(tx("Escludi da grafici e analisi"), this, [this] { maskSelection(true); })->setEnabled(canMask(true));
+        m.addAction(tx("Includi di nuovo"), this, [this] { maskSelection(false); })->setEnabled(canMask(false));
         m.addSeparator();
         m.addAction(tx("Proprietà colonna…"), this, [this] { columnProperties(); });
         referenceActions(m);

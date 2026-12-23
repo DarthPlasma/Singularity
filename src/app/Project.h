@@ -105,6 +105,9 @@ public:
     // that follow at once (wheel, window pulled) are a single one.
     void notifyGraph(quint64 id);
     void graphEdited(quint64 id);
+    // Points of its curves left out of graphs and analyses, or taken in again:
+    // cells of the sheets, but a step to undo here too.
+    void maskPoints(quint64 id, const QVector<PlotWidget::Pick>& points, bool on);
     void trackGraph(quint64 id, bool again = false);  // from now on; again: what it is now is the start
     void holdGraph(quint64 id);                       // until released everything is one step: a drag, a dialog
     void releaseGraph(quint64 id);
@@ -153,7 +156,15 @@ private:
     std::map<quint64, std::vector<sing::Worksheet>> undo_, redo_;
     struct GraphHistory {
         GraphSpec now;  // as it was at the last step
-        std::vector<GraphSpec> undo, redo;
+        struct Mask {
+            quint64 sheet, column;
+            std::set<size_t> before, after;
+        };
+        struct Step {
+            GraphSpec graph;
+            std::vector<Mask> masks;  // not empty: only the points left out changed
+        };
+        std::vector<Step> undo, redo;
         int held = 0;
         bool merging = false;  // the last step was an edit by hand, still going on
         QElapsedTimer last;

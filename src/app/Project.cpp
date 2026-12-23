@@ -557,7 +557,7 @@ void Project::recordGraph(quint64 id, bool byHand) {
     if (sameLook(*g, h.now)) return;
     const bool same = byHand && h.merging && h.last.isValid() && h.last.elapsed() < 700;
     if (!same) {
-        h.undo.push_back(h.now);
+        h.undo.push_back({h.now, {}});
         if (h.undo.size() > 100) h.undo.erase(h.undo.begin());
     }
     h.redo.clear();
@@ -583,16 +583,76 @@ bool Project::stepGraph(quint64 id, bool back) {
     GraphHistory& h = it->second;
     auto& from = back ? h.undo : h.redo;
     if (from.empty()) return false;
-    (back ? h.redo : h.undo).push_back(*g);
-    const QString name = g->name;
-    *g = from.back();
-    g->name = name;
+    const GraphHistory::Step step = from.back();
     from.pop_back();
-    h.now = *g;
     h.merging = false;
+    if (!step.masks.empty()) {
+        // the sheet may have changed since: then its rows are no longer those
+        std::set<quint64> sheets;
+        for (const auto& m : step.masks) {
+            Worksheet* w = sheet(m.sheet);
+            const Column* c = w ? w->byId(m.column) : nullptr;
+            if (!c || c->masked != (back ? m.after : m.before)) {
+                emit notice(tx("Il foglio è cambiato: i punti esclusi restano come sono. Annulla dal foglio."));
+                return true;
+            }
+            sheets.insert(m.sheet);
+        }
+        (back ? h.redo : h.undo).push_back(step);
+        for (quint64 s : sheets) {
+            beginEdit(s);
+            for (const auto& m : step.masks)
+                if (m.sheet == s) sheet(s)->byId(m.column)->masked = back ? m.before : m.after;
+            endEdit(s);
+        }
+        return true;
+    }
+    (back ? h.redo : h.undo).push_back({*g, {}});
+    const QString name = g->name;
+    *g = step.graph;
+    g->name = name;
+    h.now = *g;
     setModified();
     emit graphChanged(id);
     return true;
+}
+
+void Project::maskPoints(quint64 id, const QVector<PlotWidget::Pick>& points, bool on) {
+    std::map<std::pair<quint64, quint64>, std::set<size_t>> now;  // by sheet and column
+    auto put = [&](quint64 sheetId, quint64 column, size_t row) {
+        Worksheet* w = sheet(sheetId);
+        const Column* c = w && column ? w->byId(column) : nullptr;
+        if (!c) return;
+        auto& m = now.try_emplace({sheetId, column}, c->masked).first->second;
+        if (on) m.insert(row);
+        else m.erase(row);
+    };
+    for (const auto& p : points) {
+        put(p.sheet, p.yCol, static_cast<size_t>(p.row));
+        if (!on) put(p.sheet, p.xCol, static_cast<size_t>(p.row));  // left out from its X, in the sheet
+    }
+    GraphHistory::Step step;
+    std::set<quint64> sheets;
+    for (const auto& [where, m] : now) {
+        const Column* c = sheet(where.first)->byId(where.second);
+        if (c->masked == m) continue;
+        step.masks.push_back({where.first, where.second, c->masked, m});
+        sheets.insert(where.first);
+    }
+    if (step.masks.empty()) return;
+    for (quint64 s : sheets) {
+        beginEdit(s);
+        for (const auto& m : step.masks)
+            if (m.sheet == s) sheet(s)->byId(m.column)->masked = m.after;
+        endEdit(s);
+    }
+    if (auto it = graphHistory_.find(id); it != graphHistory_.end()) {
+        GraphHistory& h = it->second;
+        h.undo.push_back(std::move(step));
+        if (h.undo.size() > 100) h.undo.erase(h.undo.begin());
+        h.redo.clear();
+        h.merging = false;
+    }
 }
 
 bool Project::undoGraph(quint64 id) { return stepGraph(id, true); }
@@ -687,6 +747,8 @@ bool Project::seriesData(const SeriesSpec& s, PlotWidget::Data& d) const {
     }
     if (const Column* ec = s.errCol ? w->byId(s.errCol) : nullptr)
         d.err = QVector<double>(ec->data.begin(), ec->data.end());
+    d.masked = yc->masked;
+    if (xc && xc->kind == ColumnKind::Number) d.masked.insert(xc->masked.begin(), xc->masked.end());
     int n = std::min(d.x.size(), d.y.size());
     d.x.resize(n);
     d.y.resize(n);
@@ -737,6 +799,11 @@ QJsonObject sheetJson(const Worksheet& w) {
             }
             o["integer"] = c.type == sing::NumberType::Integer;
             o["bits"] = c.bits;
+            if (!c.masked.empty()) {
+                QJsonArray m;
+                for (size_t r : c.masked) m.append(static_cast<qint64>(r));
+                o["masked"] = m;
+            }
             if (c.wide()) o["lo"] = numbers(c.lo);
             QJsonObject special;  // JSON has no NaN: what is not a number is written apart
             for (size_t r = 0; r < c.data.size(); ++r) {
@@ -811,6 +878,7 @@ Worksheet sheetFrom(const QJsonObject& o) {
                 r.original.push_back(hi[i].isNull() ? sing::Quad(std::nan("")) : sing::Quad(hi[i].toDouble(), i < lo.size() ? lo[i].toDouble() : 0.0));
             c.reference = std::move(r);
         }
+        for (const auto& m : co["masked"].toArray()) c.masked.insert(static_cast<size_t>(m.toInteger()));
         w.columns.push_back(std::move(c));
     }
     return w;
