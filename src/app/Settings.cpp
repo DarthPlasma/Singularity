@@ -7,7 +7,7 @@
 namespace prefs {
 namespace {
 // Italian writes 1,5; English 1.5: the default follows the language.
-QChar defaultDecimal() { return lang::current() == "it" ? QChar(',') : QChar('.'); }
+QChar defaultDecimal() { return lang::current() == "en" ? QChar('.') : QChar(','); }
 
 QChar& cached(int k) {
     static QChar c[2] = {QChar(0), QChar(0)};

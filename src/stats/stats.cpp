@@ -726,7 +726,7 @@ const std::vector<FitPreset>& fitPresets() {
              double a, b, c, d, xm; ext(x, y, a, b, c, d, xm);
              return V{c, d - c, (b - a) / 10, xm};
          }},
-        {"Potenza", "A*x^b", "A·x^b", [](const V&, const V&) { return V{1, 1}; }},
+        {"Legge di potenza", "A*x^b", "A·x^b", [](const V&, const V&) { return V{1, 1}; }},
         {"Logaritmica", "a + b*ln(x)", "a + b·ln x", [](const V&, const V&) { return V{0, 1}; }},
         {"Sigmoide (Boltzmann)", "A2 + (A1-A2)/(1 + exp((x-x0)/dx))", "gradino morbido",
          [ext](const V& x, const V& y) {

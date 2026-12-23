@@ -136,7 +136,7 @@ PeaksWindow::PeaksWindow(MainWindow* mw, quint64 sheetId, QWidget* parent) : QWi
     instrument_->setToolTip(tx("Larghezza a metà altezza dei picchi di uno standard (per esempio LaB₆), in gradi 2θ: viene tolta da quella misurata. Senza, la dimensione è un limite inferiore."));
     auto* rf = form(xrayBox_);
     rf->addRow(tx("Radiazione:"), radiation_);
-    rf->addRow(tx("Righe:"), lines_);
+    rf->addRow(tx("Righe spettrali:"), lines_);
     rf->addRow(tx("Lunghezza d'onda:"), wavelength_);
     rf->addRow(tx("K di Scherrer:"), scherrer_);
     rf->addRow(tx("Larghezza strumentale:"), instrument_);
@@ -767,7 +767,7 @@ void PeaksWindow::logResult() {
     };
     using R = ColumnRole;
     const QString error = tx("Errore");
-    std::vector<C> cols = {{R::X, tx("Analisi"), "", false}, {R::Label, tx("Ora"), "", true}, {R::Label, tx("Foglio"), "", true}, {R::Y, tx("Picco"), "", false},
+    std::vector<C> cols = {{R::X, tx("Analisi ").trimmed(), "", false}, {R::Label, tx("Ora"), "", true}, {R::Label, tx("Foglio"), "", true}, {R::Y, tx("Picco"), "", false},
                            {R::Y, tx("Posizione"), xUnit_, false}, {R::YErr, error, xUnit_, false}, {R::Y, tx("Altezza"), yUnit_, false}, {R::YErr, error, yUnit_, false},
                            {R::Y, tx("Area"), areaUnit(false), false}, {R::YErr, error, areaUnit(false), false}, {R::Y, "FWHM", xUnit_, false}, {R::YErr, error, xUnit_, false},
                            {R::Y, tx("Area relativa"), "%", false}, {R::Y, tx("Parte lorentziana"), "", false}};

@@ -27,6 +27,7 @@
 #include "app/Lang.h"
 #include "app/MainWindow.h"
 #include "app/PlotWidget.h"
+#include "app/Settings.h"
 #include "app/TableDialogs.h"
 #include "app/Updates.h"
 #include "app/WorksheetWindow.h"
@@ -195,7 +196,7 @@ bool sheets(MainWindow& mw, const QString& dir) {
     f->replaceOne();
     check(W().columns[0].text[20] == "C20" && W().columns[0].text[21] == "C2" && s->table()->currentIndex().row() == first + 21, "sostituisci una");
     check(f->replaceAll() == 19 && W().columns[0].text[39] == "C20" && p->undo(id) && W().columns[0].text[39] == "C2" && W().columns[0].text[20] == "C20" && p->undo(id), "sostituisci tutto, un passo solo");
-    f->set("6", "7,5", true);
+    f->set("6", QString("7") + prefs::sheetDecimal() + "5", true);
     check(f->replaceAll() == 66 && W().columns[3].data[15] == 7.5 && W().columns[2].data[5] == 7.5 && p->undo(id) && W().columns[3].data[15] == 6, "numeri");
     f->set("mai", "", true);
     check(!f->next() && f->replaceAll() == 0, "non trovato");

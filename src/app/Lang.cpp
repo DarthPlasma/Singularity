@@ -22,13 +22,28 @@ QHash<QString, QString>& table() {
 }
 }  // namespace
 
+const QVector<Language>& all() {
+    static const QVector<Language> languages = {
+        {"it", "Italiano", QLocale(QLocale::Italian, QLocale::Italy)},
+        {"en", "English", QLocale(QLocale::English, QLocale::UnitedStates)},
+        {"fr", "Français", QLocale(QLocale::French, QLocale::France)},
+        {"de", "Deutsch", QLocale(QLocale::German, QLocale::Germany)},
+        {"es", "Español", QLocale(QLocale::Spanish, QLocale::Spain)},
+        {"pl", "Polski", QLocale(QLocale::Polish, QLocale::Poland)},
+    };
+    return languages;
+}
+
 QString current() {
     static QString code = [] {
         const QString forced = qEnvironmentVariable("SINGULARITY_LANGUAGE").toLower();
-        if (forced == "it" || forced == "en") return forced;
         const QString chosen = QSettings().value("ui/language").toString();
-        if (chosen == "it" || chosen == "en") return chosen;
-        return QLocale::system().language() == QLocale::Italian ? QString("it") : QString("en");
+        for (const QString& code : {forced, chosen})
+            for (const Language& l : all())
+                if (l.code == code) return code;
+        for (const Language& l : all())
+            if (l.locale.language() == QLocale::system().language()) return l.code;
+        return QString("en");
     }();
     return code;
 }
@@ -36,30 +51,30 @@ QString current() {
 void setChosen(const QString& code) { QSettings().setValue("ui/language", code); }
 
 void install(QApplication& app) {
+    const QString code = current();
     // spin boxes and other localized fields: 1,5 in Italian, 1.5 in English
-    QLocale::setDefault(current() == "en" ? QLocale(QLocale::English, QLocale::UnitedStates)
-                                          : QLocale(QLocale::Italian, QLocale::Italy));
-    if (current() == "en") {
-        QFile f(":/i18n/en.json");
-        if (f.open(QIODevice::ReadOnly)) {
+    for (const Language& l : all())
+        if (l.code == code) QLocale::setDefault(l.locale);
+    if (code != "it") {
+        for (const QString& from : {QString("en"), code}) {  // the second over the first
+            QFile f(":/i18n/" + from + ".json");
+            if (!f.open(QIODevice::ReadOnly)) continue;
             const QJsonObject o = QJsonDocument::fromJson(f.readAll()).object();
-            std::unordered_map<std::string, std::string> core;
-            for (auto it = o.begin(); it != o.end(); ++it) {
-                const QString en = it.value().toString();
-                if (en.isEmpty()) continue;
-                table().insert(it.key(), en);
-                core.emplace(it.key().toStdString(), en.toStdString());
-            }
-            sing::setTranslations(std::move(core));
+            for (auto it = o.begin(); it != o.end(); ++it)
+                if (const QString said = it.value().toString(); !said.isEmpty()) table().insert(it.key(), said);
         }
-        return;  // Qt's own texts are English already
+        std::unordered_map<std::string, std::string> core;
+        for (auto it = table().cbegin(); it != table().cend(); ++it) core.emplace(it.key().toStdString(), it.value().toStdString());
+        sing::setTranslations(std::move(core));
     }
-    // Qt's standard buttons and dialogs in Italian (Annulla, Sì, Apri…)
+    if (code == "en") return;  // Qt's own texts are English already
+    // Qt's standard buttons and dialogs (Annulla, Sì, Apri…)
     auto* qt = new QTranslator(&app);
-    if (qt->load("qtbase_it", QLibraryInfo::path(QLibraryInfo::TranslationsPath)) ||
-        qt->load("qtbase_it", QCoreApplication::applicationDirPath() + "/translations") ||
-        qt->load("qtbase_it", QCoreApplication::applicationDirPath() + "/../translations") ||  // AppImage
-        qt->load("qtbase_it", QCoreApplication::applicationDirPath() + "/../Resources/translations"))
+    const QString base = "qtbase_" + code;
+    if (qt->load(base, QLibraryInfo::path(QLibraryInfo::TranslationsPath)) ||
+        qt->load(base, QCoreApplication::applicationDirPath() + "/translations") ||
+        qt->load(base, QCoreApplication::applicationDirPath() + "/../translations") ||  // AppImage
+        qt->load(base, QCoreApplication::applicationDirPath() + "/../Resources/translations"))
         QCoreApplication::installTranslator(qt);
 }
 

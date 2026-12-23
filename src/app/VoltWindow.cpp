@@ -185,7 +185,7 @@ VoltWindow::VoltWindow(MainWindow* mw, quint64 sheetId, QWidget* parent)
     connect(plot_, &PlotWidget::pointPicked, this, [this](int, double x, double y) { addAnchor(x, y); });
     connect(plot_, &PlotWidget::hover, mw_, &MainWindow::status);
     connect(plot_, &PlotWidget::exportRequested, this, [this] {
-        ExportDialog::run(plot_, "voltammetria", this);
+        ExportDialog::run(plot_, tx("voltammetria"), this);
     });
     connect(undoPt, &QPushButton::clicked, this, [this] {
         if (ax_.empty()) return;
@@ -479,7 +479,7 @@ void VoltWindow::logResult() {
     c[2].setText(r, ss(sheet_->currentText()));
     c[3].setText(r, ss(QString(tx("Scansione %1")).arg(work_->currentIndex() + 1)));
     c[4].setText(r, background_->currentIndex() > 0 ? ss(QString(tx("Scansione %1")).arg(background_->currentIndex())) : "-");
-    c[5].setText(r, linear_->isChecked() ? "lineare" : "spline");
+    c[5].setText(r, linear_->isChecked() ? ss(tx("lineare")) : "spline");
     c[6].setValue(r, static_cast<double>(ax_.size()));
     c[7].setValue(r, res_.xLo);
     c[8].setValue(r, res_.xHi);

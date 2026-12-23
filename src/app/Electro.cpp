@@ -162,6 +162,9 @@ QVector<int> cycleList(const QString& text, const std::vector<sing::battery::Cyc
     static const QRegularExpression gap("[,;\\s]+"), range("^(\\d+)-(\\d+)$");
     QString t = text.toLower();
     t.replace(QRegularExpression("\\s*-\\s*"), "-");
+    // the words of every language: a project keeps what was typed in another one
+    static const QStringList last{"ultimo", "last", "dernier", "letzter", "último", "ostatni"};
+    static const QStringList all{"tutti", "all", "tous", "alle", "todos", "wszystkie"};
     for (const QString& s : t.split(gap, Qt::SkipEmptyParts)) {
         bool ok = false;
         const int n = s.toInt(&ok);
@@ -170,9 +173,9 @@ QVector<int> cycleList(const QString& text, const std::vector<sing::battery::Cyc
             const int a = m.captured(1).toInt(), b = m.captured(2).toInt();
             for (const auto& c : cycles)
                 if (c.number >= a && c.number <= b) add(c.number);
-        } else if (s == "ultimo" || s == "last") {
+        } else if (last.contains(s)) {
             if (!cycles.empty()) add(cycles.back().number);
-        } else if (s == "tutti" || s == "all") {
+        } else if (all.contains(s)) {
             for (const auto& c : cycles) add(c.number);
         } else {
             refuse(QString(tx("Non capisco i cicli «%1»: scrivi per esempio 1, 2, 5-7, ultimo.")).arg(s));
@@ -218,7 +221,7 @@ Done battery(MainWindow& mw, const BatteryChoices& c) {
     }
     Worksheet* out = mw.project()->addSheet(tx("Cicli ") + name);
     addCol(out, ColumnRole::X, tx("Ciclo"), "", n);
-    addCol(out, ColumnRole::Y, tx("Capacità in carica"), qu, qc).comment = ss(tx("Carica"));
+    addCol(out, ColumnRole::Y, tx("Capacità in carica"), qu, qc).comment = ss(tx("Carica ").trimmed());
     addCol(out, ColumnRole::Y, tx("Capacità in scarica"), qu, qd).comment = ss(tx("Scarica"));
     addCol(out, ColumnRole::Y, tx("Efficienza coulombica"), "%", ce);
     addCol(out, ColumnRole::Y, tx("Ritenzione"), "%", keep);

@@ -253,10 +253,9 @@ void MainWindow::buildSettingsMenu() {
     connect(theme::notifier(), &theme::Notifier::changed, graphs, [graphs] { graphs->setEnabled(theme::dark()); });
     QMenu* languages = menu->addMenu(tx("Lingua"));
     auto* group = new QActionGroup(languages);
-    const std::pair<QString, QString> languageChoices[] = {{"it", tx("Italiano")}, {"en", tx("English")}};
-    for (const auto& choice : languageChoices) {
-        const QString code = choice.first;
-        QAction* a = languages->addAction(choice.second);
+    for (const lang::Language& l : lang::all()) {
+        const QString code = l.code;
+        QAction* a = languages->addAction(l.name);
         a->setCheckable(true);
         a->setChecked(lang::current() == code);
         a->setMenuRole(QAction::NoRole);

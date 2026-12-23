@@ -43,7 +43,7 @@ int main(int argc, char** argv) {
     QApplication::setOrganizationName("Singularity");
     QApplication::setApplicationName("Singularity");
     QApplication::setApplicationVersion(SINGULARITY_VERSION);
-    lang::install(app);  // Italian or English (Impostazioni › Lingua)
+    lang::install(app);  // Impostazioni › Lingua
     // the pictures of the manual and the checks are always light, unless told
     const auto given = app.arguments();
     const bool made = std::any_of(given.begin(), given.end(), [](const QString& a) { return a.startsWith("--demo-") || a == "--make-examples"; });

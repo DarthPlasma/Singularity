@@ -609,7 +609,7 @@ private:
             }
             int k = static_cast<int>(lround(scalarOf(a, "col")));
             if (ctx.columnAt(k, v)) return given(std::move(v));
-            throw EvalError("colonna " + std::to_string(k) + " inesistente");
+            throw EvalError(loc("colonna numero ") + std::to_string(k) + loc(" inesistente"));
         }
         std::vector<BasicValue<T>> a;
         for (const auto& arg : n.args) a.push_back(eval(*arg));

@@ -1,20 +1,21 @@
 #!/usr/bin/env python3
-"""English texts of Singularity: resources/i18n/en.json maps each Italian text
-to its English one. The Italian texts are found in the sources:
+"""Texts of Singularity in the other languages: resources/i18n/<language>.json
+maps each Italian text to its translation (en, fr, de, es, pl). The Italian texts are found in the sources:
   - tx("...") in src/app (the interface), loc("...") in the core (messages);
   - every literal between '// i18n: begin' and '// i18n: end' (tables whose
     texts are translated where they are shown);
   - EXTRA below (texts built at run time).
 
-  scripts/i18n.py check          missing and unused translations (exit 1 if missing)
-  scripts/i18n.py todo FILE      writes the missing texts, numbered, to FILE
-  scripts/i18n.py merge TODO EN  adds the translations: EN has lines "N<TAB>English",
-                                 N as numbered in TODO; \\n and \\t as escapes
+  scripts/i18n.py check                missing, unused and broken translations of every
+                                       language (exit 1 if missing or broken)
+  scripts/i18n.py todo LANG FILE       writes the missing texts, numbered, to FILE
+  scripts/i18n.py merge LANG TODO NEW  adds the translations: NEW has lines "N<TAB>text",
+                                       N as numbered in TODO; \\n and \\t as escapes
 """
 import json, os, re, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-TABLE = os.path.join(ROOT, 'resources', 'i18n', 'en.json')
+LANGUAGES = ['en', 'fr', 'de', 'es', 'pl']
 EXTRA = ['Foglio', 'Grafico', 'Layout', 'Nota']
 LIT = r'"((?:[^"\\]|\\.)*)"'
 
@@ -88,12 +89,17 @@ def texts():
     return found
 
 
-def load():
-    return json.load(open(TABLE, encoding='utf-8')) if os.path.exists(TABLE) else {}
+def path(language):
+    return os.path.join(ROOT, 'resources', 'i18n', language + '.json')
 
 
-def save(table):
-    with open(TABLE, 'w', encoding='utf-8') as f:
+def load(language):
+    p = path(language)
+    return json.load(open(p, encoding='utf-8')) if os.path.exists(p) else {}
+
+
+def save(language, table):
+    with open(path(language), 'w', encoding='utf-8') as f:
         json.dump(dict(sorted(table.items())), f, ensure_ascii=False, indent=1)
         f.write('\n')
 
@@ -102,36 +108,60 @@ def esc(s):
     return s.replace('\\', '\\\\').replace('\n', '\\n').replace('\t', '\\t')
 
 
+def broken(it, other):
+    """What must be the same in both and is not: %1, tags, spaces at the ends."""
+    out = []
+    if sorted(re.findall(r'%\d', it)) != sorted(re.findall(r'%\d', other)):
+        out.append('%n')
+    if sorted(re.findall(r'</?[a-z][^<>]*>', it)) != sorted(re.findall(r'</?[a-z][^<>]*>', other)):
+        out.append('tags')
+    if (it[:1] == ' ', it[-1:] == ' ') != (other[:1] == ' ', other[-1:] == ' '):
+        out.append('spaces')
+    if not other.strip():
+        out.append('empty')
+    return out
+
+
 def main():
     cmd = sys.argv[1] if len(sys.argv) > 1 else 'check'
-    found, table = texts(), load()
-    missing = [t for t in found if t not in table]
+    found = texts()
     if cmd == 'check':
-        unused = [t for t in table if t not in found]
-        for t in missing:
-            print('missing:', esc(t), ' (' + found[t] + ')')
-        for t in unused:
-            print('unused: ', esc(t))
-        print(f'{len(found)} texts, {len(found) - len(missing)} translated, {len(missing)} missing, {len(unused)} unused')
-        sys.exit(1 if missing else 0)
+        bad = 0
+        for language in LANGUAGES:
+            table = load(language)
+            missing = [t for t in found if t not in table]
+            unused = [t for t in table if t not in found]
+            wrong = [(t, broken(t, table[t])) for t in found if t in table and broken(t, table[t])]
+            for t in missing:
+                print(language, 'missing:', esc(t), ' (' + found[t] + ')')
+            for t in unused:
+                print(language, 'unused: ', esc(t))
+            for t, why in wrong:
+                print(language, 'broken: ', ', '.join(why), '|', esc(t), '|', esc(table[t]))
+            print(f'{language}: {len(found)} texts, {len(found) - len(missing)} translated, {len(missing)} missing, {len(unused)} unused, {len(wrong)} broken')
+            bad += len(missing) + len(wrong)
+        sys.exit(1 if bad else 0)
+    language = sys.argv[2]
+    table = load(language)
     if cmd == 'todo':
-        with open(sys.argv[2], 'w', encoding='utf-8') as f:
+        missing = [t for t in found if t not in table]
+        with open(sys.argv[3], 'w', encoding='utf-8') as f:
             for k, t in enumerate(missing, 1):
                 f.write(f'{k}\t{esc(t)}\n')
         print(len(missing), 'texts to translate')
     elif cmd == 'merge':
         todo = {}
-        for line in open(sys.argv[2], encoding='utf-8'):
+        for line in open(sys.argv[3], encoding='utf-8'):
             k, t = line.rstrip('\n').split('\t', 1)
             todo[k] = c_unescape(t)
         n = 0
-        for line in open(sys.argv[3], encoding='utf-8'):
+        for line in open(sys.argv[4], encoding='utf-8'):
             if not line.strip():
                 continue
-            k, en = line.rstrip('\n').split('\t', 1)
-            table[todo[k]] = c_unescape(en)
+            k, said = line.rstrip('\n').split('\t', 1)
+            table[todo[k]] = c_unescape(said)
             n += 1
-        save(table)
+        save(language, table)
         print(n, 'translations added')
 
 

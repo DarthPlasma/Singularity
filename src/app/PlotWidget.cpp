@@ -165,7 +165,13 @@ QVector<PlotWidget::Pick> PlotWidget::pointsIn(int li, QRectF r, bool masked) co
 void PlotWidget::paintEvent(QPaintEvent*) {
     const theme::Screen screen;
     QPainter p(this);
-    render(p, rect());
+    // the hint has a line of its own: in some languages it would reach the title of the axis
+    QRect graph = rect();
+    if (!hint_.isEmpty()) {
+        graph.setBottom(graph.bottom() - 16);
+        p.fillRect(rect(), theme::page(Qt::white));
+    }
+    render(p, graph);
     if (hoverPart_ != None && inSpace(hoverLayer_)) {
         p.setRenderHint(QPainter::Antialiasing);
         p.setPen(Qt::NoPen);

@@ -64,7 +64,7 @@ $pkg = "Singularity-windows"
 if (Test-Path $pkg) { Remove-Item -Recurse -Force $pkg }
 New-Item -ItemType Directory $pkg | Out-Null
 Copy-Item out\RelWithDebInfo\Singularity.exe $pkg
-& "$Qt\bin\windeployqt.exe" --release --translations it "$pkg\Singularity.exe"
+& "$Qt\bin\windeployqt.exe" --release --translations "it,fr,de,es,pl" "$pkg\Singularity.exe"
 if ($LASTEXITCODE -ne 0) { Fail "windeployqt non riuscito" }
 foreach ($dll in "vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll", "msvcp140_1.dll", "msvcp140_2.dll") {
   if ((Test-Path "C:\Windows\System32\$dll") -and -not (Test-Path "$pkg\$dll")) { Copy-Item "C:\Windows\System32\$dll" $pkg }

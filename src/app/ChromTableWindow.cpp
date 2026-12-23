@@ -84,7 +84,7 @@ ChromTableWindow::ChromTableWindow(MainWindow* mw, QWidget* parent) : QWidget(pa
     cl->addWidget(calibration_);
     cl->addWidget(editCal);
 
-    auto* kindBox = new QGroupBox(tx("Analisi"));
+    auto* kindBox = new QGroupBox(tx("Analisi ").trimmed());
     technique_ = new QComboBox;
     technique_->addItems({tx("Gascromatografia (GC)"), tx("Cromatografia liquida (LC)")});
     mode_ = new QComboBox;

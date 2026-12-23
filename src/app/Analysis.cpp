@@ -204,8 +204,8 @@ void tTest(MainWindow& mw) {
            table({{"t", num(t.t, 5)},
                   {tx("gradi di libertà"), num(t.dof, 4)},
                   {tx("p (due code)"), num(t.p, 4)},
-                  {"medie", num(t.mean1) + (k == 0 ? QString(tx(" (atteso %1)")).arg(num(mu->value())) : " / " + num(t.mean2))},
-                  {"differenza", num(t.diff)},
+                  {tx("medie"), num(t.mean1) + (k == 0 ? QString(tx(" (atteso %1)")).arg(num(mu->value())) : " / " + num(t.mean2))},
+                  {tx("differenza"), num(t.diff)},
                   {tx("IC 95% della differenza"), num(t.ciLow) + " … " + num(t.ciHigh)}}) +
                "<b>" + verdict + "</b>");
 }
@@ -235,7 +235,7 @@ void fitResult(MainWindow& mw, const Sel& s, int yc, const QString& title, const
     addCol(out, ColumnRole::Y, qs(Y.displayName()), Y.unit, y);
     addCol(out, ColumnRole::Y, tx("Modello"), Y.unit, fy);
     addCol(out, ColumnRole::Y, tx("Residuo"), Y.unit, res);
-    addCol(out, ColumnRole::X, xn + " (curva)", xu, cx);
+    addCol(out, ColumnRole::X, xn + tx(" (curva)"), xu, cx);
     addCol(out, ColumnRole::Y, tx("Curva del modello"), Y.unit, cy);
     const int band = addBands(out, cx, cy, spread, Y.unit);
     finish(mw, out);
@@ -274,8 +274,8 @@ void linearFit(MainWindow& mw) {
         int xc = s.w->xFor(yc);
         sing::Unit uy = col(s, yc).parsedUnit().unit, ux = xc >= 0 ? s.w->columns[static_cast<size_t>(xc)].parsedUnit().unit : sing::Unit{};
         QString su = qs((uy / ux).pretty()), iu = qs(uy.pretty());
-        QString html = table({{"pendenza", num(f.slope, 6) + " ± " + num(f.seSlope, 3) + " " + su},
-                              {"intercetta", num(f.intercept, 6) + " ± " + num(f.seIntercept, 3) + " " + iu},
+        QString html = table({{tx("pendenza"), num(f.slope, 6) + " ± " + num(f.seSlope, 3) + " " + su},
+                              {tx("intercetta"), num(f.intercept, 6) + " ± " + num(f.seIntercept, 3) + " " + iu},
                               {"R²", num(f.r2, 6)},
                               {tx("R² corretto"), num(f.adjR2, 6)},
                               {tx("p (pendenza)"), num(f.pSlope, 3)},
@@ -417,7 +417,7 @@ void nonlinearFit(MainWindow& mw) {
     }
     QList<QStringList> rows;
     for (size_t k = 0; k < r.names.size(); ++k)
-        rows << QStringList{qs(r.names[k]), num(r.values[k], 6) + (fixed[k] ? QString(" (fisso)") : " ± " + num(r.stderr_[k], 3))};
+        rows << QStringList{qs(r.names[k]), num(r.values[k], 6) + (fixed[k] ? QString(tx(" (fisso)")) : " ± " + num(r.stderr_[k], 3))};
     rows << QStringList{tx("χ² ridotto"), num(r.chi2Reduced, 4)} << QStringList{"R²", num(r.r2, 6)};
     QString html = "y = " + qs(formula).toHtmlEscaped() + table(rows);
     if (!r.success) html += tx("<span style='color:#a60'>") + qs(r.message) + "</span>";
@@ -459,7 +459,7 @@ void formulaColumn(MainWindow& mw, const QString& kind) {
         if (kind == "deriv") f = QString(tx("deriv(%1, %2)")).arg(yn, xn), ln = "d(" + disp + ")/d" + (xc >= 0 ? qs(s.w->columns[static_cast<size_t>(xc)].displayName()) : "i");
         else if (kind == "integ") f = QString(tx("integ(%1, %2)")).arg(yn, xn), ln = "∫ " + disp;
         else if (kind == "smooth") f = QString(tx("smooth(%1, %2)")).arg(yn).arg(n), ln = disp + QString(tx(" (media %1)")).arg(n);
-        else if (kind == "norm") f = QString("norm(%1)").arg(yn), ln = disp + " normalizzata";
+        else if (kind == "norm") f = QString("norm(%1)").arg(yn), ln = disp + tx(" normalizzata");
         Column& nc = s.w->insertColumn(c + 1);
         nc.longName = ss(ln);
         nc.formula = ss(f);
@@ -698,13 +698,13 @@ void tafelAnalysis(MainWindow& mw) {
         for (int k = 1; k < L.series.size(); ++k) L.series[k].color = k == 1 ? QColor(214, 39, 40) : QColor(44, 160, 44);
         mw.project()->notifyGraph(g->graph()->id);
     }
-    QList<QStringList> rows{{"", "<b>anodico</b>", "<b>catodico</b>"}};
+    QList<QStringList> rows{{"", "<b>" + tx("anodico") + "</b>", "<b>" + tx("catodico") + "</b>"}};
     auto bstr = [](const sing::kin::TafelBranch& b) { return b.ok ? num(1e3 * b.bVdec, 4) + " ± " + num(1e3 * b.seB, 2) : QString("—"); };
     rows << QStringList{tx("pendenza b (mV/decade)"), bstr(r.anodic), bstr(r.cathodic)};
     rows << QStringList{"R²", r.anodic.ok ? num(r.anodic.r2, 5) : "—", r.cathodic.ok ? num(r.cathodic.r2, 5) : "—"};
     rows << QStringList{tx("α (con n = ") + QString::number(n->value()) + ")", r.anodic.ok ? num(r.anodic.alpha, 3) : "—",
                         r.cathodic.ok ? num(r.cathodic.alpha, 3) : "—"};
-    rows << QStringList{"punti", QString::number(r.anodic.n), QString::number(r.cathodic.n)};
+    rows << QStringList{tx("punti"), QString::number(r.anodic.n), QString::number(r.cathodic.n)};
     QString html = table(rows) + QString(tx("<b>E<sub>corr</sub> = %1 V &nbsp; i<sub>corr</sub> = %2 %3</b>"))
                                      .arg(num(r.eCorr, 5), num(r.iCorr, 4), p.iu);
     if (r.anodic.ok && r.cathodic.ok) {
@@ -812,10 +812,10 @@ void butlerVolmerFit(MainWindow& mw) {
     QString html = table({{"i₀", num(r.i0, 5) + " ± " + num(r.seI0, 2) + " " + p.iu},
                           {"αa", num(r.alphaA, 4) + " ± " + num(r.seAlphaA, 2)},
                           {"αc", num(r.alphaC, 4) + " ± " + num(r.seAlphaC, 2)},
-                          {"E_eq", num(r.eEq, 6) + (o.fitEeq ? " ± " + num(r.seEEq, 2) : QString(" (fisso)")) + " V"},
+                          {"E_eq", num(r.eEq, 6) + (o.fitEeq ? " ± " + num(r.seEEq, 2) : QString(tx(" (fisso)"))) + " V"},
                           {tx("pendenze di Tafel equivalenti"), QString(tx("%1 / %2 mV/decade")).arg(num(1e3 * ba, 4), num(1e3 * bc, 4))},
                           {tx("residuo relativo rms"), num(100 * r.rmsRel, 3) + " %"},
-                          {"punti", QString::number(r.n)}});
+                          {tx("punti"), QString::number(r.n)}});
     if (!r.ok) html += tx("<span style='color:#a60'>") + qs(r.message) + "</span>";
     mw.log(tx("Fit di Butler-Volmer — ") + p.title, html);
 }

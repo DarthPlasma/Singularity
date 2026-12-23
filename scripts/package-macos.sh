@@ -27,9 +27,9 @@ QT=$(brew --prefix qt)
 find $A -iname "*virtualkeyboard*" -prune -exec /bin/rm -rf {} + 2>/dev/null || true
 # the windowless platform too: the package's own check below runs the demo with it
 cp "$QT/share/qt/plugins/platforms/libqoffscreen.dylib" $A/Contents/PlugIns/platforms/
-# Qt's own buttons and dialogs in Italian (Lang.cpp reads Resources/translations)
+# Qt's own buttons and dialogs in every language but English (Lang.cpp reads Resources/translations)
 mkdir -p $A/Contents/Resources/translations
-cp "$QT/share/qt/translations/qtbase_it.qm" $A/Contents/Resources/translations/
+for l in it fr de es pl; do cp "$QT/share/qt/translations/qtbase_$l.qm" $A/Contents/Resources/translations/; done
 
 fix() {  # a Mach-O file, the frameworks' folder as it sees it
   local f=$1 F=$2 dep rp id base

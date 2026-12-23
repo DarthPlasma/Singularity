@@ -372,7 +372,7 @@ private:
         }
         QStringList under;
         if (!s.author.trimmed().isEmpty()) under << s.author.trimmed().toHtmlEscaped();
-        if (s.date) under << QLocale(lang::current() == "it" ? QLocale::Italian : QLocale::English).toString(QDate::currentDate(), "d MMMM yyyy");
+        if (s.date) under << QLocale().toString(QDate::currentDate(), tx("d MMMM yyyy"));
         if (!under.isEmpty()) {
             const Text t = text("<span style='color:#555'>" + under.join(" · ") + "</span>", w_, 10);
             const QPointF at(x_, y_);

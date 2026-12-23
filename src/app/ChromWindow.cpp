@@ -100,7 +100,7 @@ void ChromStartDialog::accept() {
 // ================================================================== window
 
 ChromWindow::ChromWindow(MainWindow* mw, quint64 sheetId, QWidget* parent) : QWidget(parent), mw_(mw), project_(mw->project()) {
-    auto* kindBox = new QGroupBox(tx("Analisi"));
+    auto* kindBox = new QGroupBox(tx("Analisi ").trimmed());
     technique_ = new QComboBox;
     technique_->addItems({tx("Gascromatografia (GC)"), tx("Cromatografia liquida (LC)")});
     mode_ = new QComboBox;
@@ -782,7 +782,7 @@ void ChromWindow::logResult() {
             QString name, unit;
             bool text;
         };
-        std::vector<C> cols = {{R::X, tx("Analisi"), "", false}, {R::Label, tx("Ora"), "", true}, {R::Label, tx("Foglio"), "", true},
+        std::vector<C> cols = {{R::X, tx("Analisi ").trimmed(), "", false}, {R::Label, tx("Ora"), "", true}, {R::Label, tx("Foglio"), "", true},
                                      {R::Label, tx("Composto"), "", true}, {R::Y, tx("t ritenzione"), tu, false}, {R::Y, tx("Area"), au, false},
                                      {R::Y, tx("Altezza"), su, false}, {R::Y, "FWHM", tu, false}, {R::Y, tx("Asimmetria"), "", false},
                                      {R::Y, tx("Risoluzione"), "", false}, {R::Y, tx("Piatti teorici"), "", false},

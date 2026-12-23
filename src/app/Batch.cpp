@@ -473,7 +473,7 @@ SummaryDialog::SummaryDialog(const Project& p, QWidget* parent) : QDialog(parent
     for (const char* k : {"eis", "volt", "chrom", "peaks"})
         if (std::any_of(p.analyses.begin(), p.analyses.end(), [&](const auto& a) { return a->kind == k && hasResult(p, *a); })) kind_->addItem(kindName(k), QString(k));
     list_ = new QTreeWidget;
-    list_->setHeaderLabels({tx("Analisi"), tx("Foglio")});
+    list_->setHeaderLabels({tx("Analisi ").trimmed(), tx("Foglio")});
     auto* form = new QFormLayout;
     form->addRow(tx("Tipo:"), kind_);
     auto* lay = new QVBoxLayout(this);

@@ -40,7 +40,7 @@ Il pacchetto è costruito su Ubuntu 22.04 a 64 bit: serve un sistema almeno altr
 
 ## Lingua, separatore decimale e tema
 
-- **Lingua:** *Impostazioni → Lingua* passa da italiano a inglese. Il programma si riavvia.
+- **Lingua:** *Impostazioni → Lingua* offre italiano, inglese, francese, tedesco, spagnolo e polacco. Il programma si riavvia. La prima volta usa la lingua del computer, se è tra queste, altrimenti l'inglese.
 - **Virgola o punto:** *Impostazioni* ha due scelte separate, una per i fogli e una per i grafici.
 - **Tema:** *Impostazioni → Tema* sceglie fra chiaro, scuro e come il sistema. Cambia subito, senza riavviare.
 - **Grafici scuri:** con il tema scuro i grafici restano su fondo bianco. *Impostazioni → Tema → Grafici scuri sullo schermo* li mostra su fondo scuro, con i colori troppo scuri resi più chiari. Immagini esportate, layout e report in PDF restano sempre su bianco e con i colori scelti.

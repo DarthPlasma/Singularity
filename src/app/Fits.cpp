@@ -36,8 +36,10 @@ namespace {
 [[noreturn]] void refuse(const QString& why) { throw std::invalid_argument(ss(why)); }
 
 const st::FitPreset* preset(const QString& name) {
-    for (const auto& p : st::fitPresets())
+    for (const auto& p : st::fitPresets()) {
+        if (name == "Potenza" && QString::fromUtf8(p.name) == "Legge di potenza") return &p;  // its name until 0.7.0
         if (name.compare(QString::fromUtf8(p.name), Qt::CaseInsensitive) == 0 || name.compare(tx(p.name), Qt::CaseInsensitive) == 0 || name == QString::fromUtf8(p.formula)) return &p;
+    }
     return nullptr;
 }
 

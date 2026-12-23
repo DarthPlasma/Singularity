@@ -392,8 +392,8 @@ bool graphs(MainWindow& mw, const QString& dir) {
     {
         MapDialog dlg(*w, {0, 1, 2, 3, 4, 5, 6, 7});
         for (QLineEdit* e : dlg.findChildren<QLineEdit*>())
-            if (e->placeholderText().contains("Temperatura")) e->setText("Tempo [min]");
-            else if (e->placeholderText().contains("Assorbanza")) e->setText("Assorbanza");
+            if (e->placeholderText() == tx("per esempio Temperatura [°C]")) e->setText("Tempo [min]");
+            else if (e->placeholderText() == tx("per esempio Assorbanza") || e->placeholderText() == tx("quello della barra, per esempio Assorbanza")) e->setText("Assorbanza");
         dlg.show();
         settle();
         dlg.grab().save(out.filePath("g-tabella-finestra.png"));
@@ -545,8 +545,8 @@ bool graphs(MainWindow& mw, const QString& dir) {
         MapDialog dlg(ws, cols, nullptr, true);
         dlg.findChild<QComboBox*>("form")->setCurrentIndex(form);
         for (QLineEdit* e : dlg.findChildren<QLineEdit*>())
-            if (e->placeholderText().contains("Temperatura")) e->setText("Tempo [min]");
-            else if (e->placeholderText().contains("Assorbanza")) e->setText("Assorbanza");
+            if (e->placeholderText() == tx("per esempio Temperatura [°C]")) e->setText("Tempo [min]");
+            else if (e->placeholderText() == tx("per esempio Assorbanza") || e->placeholderText() == tx("quello della barra, per esempio Assorbanza")) e->setText("Assorbanza");
         GraphSpec* made = p->addGraph(name);
         made->layers[0] = dlg.layer();
         p->notifyGraph(made->id);

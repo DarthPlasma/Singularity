@@ -74,8 +74,8 @@ if(SINGULARITY_WITH_QT)
     MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
     MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}")
   target_compile_definitions(Singularity PRIVATE SINGULARITY_VERSION="${PROJECT_VERSION}")
-  # English texts (Italian -> English), see scripts/i18n.py
-  qt_add_resources(Singularity "i18n" PREFIX "/i18n" BASE resources/i18n FILES resources/i18n/en.json)
+  # the texts in the other languages (Italian -> each), see scripts/i18n.py
+  qt_add_resources(Singularity "i18n" PREFIX "/i18n" BASE resources/i18n FILES resources/i18n/en.json resources/i18n/fr.json resources/i18n/de.json resources/i18n/es.json resources/i18n/pl.json)
   if(EXISTS ${ICON_DIR}/singularity.png)
     # the windows' icon (and the Linux one)
     qt_add_resources(Singularity "icon" PREFIX "/icon" BASE resources/icon FILES resources/icon/singularity.png)

@@ -155,7 +155,7 @@ EisWindow::EisWindow(MainWindow* mw, quint64 sheetId, QWidget* parent)
     spread_ = new QDoubleSpinBox;
     spread_->setRange(0.1, 6);
     spread_->setValue(2);
-    spread_->setSuffix(" decadi");
+    spread_->setSuffix(tx(" decadi"));
     auto* ff = new QFormLayout(fitBox);
     ff->addRow(tx("Pesi:"), weight_);
     ff->addRow(tx("Obiettivo:"), target_);
@@ -228,7 +228,7 @@ EisWindow::EisWindow(MainWindow* mw, quint64 sheetId, QWidget* parent)
     for (PlotWidget* p : {nyq_, bode_, res_, kkPlot_}) {
         connect(p, &PlotWidget::hover, mw_, &MainWindow::status);
         connect(p, &PlotWidget::exportRequested, this, [this, p] {
-            ExportDialog::run(p, "impedenza", this);
+            ExportDialog::run(p, tx("impedenza"), this);
         });
     }
 
@@ -588,7 +588,7 @@ void EisWindow::runFit() {
         const auto& p = circuit_->parameters[k];
         double s = k < fit_.stderr_.size() ? fit_.stderr_[k] : NAN;
         html += QString(tx("<tr><td>%1</td><td align=right>%2</td><td>%3</td><td>± %4</td></tr>"))
-                    .arg(qs(p.name), num(p.value, 6), prettyUnit(p.unit), p.fixed ? QString("fisso") : num(s, 3));
+                    .arg(qs(p.name), num(p.value, 6), prettyUnit(p.unit), p.fixed ? QString(tx("fisso")) : num(s, 3));
     }
     html += "</table>";
     mw_->log(tx("Fit di impedenza — ") + sheet_->currentText(), html);

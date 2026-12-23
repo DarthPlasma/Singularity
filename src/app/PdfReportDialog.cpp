@@ -37,7 +37,7 @@ namespace {
 constexpr int kItem = Qt::UserRole;
 
 QString kindName(const QString& k) {
-    return k == "graph" ? tx("Grafico") : k == "layout" ? tx("Layout") : k == "analysis" ? tx("Analisi") : k == "sheet" ? tx("Foglio") : k == "note" ? tx("Nota")
+    return k == "graph" ? tx("Grafico") : k == "layout" ? tx("Layout") : k == "analysis" ? tx("Analisi ").trimmed() : k == "sheet" ? tx("Foglio") : k == "note" ? tx("Nota")
          : k == "log" ? tx("Risultati") : k == "heading" ? tx("Titolo") : k == "text" ? tx("Testo") : QString();
 }
 }  // namespace
