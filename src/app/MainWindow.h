@@ -6,10 +6,13 @@
 #include <QMap>
 
 #include "app/Project.h"
+#include "app/Recovery.h"
 
 class QMdiArea;
 class QMdiSubWindow;
 class QTreeWidget;
+class QMenu;
+class QTimer;
 class QTextBrowser;
 class WorksheetWindow;
 class GraphWindow;
@@ -50,10 +53,21 @@ public:
     void status(const QString& text);
     bool openFile(const QString& path);
     bool importFile(const QString& path);
+    // From the recent projects, dropped files and the system: asks to save first.
+    bool openAsking(const QString& path);
+    void openDropped(const QStringList& paths);
+    // What a real session has and the scripted ones do not: the copy kept while
+    // working, in this folder, and the recent projects, under this settings key.
+    void startSession(const QString& recoveryFolder, const QString& recentKey);
+    void autosave();       // the copy, if something changed since the last one
+    void offerRecovery();  // the project left by a crash, if any
+    QStringList recentProjects() const;
     QString makeReport();  // Segnala: returns the base path of the files written
 
 protected:
     void closeEvent(QCloseEvent*) override;
+    void dragEnterEvent(QDragEnterEvent*) override;
+    void dropEvent(QDropEvent*) override;
     bool eventFilter(QObject* o, QEvent* e) override;
 
 private:
@@ -65,6 +79,16 @@ private:
     PeriodicTable* elements_ = nullptr;
     QMap<quint64, QMdiSubWindow*> windows_;
     quint64 lastSheet_ = 0;
+    std::unique_ptr<Recovery> recovery_;
+    QTimer* autosaveTimer_ = nullptr;
+    quint64 copiedRevision_ = 0;
+    bool copyFailed_ = false;  // said once
+    QString recentKey_;
+    QMenu* recent_ = nullptr;
+    void addRecent(const QString& path);
+    void setRecent(const QStringList& paths);
+    void fillRecent();
+    void openWindows();  // of everything in the project
 
     void buildMenus();
     void buildReportButton();

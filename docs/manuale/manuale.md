@@ -61,6 +61,14 @@ Il pacchetto è costruito su Ubuntu 22.04 a 64 bit: serve un sistema almeno altr
 | `.gsd` | Un preset di grafico o di layout, da portare in altri progetti |
 | `.sgcal` | Una taratura cromatografica |
 
+## Aprire e salvare
+
+- *File → Progetti recenti* riapre gli ultimi dieci progetti aperti o salvati.
+- Puoi anche **trascinare i file** sulla finestra: un progetto si apre, i dati si importano, un preset si aggiunge al progetto.
+- **Copia automatica:** se ci sono modifiche non salvate, Singularity ne tiene una copia a parte, aggiornata circa ogni minuto (meno spesso con i progetti molto grandi). Il tuo file non viene toccato.
+
+Se il programma si chiude all'improvviso, all'avvio successivo propone di **recuperare** la copia. Dopo il recupero, il progetto va salvato. Salvando, o chiudendo normalmente, la copia si elimina.
+
 ## Note di testo
 
 *Foglio → Nuova nota di testo* crea una pagina per appunti, salvata nel progetto.
@@ -193,6 +201,8 @@ Seleziona le colonne Y e scegli un tipo dal menu *Grafico*: linea, dispersione, 
 | Doppio clic sulla legenda | caratteri della legenda |
 | Trascinamento della legenda | la sposta |
 | Tasto destro | tutte le altre funzioni |
+
+*Modifica → Annulla* (Ctrl+Z) e *Ripeti* valgono per il grafico in primo piano: zoom, spostamenti, cursori, dimensioni, proprietà, caratteri e serie aggiunte. Ogni grafico ricorda gli ultimi 100 passi, finché il progetto è aperto. Il nome del grafico non cambia.
 
 ## Proprietà del grafico
 
@@ -504,7 +514,7 @@ Si scrivono senza `$`, in ogni formula e nella calcolatrice.
 | Ctrl+N, Ctrl+O, Ctrl+S | nuovo progetto, apri, salva |
 | Ctrl+I | importa dati |
 | Ctrl+E | esporta il grafico o il layout |
-| Ctrl+Z | annulla |
+| Ctrl+Z | annulla, nel foglio, nel grafico o nella nota in primo piano |
 | Ctrl+T | nuovo foglio |
 | Ctrl+D | aggiungi colonna |
 | Ctrl+Q | formula della colonna |

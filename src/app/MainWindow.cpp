@@ -18,6 +18,15 @@
 #include <QCloseEvent>
 #include <QDateTime>
 #include <QDockWidget>
+#include <QDir>
+#include <QDragEnterEvent>
+#include <QDropEvent>
+#include <QElapsedTimer>
+#include <QLocale>
+#include <QMenu>
+#include <QMimeData>
+#include <QPushButton>
+#include <QTimer>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QHeaderView>
@@ -30,6 +39,8 @@
 #include <QStatusBar>
 #include <QTextBrowser>
 #include <QTreeWidget>
+#include <algorithm>
+#include <utility>
 
 #include "app/Analysis.h"
 #include "app/Lang.h"
@@ -101,6 +112,10 @@ MainWindow::MainWindow() {
     });
     connect(project_, &Project::aboutToWrite, this, &MainWindow::syncAnalyses);
     connect(project_, &Project::modifiedChanged, this, &MainWindow::updateTitle);
+    connect(project_, &Project::modifiedChanged, this, [this](bool m) {
+        if (!m && recovery_) recovery_->clear();  // saved, or another project
+    });
+    setAcceptDrops(true);
     connect(mdi_, &QMdiArea::subWindowActivated, this, [this](QMdiSubWindow* w) {
         if (w)
             if (auto* sw = qobject_cast<WorksheetWindow*>(w->widget())) lastSheet_ = sw->sheetId();
@@ -224,6 +239,8 @@ void MainWindow::buildMenus() {
     QMenu* file = menuBar()->addMenu(tx("&File"));
     file->addAction(tx("Nuovo progetto"), QKeySequence::New, this, &MainWindow::newProject);
     file->addAction(tx("Apri progetto…"), QKeySequence::Open, this, &MainWindow::openProject);
+    recent_ = file->addMenu(tx("Progetti recenti"));
+    fillRecent();
     file->addAction(tx("Salva"), QKeySequence::Save, this, [this] { save(false); });
     file->addAction(tx("Salva con nome…"), QKeySequence::SaveAs, this, [this] { save(true); });
     file->addSeparator();
@@ -242,10 +259,16 @@ void MainWindow::buildMenus() {
     QMenu* ed = menuBar()->addMenu(tx("&Modifica"));
     ed->addAction(tx("Annulla"), QKeySequence::Undo, this, [this] {
         if (auto* s = activeSheetWindow()) project_->undo(s->sheetId());
+        else if (auto* g = activeGraphWindow()) {
+            if (!project_->undoGraph(g->graphId())) status(tx("Niente da annullare in questo grafico."));
+        }
         else if (auto* n = activeNoteWindow()) n->undo();
     });
     ed->addAction(tx("Ripeti"), QKeySequence::Redo, this, [this] {
         if (auto* s = activeSheetWindow()) project_->redo(s->sheetId());
+        else if (auto* g = activeGraphWindow()) {
+            if (!project_->redoGraph(g->graphId())) status(tx("Niente da ripetere in questo grafico."));
+        }
         else if (auto* n = activeNoteWindow()) n->redo();
     });
     ed->addSeparator();
@@ -824,6 +847,7 @@ bool MainWindow::save(bool as) {
         return false;
     }
     updateTitle();
+    addRecent(path);
     status(tx("Progetto salvato in ") + path);
     return true;
 }
@@ -858,17 +882,185 @@ bool MainWindow::openFile(const QString& path) {
     windows_.clear();  // they are deleted later: a window of the next project may have the same number
     QString err;
     if (!project_->load(path, &err)) {
+        const bool modified = project_->isModified();
+        openWindows();  // the project of before is still there
+        if (!modified) project_->setModified(false);
         QMessageBox::warning(this, tx("Apri"), err);
         return false;
     }
+    openWindows();
+    project_->setModified(false);  // opening a window is no change
+    updateTitle();
+    addRecent(path);
+    return true;
+}
+
+void MainWindow::openWindows() {
     for (const auto& a : project_->analyses) openAnalysis(a->id);  // first: sheets and graphs stay in front
     for (const auto& s : project_->sheets) openSheet(s->id);
     for (const auto& n : project_->notes) openNote(n->id);
     for (const auto& g : project_->graphs) openGraph(g->id);
     for (const auto& l : project_->layouts) openLayout(l->id);
-    project_->setModified(false);  // opening a window is no change
+}
+
+bool MainWindow::openAsking(const QString& path) {
+    if (path.endsWith(".sgp", Qt::CaseInsensitive)) {
+        if (!QFileInfo::exists(path)) {
+            QMessageBox::warning(this, tx("Apri"), QString(tx("Il file non c'è più:\n%1")).arg(path));
+            return false;
+        }
+        if (!maybeSave()) return false;
+    }
+    return openFile(path);
+}
+
+// ------------------------------------------------------------ dropped files
+
+namespace {
+QStringList droppedFiles(const QMimeData* m) {
+    QStringList out;
+    for (const QUrl& u : m->urls())
+        if (u.isLocalFile() && QFileInfo(u.toLocalFile()).isFile()) out << u.toLocalFile();
+    return out;
+}
+}  // namespace
+
+void MainWindow::dragEnterEvent(QDragEnterEvent* e) {
+    if (!droppedFiles(e->mimeData()).isEmpty()) e->acceptProposedAction();
+}
+
+void MainWindow::dropEvent(QDropEvent* e) {
+    const QStringList paths = droppedFiles(e->mimeData());
+    if (paths.isEmpty()) return;
+    e->acceptProposedAction();
+    // later: the program they come from waits for the end of this event
+    QTimer::singleShot(0, this, [this, paths] {
+        raise();
+        activateWindow();
+        openDropped(paths);
+    });
+}
+
+void MainWindow::openDropped(const QStringList& paths) {
+    // a project first: the data go into it
+    QStringList projects, others;
+    for (const QString& p : paths) (p.endsWith(".sgp", Qt::CaseInsensitive) ? projects : others) << p;
+    if (!projects.isEmpty() && !openAsking(projects.first())) return;
+    if (projects.size() > 1) status(tx("Si apre un progetto alla volta: aperto solo il primo."));
+    for (const QString& p : others) openFile(p);
+}
+
+// ------------------------------------------------------------ recent projects
+
+QStringList MainWindow::recentProjects() const {
+    return recentKey_.isEmpty() ? QStringList() : QSettings().value(recentKey_).toStringList();
+}
+
+void MainWindow::setRecent(const QStringList& paths) {
+    if (recentKey_.isEmpty()) return;
+    QSettings().setValue(recentKey_, paths);
+    fillRecent();
+}
+
+void MainWindow::addRecent(const QString& path) {
+    QStringList all = recentProjects();
+    const QString p = QFileInfo(path).absoluteFilePath();
+    all.removeAll(p);
+    all.prepend(p);
+    setRecent(all.mid(0, 10));
+}
+
+void MainWindow::fillRecent() {
+    recent_->clear();
+    const QStringList all = recentProjects();
+    for (const QString& p : all) {
+        const QFileInfo i(p);
+        QString text = i.completeBaseName() + QString::fromUtf8("  —  ") + QDir::toNativeSeparators(i.absolutePath());
+        QAction* a = recent_->addAction(text.replace('&', "&&"));
+        a->setMenuRole(QAction::NoRole);
+        // later: the menu is made again
+        connect(a, &QAction::triggered, this, [this, p] {
+            QTimer::singleShot(0, this, [this, p] {
+                if (!openAsking(p) && !QFileInfo::exists(p)) {
+                    QStringList rest = recentProjects();
+                    rest.removeAll(p);
+                    setRecent(rest);
+                }
+            });
+        });
+    }
+    recent_->addSeparator();
+    QAction* none = recent_->addAction(all.isEmpty() ? tx("Nessun progetto recente") : tx("Svuota l'elenco"));
+    none->setEnabled(!all.isEmpty());
+    connect(none, &QAction::triggered, this, [this] { QTimer::singleShot(0, this, [this] { setRecent({}); }); });
+}
+
+// ------------------------------------------------- the copy kept while working
+
+void MainWindow::startSession(const QString& recoveryFolder, const QString& recentKey) {
+    recovery_ = std::make_unique<Recovery>(recoveryFolder);
+    recentKey_ = recentKey;
+    fillRecent();
+    if (!autosaveTimer_) {
+        autosaveTimer_ = new QTimer(this);
+        autosaveTimer_->setSingleShot(true);
+        connect(autosaveTimer_, &QTimer::timeout, this, [this] {
+            if (QApplication::mouseButtons() != Qt::NoButton) return autosaveTimer_->start(2000);  // not during a drag
+            QElapsedTimer took;
+            took.start();
+            autosave();
+            // a big project takes longer to write: less often
+            autosaveTimer_->start(std::max<int>(60000, static_cast<int>(std::min<qint64>(took.elapsed(), 6000) * 100)));
+        });
+    }
+    autosaveTimer_->start(60000);
+}
+
+void MainWindow::autosave() {
+    if (!recovery_) return;
+    syncAnalyses();
+    if (!project_->isModified() || project_->revision() == copiedRevision_) return;
+    QString err;
+    const bool good = recovery_->write(*project_, &err);
+    if (good) copiedRevision_ = project_->revision();
+    else if (!copyFailed_) status(tx("Salvataggio automatico non riuscito: ") + err);
+    copyFailed_ = !good;
+}
+
+void MainWindow::offerRecovery() {
+    if (!recovery_) return;
+    const QList<Recovery::Found> all = recovery_->found();
+    if (all.isEmpty()) return;
+    const Recovery::Found f = all.first();
+    const QString name = f.original.isEmpty() ? tx("Senza titolo") : QFileInfo(f.original).completeBaseName();
+    QString text = QString(tx("Singularity si è chiuso senza salvare il progetto «%1».\nC'è una copia automatica del %2."))
+                       .arg(name, QLocale().toString(f.when, QLocale::ShortFormat));
+    if (all.size() > 1) text += "\n\n" + QString(tx("Altre copie da recuperare: %1. Saranno proposte ai prossimi avvii.")).arg(all.size() - 1);
+    QMessageBox box(QMessageBox::Question, tx("Recupero del progetto"), text, QMessageBox::NoButton, this);
+    box.setObjectName("recoveryBox");
+    box.setInformativeText(tx("Recuperandola, il file salvato resta com'è finché non salvi."));
+    QPushButton* yes = box.addButton(tx("Recupera"), QMessageBox::AcceptRole);
+    QPushButton* no = box.addButton(tx("Elimina la copia"), QMessageBox::DestructiveRole);
+    QPushButton* later = box.addButton(tx("Decidi dopo"), QMessageBox::RejectRole);
+    box.setDefaultButton(yes);
+    box.setEscapeButton(later);
+    box.exec();
+    if (box.clickedButton() == no) return Recovery::remove(f);
+    if (box.clickedButton() != yes || !maybeSave()) return;
+    const QString key = std::exchange(recentKey_, QString());  // the copy is no recent project
+    const bool opened = openFile(f.path);
+    recentKey_ = key;
+    if (!opened) return;
+    project_->filePath = f.original;
+    project_->setModified();
     updateTitle();
-    return true;
+    // the old copy goes only when this session has its own
+    QString err;
+    if (recovery_->write(*project_, &err)) {
+        copiedRevision_ = project_->revision();
+        Recovery::remove(f);
+    }
+    status(QString(tx("Recuperato «%1»: salvalo per conservarlo.")).arg(name));
 }
 
 void MainWindow::importData() {
@@ -914,6 +1106,7 @@ bool MainWindow::importFile(const QString& path) {
 }
 
 void MainWindow::closeEvent(QCloseEvent* e) {
-    if (maybeSave()) e->accept();
-    else e->ignore();
+    if (!maybeSave()) return e->ignore();
+    if (recovery_) recovery_->clear();
+    e->accept();
 }

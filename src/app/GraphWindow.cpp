@@ -5,6 +5,7 @@
 #include <QLabel>
 #include <QMdiSubWindow>
 #include <QMenu>
+#include <QMouseEvent>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <cmath>
@@ -36,14 +37,17 @@ GraphWindow::GraphWindow(Project* p, quint64 id, QWidget* parent) : QWidget(pare
     lay->addWidget(status_);
     connect(plot_, &PlotWidget::hover, status_, &QLabel::setText);
     connect(plot_, &PlotWidget::edited, this, [this] {
-        project_->setModified();
-        emit project_->graphDrawn(id_);
+        project_->graphEdited(id_);
     });
     connect(plot_, &PlotWidget::propertiesRequested, this, [this](int l) { properties(l); });
     connect(plot_, &PlotWidget::addSeriesRequested, this, [this](int l) { properties(l, true); });
     connect(plot_, &PlotWidget::exportRequested, this, &GraphWindow::exportImage);
     connect(plot_, &PlotWidget::axisRequested, this, &GraphWindow::axisStyle);
-    connect(plot_, &PlotWidget::legendRequested, this, [this](int layer) { LegendStyleDialog(plot_, layer, this).exec(); });
+    connect(plot_, &PlotWidget::legendRequested, this, [this](int layer) {
+        project_->holdGraph(id_);  // shown while choosing: a single step to undo
+        LegendStyleDialog(plot_, layer, this).exec();
+        project_->releaseGraph(id_);
+    });
     connect(plot_, &PlotWidget::resized, this, [this] {
         if (checking_) return;
         checking_ = true;
@@ -64,6 +68,27 @@ GraphWindow::GraphWindow(Project* p, quint64 id, QWidget* parent) : QWidget(pare
     });
     status_->setText(tx("Rotella: zoom (su un asse: solo quello) · trascina: sposta · Maiusc+trascina: zoom su un rettangolo · doppio clic: scala automatica (su un asse: i suoi caratteri)"));
     checkUnits();
+    plot_->installEventFilter(this);
+    p->trackGraph(id_);
+}
+
+GraphWindow::~GraphWindow() { endDrag(); }
+
+bool GraphWindow::eventFilter(QObject* o, QEvent* e) {
+    if (o == plot_ && e->type() == QEvent::MouseButtonPress && !dragging_ &&
+        static_cast<QMouseEvent*>(e)->button() == Qt::LeftButton) {
+        dragging_ = true;
+        project_->holdGraph(id_);
+    } else if (o == plot_ && dragging_ && (e->type() == QEvent::MouseButtonRelease || e->type() == QEvent::Hide)) {
+        QTimer::singleShot(0, this, &GraphWindow::endDrag);  // after the plot has done its part
+    }
+    return QWidget::eventFilter(o, e);
+}
+
+void GraphWindow::endDrag() {
+    if (!dragging_) return;
+    dragging_ = false;
+    project_->releaseGraph(id_);
 }
 
 void GraphWindow::checkUnits() {
@@ -97,7 +122,10 @@ void GraphWindow::exportImage() {
 }
 
 void GraphWindow::axisStyle(int layer, int axis) {
-    if (graph()) AxisStyleDialog(plot_, layer, axis, this).exec();
+    if (!graph()) return;
+    project_->holdGraph(id_);
+    AxisStyleDialog(plot_, layer, axis, this).exec();
+    project_->releaseGraph(id_);
 }
 
 void GraphWindow::fillMenu(QMenu& m) {
@@ -161,6 +189,7 @@ void GraphWindow::applySize() {
     pending_ = false;
     if (g->size.isEmpty()) {
         g->size = plot_->size();
+        project_->trackGraph(id_, true);
         return;
     }
     for (int k = 0; k < 2 && plot_->size() != g->size.toSize(); ++k) sub->resize(sub->size() + g->size.toSize() - plot_->size());
@@ -176,6 +205,5 @@ void GraphWindow::checkSize() {
     if (g->sizeMode != GraphSize::Custom) status_->setText(tx("Finestra ridimensionata: la dimensione del grafico ora è «Personalizzata»."));
     g->sizeMode = GraphSize::Custom;
     g->size = plot_->size();
-    project_->setModified();
-    emit project_->graphDrawn(id_);
+    project_->graphEdited(id_);
 }

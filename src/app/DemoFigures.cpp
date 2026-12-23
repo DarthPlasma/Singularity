@@ -7,6 +7,15 @@
 #include <QPushButton>
 #include <QDoubleSpinBox>
 #include <QFile>
+#include <QAbstractButton>
+#include <QDragEnterEvent>
+#include <QDropEvent>
+#include <QMessageBox>
+#include <QMimeData>
+#include <QProcess>
+#include <QSettings>
+#include <QTemporaryDir>
+#include <QWheelEvent>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QKeyEvent>
@@ -22,11 +31,13 @@
 #include <QTreeWidget>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 
 #include "app/Calculator.h"
 #include "app/Demo.h"
 #include "app/Dialogs.h"
 #include "app/GraphWindow.h"
+#include "app/Lang.h"
 #include "app/LayoutWindow.h"
 #include "app/MainWindow.h"
 #include "app/NoteWindow.h"
@@ -759,6 +770,163 @@ void figures(MainWindow& mw, const QString& dir) {
         }
         t->hide();
     }
+
+    {
+        Report r{"annulla nei grafici"};
+        sing::Worksheet* s = p->sheets.front().get();
+        GraphWindow* h = mw.plotColumns(s->id, {1}, SeriesStyle::Line);
+        settle();
+        const quint64 id = h->graphId();
+        auto now = [&] { return toJson(*h->graph()); };
+        const QJsonObject start = now();
+        r.check(!p->undoGraph(id), "nuovo: niente da annullare");
+        // a drag of four moves is one step
+        const QRectF in = h->plot()->axisRect(0, PlotWidget::X);
+        const QPointF mid(in.center().x(), in.top() - 60);
+        drag(h->plot(), mid, mid + QPointF(40, 20));
+        const QJsonObject moved = now();
+        r.check(moved != start, "trascinata");
+        // the wheel turned three times at once too
+        for (int k = 0; k < 3; ++k) {
+            QWheelEvent e(mid, h->plot()->mapToGlobal(mid), {}, {0, 120}, Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+            QApplication::sendEvent(h->plot(), &e);
+        }
+        settle();
+        const QJsonObject zoomed = now();
+        h->setSize(GraphSize::SingleColumn);
+        settle();
+        const QJsonObject small = now();
+        r.check(zoomed != moved && small != zoomed, "ingrandita e rimpicciolita");
+        p->rename(id, "Annullato");
+        auto same = [&](QJsonObject a) {
+            QJsonObject b = now();
+            a.remove("name");
+            b.remove("name");
+            return a == b;
+        };
+        auto undo = [&] { const bool ok = p->undoGraph(id); settle(); return ok; };
+        auto redo = [&] { const bool ok = p->redoGraph(id); settle(); return ok; };
+        r.check(undo() && same(zoomed), "dimensioni annullate");
+        r.check(QSizeF(h->plot()->size()) == h->graph()->size, "la finestra segue");
+        r.check(undo() && same(moved), "rotella annullata");
+        r.check(undo() && same(start), "trascinamento annullato");
+        r.check(!undo() && h->graph()->name == "Annullato", "il nome resta");
+        r.check(redo() && same(moved) && redo() && same(zoomed) && redo() && same(small) && !redo(), "ripetute");
+        undo();
+        // the dialog that shows while choosing: one step, none when cancelled
+        for (const bool ok : {false, true}) {
+            QTimer::singleShot(0, &mw, [ok] {
+                auto* d = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                if (!d) return;
+                for (double v : {9.0, 10.0, 11.0}) d->findChild<QDoubleSpinBox*>()->setValue(v);
+                ok ? d->accept() : d->reject();
+            });
+            h->axisStyle(0, 0);
+            settle();
+            if (!ok) r.check(same(zoomed) && redo() && same(small) && undo(), "finestra annullata: nessun passo");
+        }
+        r.check(!same(zoomed) && !redo() && undo() && same(zoomed), "caratteri: un passo solo");
+        mdi->setActiveSubWindow(qobject_cast<QMdiSubWindow*>(h->parentWidget()));
+        for (QAction* a : mw.findChildren<QAction*>())
+            if (a->shortcut() == QKeySequence(QKeySequence::Undo)) a->trigger();
+        settle();
+        r.check(same(moved), "dal menu Modifica");
+    }
+
+    {
+        Report r{"recupero e recenti"};
+        QTemporaryDir tmp;
+        const QString folder = tmp.filePath("recupero"), key = "recentTest";
+        QSettings().remove(key);
+        auto copies = [&] { return QDir(folder).entryList({"*.sgp"}, QDir::Files).size(); };
+        auto answer = [&](const QString& button) {
+            QTimer::singleShot(60, &mw, [button, &file, &r] {
+                auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+                r.check(box, "domanda");
+                if (!box) return;
+                if (button == "Recupera") box->grab().save(file("70-recupero.png"));
+                for (QAbstractButton* b : box->buttons())
+                    if (b->text() == tx(button.toUtf8().constData())) return b->click();
+                box->reject();
+            });
+        };
+        // saved: no copy left, and first of the recent ones
+        const QString mine = tmp.filePath("Prova & c.sgp");
+        QString err;
+        r.check(p->save(mine, &err), "salvato");
+        mw.startSession(folder, key);
+        mw.autosave();
+        r.check(copies() == 0, "senza modifiche nessuna copia");
+        mw.newNote();
+        settle();
+        mw.autosave();
+        r.check(copies() == 1 && Recovery(folder).found().isEmpty(), "copia di chi sta lavorando: non è da recuperare");
+        r.check(p->save(mine, &err) && copies() == 0, "salvando la copia sparisce");
+        const size_t sheets = p->sheets.size();
+        r.check(mw.openFile(mine) && mw.recentProjects() == QStringList{mine}, "fra i recenti");
+        settle();
+        // another Singularity dies
+        auto die = [&] {
+            QProcess other;
+            other.start(QCoreApplication::applicationFilePath(), {"--demo-crash", folder});
+            return other.waitForFinished(20000) && other.exitCode() == 9;
+        };
+        r.check(die() && die() && Recovery(folder).found().size() == 2, "due copie dopo due arresti");
+        answer("Decidi dopo");
+        mw.offerRecovery();
+        r.check(copies() == 2 && p->sheets.size() == sheets, "decidi dopo: tutto resta");
+        answer("Elimina la copia");
+        mw.offerRecovery();
+        r.check(copies() == 1, "eliminata");
+        answer("Recupera");
+        mw.offerRecovery();
+        settle();
+        r.check(p->sheets.size() == 1 && p->sheets[0]->name == "Persa" && p->sheets[0]->columns[0].data == std::vector<double>{1, 2, 3}, "recuperata");
+        r.check(p->isModified() && p->filePath == QDir(folder).filePath("mai-salvato.sgp"), "da salvare, con il suo nome");
+        r.check(copies() == 1 && Recovery(folder).found().isEmpty() && mw.recentProjects() == QStringList{mine}, "la copia ora è di questa sessione");
+        p->setModified(false);
+        r.check(copies() == 0 && QDir(folder).isEmpty(QDir::Files), "niente resta nella cartella");
+        // a broken file leaves the project of before
+        const QString broken = tmp.filePath("rotto.sgp");
+        if (QFile f(broken); f.open(QIODevice::WriteOnly)) f.write("{");
+        answer("OK");
+        r.check(!mw.openFile(broken) && p->sheets.size() == 1 && !p->isModified() && mdi->subWindowList().size() >= 1, "file rotto");
+        settle();
+        // dropped on the window
+        QMimeData m;
+        m.setUrls({QUrl::fromLocalFile(mine)});
+        QDragEnterEvent in(QPoint(50, 50), Qt::CopyAction, &m, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(&mw, &in);
+        QDropEvent drop(QPointF(50, 50), Qt::CopyAction, &m, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(&mw, &drop);
+        settle();
+        r.check(in.isAccepted() && drop.isAccepted() && p->filePath == mine && p->sheets.size() == sheets, "trascinato sulla finestra");
+        // gone: said, and out of the list
+        QFile::remove(mine);
+        QMenu* recent = nullptr;
+        for (QMenu* x : mw.findChildren<QMenu*>())
+            if (x->title() == tx("Progetti recenti")) recent = x;
+        r.check(recent && recent->actions().size() == 3 && recent->actions().front()->text().startsWith("Prova && c"), "nel menu");
+        if (recent) {
+            answer("OK");
+            recent->actions().front()->trigger();
+            settle();
+            settle();
+        }
+        r.check(mw.recentProjects().isEmpty(), "sparito: fuori dall'elenco");
+        QSettings().remove(key);
+    }
+}
+
+void crash(MainWindow& mw, const QString& folder) {
+    Project* p = mw.project();
+    p->clear();
+    sing::Worksheet* w = p->addSheet("Persa");
+    w->addColumn(ColumnRole::X).data = {1, 2, 3};
+    p->filePath = QDir(folder).filePath("mai-salvato.sgp");
+    mw.startSession(folder, "recentTest");
+    mw.autosave();
+    std::_Exit(9);
 }
 
 }  // namespace demo

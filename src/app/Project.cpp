@@ -2,6 +2,7 @@
 #include "app/Project.h"
 
 #include <QFile>
+#include <QSaveFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -373,6 +374,7 @@ void Project::removeSheet(quint64 id) {
 
 void Project::removeGraph(quint64 id) {
     graphs.erase(std::remove_if(graphs.begin(), graphs.end(), [id](auto& g) { return g->id == id; }), graphs.end());
+    graphHistory_.erase(id);
     for (const auto& l : layouts)
         if (l->items.removeIf([id](const LayoutItem& i) { return i.graph == id; })) emit layoutChanged(l->id);
     setModified();
@@ -525,8 +527,76 @@ bool Project::canRedo(quint64 id) const {
 
 void Project::notifyGraph(quint64 id) {
     setModified();
+    recordGraph(id, false);
     emit graphChanged(id);
 }
+
+void Project::graphEdited(quint64 id) {
+    setModified();
+    recordGraph(id, true);
+    emit graphDrawn(id);
+}
+
+namespace {
+bool sameLook(GraphSpec a, const GraphSpec& b) {
+    a.name = b.name;
+    return toJson(a) == toJson(b);
+}
+}  // namespace
+
+void Project::trackGraph(quint64 id, bool again) {
+    const GraphSpec* g = graph(id);
+    if (g && (again || !graphHistory_.count(id))) graphHistory_[id].now = *g;
+}
+
+void Project::recordGraph(quint64 id, bool byHand) {
+    auto it = graphHistory_.find(id);
+    const GraphSpec* g = graph(id);
+    if (it == graphHistory_.end() || !g || it->second.held > 0) return;
+    GraphHistory& h = it->second;
+    if (sameLook(*g, h.now)) return;
+    const bool same = byHand && h.merging && h.last.isValid() && h.last.elapsed() < 700;
+    if (!same) {
+        h.undo.push_back(h.now);
+        if (h.undo.size() > 100) h.undo.erase(h.undo.begin());
+    }
+    h.redo.clear();
+    h.now = *g;
+    h.merging = byHand;
+    h.last.start();
+}
+
+void Project::holdGraph(quint64 id) {
+    if (auto it = graphHistory_.find(id); it != graphHistory_.end()) ++it->second.held;
+}
+
+void Project::releaseGraph(quint64 id) {
+    auto it = graphHistory_.find(id);
+    if (it == graphHistory_.end() || it->second.held == 0) return;
+    if (--it->second.held == 0) recordGraph(id, false);
+}
+
+bool Project::stepGraph(quint64 id, bool back) {
+    auto it = graphHistory_.find(id);
+    GraphSpec* g = graph(id);
+    if (it == graphHistory_.end() || !g || it->second.held > 0) return false;
+    GraphHistory& h = it->second;
+    auto& from = back ? h.undo : h.redo;
+    if (from.empty()) return false;
+    (back ? h.redo : h.undo).push_back(*g);
+    const QString name = g->name;
+    *g = from.back();
+    g->name = name;
+    from.pop_back();
+    h.now = *g;
+    h.merging = false;
+    setModified();
+    emit graphChanged(id);
+    return true;
+}
+
+bool Project::undoGraph(quint64 id) { return stepGraph(id, true); }
+bool Project::redoGraph(quint64 id) { return stepGraph(id, false); }
 
 void Project::notifyLayout(quint64 id) {
     setModified();
@@ -534,6 +604,7 @@ void Project::notifyLayout(quint64 id) {
 }
 
 void Project::setModified(bool m) {
+    ++revision_;
     if (modified_ == m) return;
     modified_ = m;
     emit modifiedChanged(m);
@@ -768,12 +839,14 @@ bool Project::writeTo(const QString& path, QString* err) const {
     for (const auto& s : presets) pr.append(QJsonObject{{"id", QString::number(s->id)}, {"kind", s->kind}, {"name", s->name}, {"data", s->data}});
     for (const auto& n : notes) no.append(QJsonObject{{"id", QString::number(n->id)}, {"name", n->name}, {"text", n->text}});
     QJsonObject root{{"layouts", la}, {"presets", pr}, {"notes", no}, {"constants", sheetJson(*constants_)}, {"format", "singularity"}, {"version", 1}, {"sheets", sh}, {"graphs", gr}, {"analyses", an}, {"calibrations", cal}};
-    QFile f(path);
-    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+    // the file of before stays whole until the new one is complete
+    QSaveFile f(path);
+    f.setDirectWriteFallback(true);  // folders where no other file can be made
+    const QByteArray bytes = QJsonDocument(root).toJson(QJsonDocument::Compact);
+    if (!f.open(QIODevice::WriteOnly) || f.write(bytes) != bytes.size() || !f.commit()) {
         if (err) *err = tx("Impossibile scrivere ") + path;
         return false;
     }
-    f.write(QJsonDocument(root).toJson(QJsonDocument::Compact));
     return true;
 }
 
@@ -866,6 +939,7 @@ void Project::clear() {
     newConstants();
     undo_.clear();
     redo_.clear();
+    graphHistory_.clear();
     filePath.clear();
     setModified(false);
     emit structureChanged();

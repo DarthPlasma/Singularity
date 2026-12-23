@@ -1,6 +1,7 @@
 // Project: worksheets, graphs and analyses, undo per worksheet, .sgp JSON files.
 #pragma once
 
+#include <QElapsedTimer>
 #include <QJsonObject>
 #include <QObject>
 #include <QString>
@@ -99,10 +100,20 @@ public:
     bool canUndo(quint64 sheetId) const;
     bool canRedo(quint64 sheetId) const;
 
+    // Undo of a graph: its look, series, intervals, cursors and size, not its
+    // name. Every notifyGraph() is a step; graphEdited() too, but edits by hand
+    // that follow at once (wheel, window pulled) are a single one.
     void notifyGraph(quint64 id);
+    void graphEdited(quint64 id);
+    void trackGraph(quint64 id, bool again = false);  // from now on; again: what it is now is the start
+    void holdGraph(quint64 id);                       // until released everything is one step: a drag, a dialog
+    void releaseGraph(quint64 id);
+    bool undoGraph(quint64 id);
+    bool redoGraph(quint64 id);
     void notifyLayout(quint64 id);
     void setModified(bool m = true);
     bool isModified() const { return modified_; }
+    quint64 revision() const { return revision_; }  // grows at every change
 
     // Data of a series bound to columns (for PlotWidget).
     bool seriesData(const SeriesSpec& s, PlotWidget::Data& d) const;
@@ -129,6 +140,7 @@ signals:
 
 private:
     bool modified_ = false;
+    quint64 revision_ = 0;
     std::shared_ptr<sing::Worksheet> constants_;
     std::shared_ptr<sing::ConstantTable> table_ = std::make_shared<sing::ConstantTable>();
     void newConstants();
@@ -139,6 +151,16 @@ private:
     void columnsChanged();
     void constantsChanged();  // table read again, sheets that use it recalculated
     std::map<quint64, std::vector<sing::Worksheet>> undo_, redo_;
+    struct GraphHistory {
+        GraphSpec now;  // as it was at the last step
+        std::vector<GraphSpec> undo, redo;
+        int held = 0;
+        bool merging = false;  // the last step was an edit by hand, still going on
+        QElapsedTimer last;
+    };
+    std::map<quint64, GraphHistory> graphHistory_;
+    void recordGraph(quint64 id, bool byHand);
+    bool stepGraph(quint64 id, bool back);
 };
 
 QString qs(const std::string& s);

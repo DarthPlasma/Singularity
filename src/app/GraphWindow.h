@@ -12,6 +12,7 @@ class GraphWindow : public QWidget {
     Q_OBJECT
 public:
     GraphWindow(Project* p, quint64 graphId, QWidget* parent = nullptr);
+    ~GraphWindow() override;
     quint64 graphId() const { return id_; }
     GraphSpec* graph() const { return project_->graph(id_); }
     PlotWidget* plot() const { return plot_; }
@@ -27,7 +28,12 @@ public:
 signals:
     void layoutRequested(quint64 graph);
 
+protected:
+    bool eventFilter(QObject* o, QEvent* e) override;  // a drag is a single step to undo
+
 private:
+    bool dragging_ = false;
+    void endDrag();
     bool pending_ = false;   // a size to be given when the window is no longer maximized
     bool checking_ = false;  // checkSize() is about to run
     void checkSize();        // resized by hand: the size becomes a custom one

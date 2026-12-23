@@ -5,6 +5,7 @@
 #include <QImage>
 #include <QPainter>
 #include <QSvgRenderer>
+#include <QTimer>
 
 #include "app/Demo.h"
 #include "app/Lang.h"
@@ -20,7 +21,7 @@ public:
 protected:
     bool event(QEvent* e) override {
         if (e->type() == QEvent::FileOpen && main) {
-            main->openFile(static_cast<QFileOpenEvent*>(e)->file());
+            main->openAsking(static_cast<QFileOpenEvent*>(e)->file());
             return true;
         }
         return QApplication::event(e);
@@ -66,6 +67,10 @@ int main(int argc, char** argv) {
         demo::run(w, args[demoAt + 1], demoAt + 2 < args.size() ? args[demoAt + 2] : QString());
         return 0;
     }
+    // a program that dies without saving, for the check of the recovery
+    if (int at = args.indexOf("--demo-crash"); at > 0 && at + 1 < args.size()) demo::crash(w, args[at + 1]);
+    w.startSession(Recovery::defaultFolder(), "recentProjects");
     for (int i = 1; i < args.size(); ++i) w.openFile(args[i]);
+    QTimer::singleShot(0, &w, &MainWindow::offerRecovery);
     return app.exec();
 }
