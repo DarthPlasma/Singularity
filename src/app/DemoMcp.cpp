@@ -367,6 +367,13 @@ bool mcp(MainWindow& mw, const QString& dir) {
         check(g.ok && g.json["fogli"].toArray().size() == 2, "confronto tra modelli");
         g = c.call("fit_globale", {{"curve", of("V", "Doppio")}, {"formula", "a*p*0+b+0*x"}, {"iniziali", QJsonObject{{"a", 1}, {"b", 1}}}, {"fissi", QJsonArray{"a"}}, {"comuni", QJsonArray{"b"}}});
         check(g.ok && std::abs(found(g.json["risultati"].toArray(), "b (" + tx("comune") + ")") - 0.1) < 0.01, "fit globale");
+        QJsonArray wave;
+        for (int k = 0; k < 400; ++k) wave.append(3 + 0.5 * std::sin(2 * 3.14159265358979 * 50 * k / 1000.0));
+        c.call("crea_foglio", {{"nome", "Rete"}, {"colonne", QJsonArray{column("I", "mA", wave)}}});
+        g = c.call("spettro_fft", {{"foglio", "Rete"}, {"y", "I"}, {"passo_s", 0.001}});
+        check(g.ok && std::abs(found(g.json["risultati"].toArray(), tx("Frequenza %1").arg(1)) - 50) < 0.01 && std::abs(found(g.json["risultati"].toArray(), tx("Ampiezza %1").arg(1)) - 0.5) < 1e-6, "spettro");
+        g = c.call("filtra_segnale", {{"foglio", "Rete"}, {"colonne", QJsonArray{"I"}}, {"passo_s", 0.001}, {"filtro", "rete"}, {"larghezza", 20}});
+        check(g.ok && g.json["grafici"].toArray().size() == 1 && !c.call("filtra_segnale", {{"foglio", "Rete"}, {"colonne", QJsonArray{"I"}}, {"filtro", "rete"}}).ok, "filtro di rete");
         c.call("crea_foglio", {{"nome", "Prove ripetute"}, {"colonne", QJsonArray{column("A", "mA", QJsonArray{1, 2, 3, 2.5}), column("B", "mA", QJsonArray{5, 6, 7.2, 6.1}), column("C", "µA", QJsonArray{1100, 2100, 2900, 2400}), column("Vie", "", QJsonArray{1, 1, 2, 2}), column("Lato", "", QJsonArray{1, 2, 1, 2})}}});
         g = c.call("confronta_gruppi", {{"foglio", "Prove ripetute"}, {"colonne", QJsonArray{"A", "B", "C"}}});
         check(g.ok && g.json["fogli"].toArray().size() == 2 && found(g.json["risultati"].toArray(), "p") < 1e-3, "confronto tra gruppi");

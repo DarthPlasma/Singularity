@@ -14,6 +14,7 @@
 #include "app/EisWindow.h"
 #include "app/Electro.h"
 #include "app/Fits.h"
+#include "app/Signals.h"
 #include "app/Statistics.h"
 #include "app/GraphWindow.h"
 #include "app/ImpedanceGraph.h"
@@ -99,6 +100,10 @@ const QList<Tool>& tools() {
          R"J({"properties":{"curve":{"type":"array","items":{"type":"object","properties":{"foglio":{"type":"string"},"y":{"type":"string"},"valore":{"type":"number","description":"il numero p della curva"}},"required":["foglio","y"]}},"formula":{"type":"string","description":"in x, o il nome di un modello pronto"},"iniziali":{"type":"object","additionalProperties":{"type":"number"}},"comuni":{"type":"array","items":{"type":"string"}},"fissi":{"type":"array","items":{"type":"string"}},"peso_uguale":{"type":"boolean"}},"required":["curve","formula"]})J"},
         {"fit_su_curve", Effect::Change, "Lo stesso modello su più curve, ognuna con i suoi parametri: una tabella con una riga per curva e un grafico con i dati e i modelli. Modello: 'lineare', 'polinomio 3', un modello pronto (riferimento fit) o una formula in x.",
          R"J({"properties":{"curve":{"type":"array","items":{"type":"object","properties":{"foglio":{"type":"string"},"y":{"type":"string"},"valore":{"type":"number","description":"diventa la X della tabella: temperatura, concentrazione…"}},"required":["foglio","y"]}},"modello":{"type":"string"},"iniziali":{"type":"object","additionalProperties":{"type":"number"},"description":"senza, con un modello pronto: stimati su ogni curva"},"fissi":{"type":"array","items":{"type":"string"}},"dalla_precedente":{"type":"boolean","description":"ogni fit parte dal risultato del precedente"}},"required":["curve","modello"]})J"},
+        {"spettro_fft", Effect::Change, "Spettro di frequenza di un segnale (FFT): foglio con ampiezza, densità di potenza e fase, grafico, e le frequenze che spiccano.",
+         R"J({"properties":{"foglio":{"type":"string"},"y":{"type":"string"},"tempo":{"type":"string","description":"colonna del tempo, o altra X crescente; senza: passo_s"},"passo_s":{"type":"number","description":"secondi tra un punto e l'altro, se non c'è la colonna"},"finestra":{"type":"string","enum":["nessuna","hann","hamming","blackman","flattop"]},"togli":{"type":"string","enum":["niente","media","retta"]},"tratti":{"type":"integer","description":"media su più tratti (Welch), 1 se manca"},"densita":{"type":"boolean","description":"nel grafico la densità di potenza su assi logaritmici"}},"required":["foglio","y"]})J"},
+        {"filtra_segnale", Effect::Change, "Filtro di frequenza senza ritardo (Butterworth avanti e indietro, o taglio della rete elettrica e dei suoi multipli): aggiunge accanto a ogni segnale la colonna filtrata.",
+         R"J({"properties":{"foglio":{"type":"string"},"colonne":{"type":"array","items":{"type":"string"}},"tempo":{"type":"string"},"passo_s":{"type":"number"},"filtro":{"type":"string","enum":["passa_basso","passa_alto","passa_banda","elimina_banda","rete"]},"frequenza":{"type":"number","description":"Hz; di taglio, inizio della banda, o della rete (50 se manca)"},"frequenza_fine":{"type":"number","description":"fine della banda"},"ordine":{"type":"integer","description":"4 se manca"},"larghezza":{"type":"number","description":"del taglio di rete, Hz, 5 se manca"},"multipli":{"type":"integer","description":"di rete, 5 se manca"},"grafico":{"type":"boolean"}},"required":["foglio","colonne","filtro"]})J"},
         {"confronta_gruppi", Effect::Change, "Confronta due o più gruppi: ANOVA a una via, ANOVA di Welch o Kruskal-Wallis, con i confronti a coppie (Tukey, Bonferroni, Holm; Games-Howell per Welch, Dunn per Kruskal-Wallis). Crea un foglio con i gruppi, uno con le coppie e un grafico.",
          R"J({"properties":{"foglio":{"type":"string"},"colonne":{"type":"array","items":{"type":"string"},"description":"una per gruppo"},"valori":{"type":"string","description":"in alternativa a colonne, con gruppo"},"gruppo":{"type":"string","description":"la colonna che dice il gruppo di ogni riga"},"test":{"type":"string","enum":["anova","welch","kruskal"]},"coppie":{"type":"string","enum":["tukey","bonferroni","holm","nessuna"],"description":"per welch e kruskal conta solo nessuna"},"alfa":{"type":"number","description":"0.05 se manca"}},"required":["foglio"]})J"},
         {"anova_due_vie", Effect::Change, "ANOVA a due vie, una riga per misura: effetto di due fattori e della loro interazione (somme dei quadrati di tipo III), con il grafico delle medie.",
@@ -187,6 +192,8 @@ QString title(const QString& name) {
         {"randles_sevcik", tx("Analisi di Randles-Ševčík")},
         {"confronta_modelli", tx("Confrontare modelli")},
         {"fit_globale", tx("Fare un fit globale")},
+        {"spettro_fft", tx("Calcolare uno spettro (FFT)")},
+        {"filtra_segnale", tx("Filtrare un segnale")},
         {"confronta_gruppi", tx("Confrontare dei gruppi")},
         {"anova_due_vie", tx("Fare un'ANOVA a due vie")},
         {"test_non_parametrico", tx("Fare un test non parametrico")},
@@ -1290,6 +1297,35 @@ Reply Runner::run(const QString& name) {
         for (const QString& n : list("colonne")) o << column(w, n);
         return o;
     };
+    if (name == "spettro_fft" || name == "filtra_segnale") {
+        const Worksheet& w = *sheet(text("foglio"), name == "filtra_segnale");
+        analysis::SignalOf s;
+        s.sheet = w.id;
+        s.x = optional(w, "tempo");
+        if (s.x < 0 && !a_.contains("passo_s")) refuse("Indica la colonna del tempo o passo_s.");
+        s.step = real("passo_s", 1);
+        if (name == "spettro_fft") {
+            s.y = {column(w, text("y"))};
+            analysis::SpectrumChoices c;
+            if (a_.contains("finestra")) c.options.window = static_cast<sing::dsp::Window>(std::max<qsizetype>(0, QStringList{"nessuna", "hann", "hamming", "blackman", "flattop"}.indexOf(text("finestra"))));
+            if (a_.contains("togli")) c.options.detrend = static_cast<sing::dsp::Detrend>(std::max<qsizetype>(0, QStringList{"niente", "media", "retta"}.indexOf(text("togli"))));
+            c.options.segments = std::clamp(a_["tratti"].toInt(1), 1, 200);
+            c.density = a_["densita"].toBool();
+            return done(analysis::spectrumOf(mw_, s, c));
+        }
+        s.y = columnsOf(w);
+        const auto kind = QStringList{"passa_basso", "passa_alto", "passa_banda", "elimina_banda", "rete"}.indexOf(text("filtro"));
+        if (kind < 0) refuse("Filtro sconosciuto.");
+        analysis::FilterChoices c;
+        c.kind = static_cast<analysis::FilterChoices::Kind>(kind);
+        c.f1 = real("frequenza", c.kind == analysis::FilterChoices::Mains ? 50 : 0);
+        c.f2 = real("frequenza_fine", 0);
+        c.order = a_["ordine"].toInt(4);
+        c.width = real("larghezza", 5);
+        c.harmonics = std::clamp(a_["multipli"].toInt(5), 1, 50);
+        c.graph = a_["grafico"].toBool(true);
+        return done(analysis::filterSignal(mw_, s, c));
+    }
     const double alpha = std::clamp(real("alfa", 0.05), 1e-6, 0.5);
     if (name == "confronta_gruppi") {
         const Worksheet& w = *sheet(text("foglio"));

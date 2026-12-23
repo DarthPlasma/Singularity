@@ -4,6 +4,7 @@
 #include "app/Electro.h"
 #include "app/Fits.h"
 #include "app/Results.h"
+#include "app/Signals.h"
 #include "app/Statistics.h"
 
 #include <QCheckBox>
@@ -852,6 +853,9 @@ void buildMenus(MainWindow& mw, QMenuBar* bar) {
     sig->addAction(tx("Media mobile…"), m, [m] { formulaColumn(*m, "smooth"); });
     sig->addAction(tx("Savitzky-Golay…"), m, [m] { savgol(*m); });
     sig->addAction(tx("Normalizza al massimo"), m, [m] { formulaColumn(*m, "norm"); });
+    sig->addSeparator();
+    sig->addAction(tx("Spettro di frequenza (FFT)…"), m, [m] { spectrumAsking(*m); });
+    sig->addAction(tx("Filtro: passa-basso, passa-alto, 50 Hz…"), m, [m] { filterAsking(*m); });
     an->addAction(tx("Picchi (XRD, Raman, UV-Vis)…"), m, [m] { openPeaks(*m); });
     an->addSeparator();
     QMenu* el = an->addMenu(tx("Elettrochimica"));
@@ -901,6 +905,8 @@ void run(MainWindow& mw, const char* action) {
     else if (a == "series") seriesFitAsking(mw);
     else if (a == "tafels") seriesTafelAsking(mw);
     else if (a == "bvs") seriesButlerAsking(mw);
+    else if (a == "fft") spectrumAsking(mw);
+    else if (a == "filter") filterAsking(mw);
     else if (a == "groups") compareGroupsAsking(mw);
     else if (a == "twoway") twoFactorsAsking(mw);
     else if (a == "ranks") rankTestAsking(mw);

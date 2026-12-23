@@ -38,6 +38,7 @@ add_library(singcore STATIC
   src/volt/volt.cpp
   src/chrom/chrom.cpp
   src/peaks/peaks.cpp
+  src/dsp/dsp.cpp
   src/stats/stats.cpp
   src/stats/tests.cpp src/electro/kinetics.cpp src/electro/battery.cpp src/electro/methods.cpp
 )

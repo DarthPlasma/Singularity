@@ -588,6 +588,41 @@ Nella formula **p** è il numero scritto accanto a ogni curva, come una temperat
 
 *Analisi → Segnale* offre derivata, integrale cumulativo, media mobile, Savitzky-Golay e normalizzazione. Derivata, integrale, media mobile e normalizzazione aggiungono colonne con una formula, che si aggiornano con i dati.
 
+### Spettro di frequenza (FFT)
+
+Mostra quali oscillazioni ci sono in un segnale misurato nel tempo, per esempio il disturbo della rete elettrica a 50 Hz. Scegli la colonna del segnale e quella del tempo; se il tempo non c'è, scrivi ogni quanti secondi è stato preso un punto. L'anteprima si aggiorna mentre cambi le scelte.
+
+- Il foglio dei risultati contiene frequenza, **ampiezza** di ogni oscillazione, **densità spettrale di potenza** e fase. Nei *Risultati* ci sono le cinque frequenze che spiccano di più.
+- La **finestra** riduce le sbavature intorno ai picchi. *Hann* va bene quasi sempre; *Flat-top* dà le ampiezze più esatte, con picchi più larghi.
+- **Media su tratti** divide il segnale in pezzi e fa la media dei loro spettri: il fondo diventa più liscio, ma le frequenze vicine si distinguono meno.
+- Si vedono solo le frequenze fino alla **metà di quella di campionamento**: con un punto ogni 10 ms, fino a 50 Hz. Quelle più alte compaiono in un posto sbagliato.
+
+Se la X non è un tempo, come una lunghezza d'onda, le frequenze sono nell'inverso della sua unità.
+
+### Filtri
+
+![Il disturbo di rete, prima e dopo il filtro, nel tempo e nello spettro.](filtro)
+
+| Filtro | Che cosa toglie |
+|---|---|
+| passa-basso | il rumore veloce, sopra la frequenza di taglio |
+| passa-alto | la deriva lenta, sotto la frequenza di taglio |
+| passa-banda | tutto quello che sta fuori da una fascia |
+| elimina-banda | tutto quello che sta in una fascia |
+| rete elettrica | 50 Hz (o 60) e i suoi multipli, lasciando il resto |
+
+Il segnale filtrato va in una colonna nuova accanto a quella di partenza, che non cambia. Se hai selezionato più colonne si filtrano insieme.
+
+- I filtri passano sul segnale avanti e indietro, quindi **non lo spostano nel tempo**. Per questo alla frequenza di taglio l'ampiezza si dimezza.
+- Un **ordine** più alto separa meglio, ma può creare piccole onde vicino ai salti.
+- Agli **estremi** del segnale il risultato è meno sicuro. Il tratto è più lungo quanto più bassa è la frequenza di taglio, o più stretto il taglio della rete.
+- Celle vuote e punti esclusi restano vuoti. Se il passo non è costante, i punti si interpolano per il calcolo e un avviso lo dice.
+- La colonna filtrata contiene numeri, non una formula: se cambi i dati, rifai il filtro.
+
+> In una voltammetria ciclica la X è il potenziale, che va avanti e indietro: scegli la colonna del tempo, oppure «nessuna» e scrivi il passo.
+
+> Se il campionamento è troppo lento per vedere i 50 Hz, il disturbo non si può togliere con il filtro di rete: compare a un'altra frequenza, che il programma ti dice.
+
 ## Picchi: XRD, Raman, UV-Vis
 
 *Analisi → Picchi (XRD, Raman, UV-Vis)…* toglie la linea di base, cerca i picchi e li fitta tutti insieme, anche sovrapposti. La tecnica si riconosce dall'unità di X (gradi, cm⁻¹, nm) e si può cambiare.

@@ -29,6 +29,7 @@
 #include "eis/eisfit.h"
 #include "stats/stats.h"
 #include "stats/tests.h"
+#include "dsp/dsp.h"
 #include "volt/volt.h"
 
 using namespace sing;
@@ -718,6 +719,193 @@ void testMoreTests() {
     const auto pc = st::pca(m, true);
     const auto back = pc.scores * pc.loadings.transposed();
     NEAR(back(3, 1) * pc.scale[1] + pc.mean[1], m(3, 1), 1e-10);
+}
+
+// Against SciPy 1.17 (butter, sosfiltfilt, iirnotch, periodogram, welch).
+void testSignals() {
+    namespace dsp = sing::dsp;
+    const std::vector<double> y = {2.041,1.835,2.825,0.618,-2.445,-4.265,-5.671,-3.534,-2.069,1.783,0.335,-2.626,-4.478,-4.489,-3.157,-1.238,-0.27,-2.215,-3.865,-5.6,-4.876,-0.926,1.909,1.846,-0.077,-2.141,-1.706,-1.234,0.944,4.214,3.727,1.663,-0.057,-0.939,-0.065,3.043,2.461,3.838,1.074,-3.193,-4.343,-2.818,-0.81,0.337,0.675,-1.213,-2.401,-3.044,-1.983,1.595,3.59,2.933,1.651,-0.356,-1.923,-1.798,0.912,0.595,1.51,0.104,-4.118,-5.371,-5.386,-2.135,-2.017,-2.75,-3.967,-5.388,-8.822,-8.33,-5.496,-3.978,-2.25,-5.397,-7.612,-9.898,-7.462,-4.965,-3.236,-4.861,-5.164,-6.973,-7.418,-5.21,-2.331,-0.895,-1.646,-4.459,-5.642,-8.262,-7.748,-5.529,-3.257,-2.676,-5.965,-10.238,-11.363,-9.0,-5.693,-3.457,-3.812,-5.587,-8.363,-8.626,-8.232,-5.539,-3.657,-3.196,-5.065,-5.037,-4.579,-1.854,-1.327,0.297,-0.438,-2.025,-6.814,-6.64,-4.307,-3.034};
+    const double rate = 50;
+    {
+        std::vector<std::complex<double>> a(y.begin(), y.begin() + 15);
+        dsp::fft(a);
+        NEAR(a[1].real(), 9.648136895999624, 1e-10);
+        NEAR(a[1].imag(), -3.8227242908332872, 1e-10);
+        NEAR(a[7].real(), 2.892830685653199, 1e-10);
+        NEAR(a[7].imag(), -2.572351623718023, 1e-10);
+        dsp::fft(a, true);
+        NEAR(a[4].real(), y[4], 1e-12);
+    }
+    {
+        const auto p = dsp::spectrum(y, rate, {dsp::Window::Rectangular, dsp::Detrend::Mean, 1});
+    NEAR(    p.density[17], 8.426884002582778, 1e-08);
+    NEAR(    p.density[60], 0.0003705134999999996, 1e-08);
+    NEAR(    p.amplitude[17], 2.6499817613496224, 1e-08);
+    }
+    {
+        const auto p = dsp::spectrum(y, rate, {dsp::Window::Hann, dsp::Detrend::Mean, 1});
+    NEAR(    p.density[17], 6.02685772852219, 1e-08);
+    NEAR(    p.density[60], 0.0012541400722183573, 1e-08);
+    NEAR(    p.amplitude[17], 2.7447353534817767, 1e-08);
+    }
+    {
+        const auto p = dsp::spectrum(y, rate, {dsp::Window::Hamming, dsp::Detrend::Mean, 1});
+    NEAR(    p.density[17], 6.565180497730437, 1e-08);
+    NEAR(    p.density[60], 0.0008530162470633633, 1e-08);
+    NEAR(    p.amplitude[17], 2.7305672930297913, 1e-08);
+    }
+    {
+        const auto p = dsp::spectrum(y, rate, {dsp::Window::Blackman, dsp::Detrend::Mean, 1});
+    NEAR(    p.density[17], 5.21459034945328, 1e-08);
+    NEAR(    p.density[60], 0.0015280267341517997, 1e-08);
+    NEAR(    p.amplitude[17], 2.7392718490259353, 1e-08);
+    }
+    {
+        const auto p = dsp::spectrum(y, rate, {dsp::Window::FlatTop, dsp::Detrend::Mean, 1});
+    NEAR(    p.density[17], 2.287847443469728, 1e-08);
+    NEAR(    p.density[60], 0.000661396803091432, 1e-08);
+    NEAR(    p.amplitude[17], 2.6810676816078147, 1e-08);
+    }
+    {
+        const auto p = dsp::spectrum(y, rate, {dsp::Window::Hann, dsp::Detrend::Line, 5});
+    NEAR(    p.density[7], 0.3047824724894131, 1e-08);
+    NEAR(    p.f[7], 8.75, 1e-08);
+        CHECK(p.phase.empty() && p.f.size() == 21);
+    }
+    {
+        const auto f = dsp::butterworth(dsp::Pass::Low, 4, 5, 0, rate);
+        const auto r = dsp::filtered(f, y, 40);
+    NEAR(    r[0], 2.0410335642386226, 1e-07);
+    NEAR(    r[57], -0.5425003888989707, 1e-07);
+    NEAR(    r[119], -3.0338760139492953, 1e-07);
+    NEAR(    dsp::gain(f, 7, rate), 0.04913333714179265, 1e-07);
+    }
+    {
+        const auto f = dsp::butterworth(dsp::Pass::Low, 3, 0.7, 0, rate);
+        const auto r = dsp::filtered(f, y, 40);
+    NEAR(    r[0], 1.8202070788095812, 1e-07);
+    NEAR(    r[57], -2.0537238249364393, 1e-07);
+    NEAR(    r[119], -3.096892486108741, 1e-07);
+    }
+    {
+        const auto f = dsp::butterworth(dsp::Pass::Low, 1, 10, 0, rate);
+        const auto r = dsp::filtered(f, y, 40);
+    NEAR(    r[0], 2.0409999999999995, 1e-07);
+    NEAR(    r[57], 0.7322681690355173, 1e-07);
+    NEAR(    r[119], -3.0339999999999994, 1e-07);
+    NEAR(    dsp::gain(f, 7, rate), 0.7044811383023659, 1e-07);
+    }
+    {
+        const auto f = dsp::butterworth(dsp::Pass::High, 5, 8, 0, rate);
+        const auto r = dsp::filtered(f, y, 40);
+    NEAR(    r[0], 1.4656399155654753e-05, 1e-07);
+    NEAR(    r[57], -0.5853341479959919, 1e-07);
+    NEAR(    r[119], -2.997588855757627e-05, 1e-07);
+    NEAR(    dsp::gain(f, 7, rate), 0.174308400738697, 1e-07);
+    }
+    {
+        const auto f = dsp::butterworth(dsp::Pass::High, 2, 0.5, 0, rate);
+        const auto r = dsp::filtered(f, y, 40);
+    NEAR(    r[0], -0.07668652809680537, 1e-07);
+    NEAR(    r[57], 3.22592902555712, 1e-07);
+    NEAR(    r[119], -0.031838849112227265, 1e-07);
+    NEAR(    dsp::gain(f, 7, rate), 0.9999801076240634, 1e-07);
+    }
+    {
+        const auto f = dsp::butterworth(dsp::Pass::Band, 3, 4, 9, rate);
+        const auto r = dsp::filtered(f, y, 40);
+    NEAR(    r[0], -0.0013858870342269292, 1e-07);
+    NEAR(    r[57], 2.1382645391811033, 1e-07);
+    NEAR(    r[119], 0.0020513554352975527, 1e-07);
+    NEAR(    dsp::gain(f, 7, rate), 0.9987348550358734, 1e-07);
+    }
+    {
+        const auto f = dsp::butterworth(dsp::Pass::Band, 1, 1, 20, rate);
+        const auto r = dsp::filtered(f, y, 40);
+    NEAR(    r[0], -0.008682050520171389, 1e-07);
+    NEAR(    r[57], 2.583362006991011, 1e-07);
+    NEAR(    r[119], 0.002072739420578395, 1e-07);
+    NEAR(    dsp::gain(f, 7, rate), 0.9996161555656925, 1e-07);
+    }
+    {
+        const auto f = dsp::butterworth(dsp::Pass::Stop, 2, 6, 8, rate);
+        const auto r = dsp::filtered(f, y, 40);
+    NEAR(    r[0], 2.076982720395416, 1e-07);
+    NEAR(    r[57], -1.7628035126686121, 1e-07);
+    NEAR(    r[119], -3.0435140595007835, 1e-07);
+    NEAR(    dsp::gain(f, 7, rate), 7.338336409106711e-06, 1e-07);
+    }
+    {
+        const auto f = dsp::butterworth(dsp::Pass::Stop, 3, 1, 20, rate);
+        const auto r = dsp::filtered(f, y, 40);
+    NEAR(    r[0], 1.9961394347820396, 1e-07);
+    NEAR(    r[57], -1.9293836440338084, 1e-07);
+    NEAR(    r[119], -3.0019019099324273, 1e-07);
+    }
+    {
+        const auto f = dsp::butterworth(dsp::Pass::Low, 8, 12, 0, rate);
+        const auto r = dsp::filtered(f, y, 40);
+    NEAR(    r[0], 2.0410250014236024, 1e-07);
+    NEAR(    r[57], 1.4428568812027127, 1e-07);
+    NEAR(    r[119], -3.0339741293589824, 1e-07);
+    NEAR(    dsp::gain(f, 7, rate), 0.9999841953654083, 1e-07);
+    }
+    {
+        const auto r = dsp::filtered(dsp::notch(12.5, 2, rate), y, 40);
+    NEAR(    r[0], 2.041706804641537, 1e-07);
+    NEAR(    r[57], 0.7676740458292306, 1e-07);
+    NEAR(    r[119], -3.032970370844938, 1e-07);
+    }
+    // a sine is found with its amplitude and phase, and points that are not even
+    std::vector<double> t, v, holes;
+    for (int i = 0; i < 1000; ++i) {
+        t.push_back(i * 1e-3);
+        v.push_back(2 + 0.5 * std::cos(2 * 3.14159265358979 * 50 * t.back() + 1));
+        holes.push_back(i % 97 == 5 ? NAN : v.back());
+    }
+    auto s = dsp::sampled(t, v);
+    CHECK(!s.resampled);
+    NEAR(s.rate(), 1000, 1e-9);
+    auto p = dsp::spectrum(s.y, s.rate(), {dsp::Window::Hann, dsp::Detrend::Mean, 1});
+    auto peak = dsp::tones(p, 5);
+    CHECK(peak.size() == 1);
+    NEAR(peak[0].f, 50, 1e-9);
+    NEAR(peak[0].amplitude, 0.5, 1e-9);
+    NEAR(p.phase[50], 180 / 3.14159265358979, 1e-6);
+    s = dsp::sampled(t, holes);
+    CHECK(s.resampled && s.y.size() == 1000);
+    NEAR(s.at(0.0055), (s.y[5] + s.y[6]) / 2, 1e-9);
+    std::vector<double> back(t.rbegin(), t.rend()), vb(v.rbegin(), v.rend());
+    CHECK(dsp::sampled(back, vb).y == v);
+    // the mains go, the level stays, ends included
+    const auto clean = dsp::filtered(dsp::mains(50, 10, 5, 1000), v);
+    double worst = 0;
+    for (size_t i = 200; i < 800; ++i) worst = std::max(worst, std::fabs(clean[i] - 2));
+    CHECK(worst < 0.01);
+    CHECK(dsp::mains(50, 2, 20, 1000).size() == 9);
+    NEAR(dsp::aliasOf(50, 40), 10, 1e-12);
+    NEAR(dsp::aliasOf(50, 1000), 50, 1e-12);
+    // a straight line passes unchanged through a low-pass, up to its ends
+    std::vector<double> line;
+    for (int i = 0; i < 300; ++i) line.push_back(3 + 0.1 * i);
+    const auto same = dsp::filtered(dsp::butterworth(dsp::Pass::Low, 4, 2, 0, 100), line);
+    NEAR(same.front(), line.front(), 1e-3);
+    NEAR(same.back(), line.back(), 1e-3);
+    NEAR(same[150], line[150], 1e-6);
+    auto refused = [](auto f) {
+        try {
+            f();
+        } catch (const std::invalid_argument&) {
+            return true;
+        }
+        return false;
+    };
+    CHECK(refused([] { dsp::butterworth(dsp::Pass::Low, 4, 60, 0, 100); }));
+    CHECK(refused([] { dsp::butterworth(dsp::Pass::Band, 4, 20, 10, 100); }));
+    CHECK(refused([] { dsp::notch(50, 2, 80); }));
+    CHECK(refused([] { dsp::sampled({1, 2, 3, 4, 5, 4, 3, 2, 1}, {1, 2, 3, 4, 5, 4, 3, 2, 1}); }));
+    CHECK(refused([] { dsp::sampled({1, 2, 3}, {1, 2, 3}); }));
+    CHECK(refused([] { dsp::sampled({0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 1e6}, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10}); }));
 }
 
 void testLocale() {
@@ -2161,6 +2349,8 @@ int main() {
     std::printf("Statistica\n");
     testStats();
     testMoreTests();
+    std::printf("Segnali\n");
+    testSignals();
     std::printf("Funzioni standard nelle formule\n");
     testMoreFunctions();
     testCells();

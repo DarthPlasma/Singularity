@@ -21,6 +21,7 @@ Analisi, calcolo e grafici per dati di laboratorio, in fogli a colonne che conos
 - **Cromatografia:** GC e LC, picchi sovrapposti, tarature con rette pesate, LOD e LOQ, standard interno; concentrazioni, frazioni molari e volumi.
 - **Report in PDF:** grafici, tabelle, risultati e note scelti dal progetto, in pagine con figure e tabelle numerate.
 - **Statistica e fit:** test t, ANOVA a una e due vie con confronti a coppie, test non parametrici e di normalità, componenti principali (PCA), correlazione, istogrammi, regressioni e funzioni scritte da te, bande di confidenza, confronto tra modelli, lo stesso fit su più curve e fit globale.
+- **Segnali:** spettro di frequenza (FFT), filtri passa-basso, passa-alto e di banda senza ritardo, taglio dei 50 Hz di rete, Savitzky-Golay.
 - **Strumenti:** calcolatrice scientifica con unità, tavola periodica e masse molari da formula.
 - **Claude nel progetto (MCP):** Claude può leggere e modificare il progetto aperto, con tre livelli di consenso. È spento finché non lo attivi.
 

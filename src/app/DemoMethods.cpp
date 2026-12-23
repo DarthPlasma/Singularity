@@ -6,6 +6,7 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
+#include <QEventLoop>
 #include <QMdiArea>
 #include <QMessageBox>
 #include <QPushButton>
@@ -24,6 +25,7 @@
 #include "app/GraphWindow.h"
 #include "app/Lang.h"
 #include "app/MainWindow.h"
+#include "app/Signals.h"
 #include "app/Statistics.h"
 #include "app/WorksheetWindow.h"
 
@@ -70,7 +72,7 @@ bool methods(MainWindow& mw, const QString& dir) {
         t.start(60);
         analysis::run(mw, action);
         t.stop();
-        const bool ok = seen && !refused && (p->sheets.size() > before || !std::strcmp(action, "ohmic") || !std::strcmp(action, "ranks"));
+        const bool ok = seen && !refused && (p->sheets.size() > before || !std::strcmp(action, "ohmic") || !std::strcmp(action, "ranks") || !std::strcmp(action, "filter"));
         check(ok, (std::string("finestra ") + action).c_str());
         return ok;
     };
@@ -540,6 +542,64 @@ bool methods(MainWindow& mw, const QString& dir) {
     picture(d.graphs[1], "pca-pesi");
     mw.openSheet(w->id);
     window("pca", "pca");
+
+    // ---- a current that decays, with the mains and its third harmonic on it
+    fresh();
+    w = p->addSheet("Cronoamperometria");
+    {
+        std::vector<double> t, clean, dirty;
+        for (int k = 0; k < 4000; ++k) {
+            t.push_back(k * 0.5);  // ms
+            clean.push_back(2 + 3 * std::exp(-t.back() / 400));
+            dirty.push_back(clean.back() + 0.4 * std::sin(2 * 3.14159265358979 * 0.05 * t.back() + 0.4) + 0.12 * std::sin(2 * 3.14159265358979 * 0.15 * t.back()) + 0.05 * noise(random));
+        }
+        column(w, ColumnRole::X, "Tempo", "ms", t);
+        column(w, ColumnRole::Y, "Corrente", "mA", dirty);
+        w->recalc();
+        analysis::SignalOf s;
+        s.sheet = w->id, s.y = {1}, s.x = 0;
+        d = analysis::spectrumOf(mw, s, {});
+        check(near(value(d, tx("Frequenza %1").arg(1)), 50, 1e-3) && near(value(d, tx("Ampiezza %1").arg(1)), 0.4, 0.02) && near(value(d, tx("Frequenza %1").arg(2)), 150, 1e-3) && near(value(d, tx("Ampiezza %1").arg(2)), 0.12, 0.06),
+              "spettro");
+        picture(d.graphs[0], "spettro");
+        analysis::SpectrumChoices welch;
+        welch.options.segments = 8, welch.density = true;
+        d = analysis::spectrumOf(mw, s, welch);
+        picture(d.graphs[0], "spettro-densita");
+        check(p->sheet(d.sheets[0])->columns.size() == 3 && p->sheet(d.sheets[0])->columns[2].unit == "mA^2/Hz", "densita' spettrale");
+        auto away = [&](int c) {  // from the clean one, without the first and last tenth of a second
+            double worst = 0;
+            for (size_t k = 400; k < 3600; ++k) worst = std::max(worst, std::fabs(w->columns[static_cast<size_t>(c)].data[k] - clean[k]));
+            return worst;
+        };
+        analysis::FilterChoices f;
+        f.kind = analysis::FilterChoices::Mains, f.f1 = 50;
+        d = analysis::filterSignal(mw, s, f);
+        check(w->columns.size() == 3 && away(2) < 0.25 && away(1) > 0.45 && near(value(d, tx("Scarto tolto a %1").arg("Corrente")), 0.297, 0.05), "filtro di rete");
+        f.kind = analysis::FilterChoices::Low, f.f1 = 10;
+        d = analysis::filterSignal(mw, s, f);
+        check(away(2) < 0.03, "passa-basso");
+        picture(d.graphs[0], "filtro");
+        // left out points and a gap in the time: the rest of the rows as before
+        w->columns[1].masked = {100};
+        w->columns[1].data[200] = NAN;
+        d = analysis::filterSignal(mw, s, f);
+        check(std::isnan(w->columns[2].data[200]) && std::isnan(w->columns[2].data[100]) && away(2) < 0.04 && !d.notes.isEmpty(), "filtro con buchi");
+        w->columns[1].masked.clear();
+        w->columns[1].data[200] = dirty[200];
+    }
+    mw.openSheet(w->id);
+    window("fft", "spettro");
+    mw.openSheet(w->id);
+    window("filter", "filtro");
+    mw.openSheet(w->id);
+    window("filter", "filtro-rete", [&](QDialog* q) {
+        for (auto* b : q->findChildren<QComboBox*>())
+            if (b->count() == 5 && b->itemText(4).contains("50 Hz")) b->setCurrentIndex(4);
+        QEventLoop wait;
+        QTimer::singleShot(250, &wait, &QEventLoop::quit);
+        wait.exec();
+    });
     fresh();
     return bad == 0;
 }
