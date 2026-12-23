@@ -49,6 +49,8 @@ def strip_comments(src):
             i = src.find('\n', i); i = n if i < 0 else i; continue
         if src.startswith('/*', i):
             i = src.find('*/', i) + 2; continue
+        if m := re.compile(r'R"(\w*)\(').match(src, i):  # as it is: nothing in it is a text
+            i = src.find(')' + m[1] + '"', i) + len(m[1]) + 2; continue
         if src[i] == "'":
             j = i + 1
             while src[j] != "'":
@@ -67,7 +69,7 @@ def texts():
     found = {}
     for d in ('src/app', 'src/core', 'src/eis', 'src/volt', 'src/chrom', 'src/stats', 'src/electro'):
         for f in sorted(os.listdir(os.path.join(ROOT, d))):
-            if not f.endswith(('.cpp', '.h')) or f in ('Demo.cpp', 'DemoMcp.cpp', 'DemoMethods.cpp', 'Examples.cpp', 'Report.cpp'):
+            if not f.endswith(('.cpp', '.h')) or f in ('Demo.cpp', 'DemoMcp.cpp', 'DemoMethods.cpp', 'DemoGraphs.cpp', 'Examples.cpp', 'Report.cpp'):
                 continue
             path = os.path.join(d, f)
             src = strip_comments(open(os.path.join(ROOT, path), encoding='utf-8').read())

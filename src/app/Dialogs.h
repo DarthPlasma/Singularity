@@ -161,10 +161,10 @@ private:
     void symbolFields();
     QCheckBox *sY2_, *sNeg_, *sLegend_;
     QPushButton* sColor_;
-    QComboBox *sSheet_, *sX_, *sY_, *sErr_;
+    QComboBox *sSheet_, *sX_, *sY_, *sErr_, *sErrX_, *sZ_;
     QSpinBox *sFrom_, *sTo_;
 
-    void fillColumns(quint64 sheet);  // of that sheet, in sX_, sY_ and sErr_
+    void fillColumns(quint64 sheet);  // of that sheet, in the lists of the columns
     QString seriesTitle(const SeriesSpec& s, int index) const;
     void showInList(int index);
 

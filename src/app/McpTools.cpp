@@ -62,10 +62,11 @@ const QList<Tool>& tools() {
          R"J({"properties":{"foglio":{"type":"string"},"colonne":{"type":"array","items":{"type":"string"}}},"required":["foglio","colonne"]})J"},
         {"crea_grafico", Effect::Change,
          "Crea un grafico con le serie date (colonne dei fogli). I titoli degli assi vuoti vengono da nomi e unità delle colonne. Nei testi: /d pedice /d, /u apice /u.",
-         R"J({"properties":{"nome":{"type":"string"},"serie":{"type":"array","items":{"type":"object","properties":{"foglio":{"type":"string"},"x":{"type":"string"},"y":{"type":"string"},"errore":{"type":"string"},"nome":{"type":"string"},"stile":{"type":"string","enum":["linea","simboli","linea_simboli","colonne"]},"colore":{"type":"string","description":"#rrggbb"},"spessore":{"type":"number"},"simbolo":{"type":"string","enum":["cerchio","quadrato","triangolo","rombo","croce","piu","cerchio_vuoto","quadrato_vuoto","triangolo_vuoto","rombo_vuoto"]},"grandezza_simbolo":{"type":"number"},"asse_destro":{"type":"boolean"},"in_legenda":{"type":"boolean"}},"required":["foglio","y"]}},"titolo":{"type":"string"},"x":{"type":"object","description":"titolo, min, max, automatico, passo, log, invertito"},"y":{"type":"object"},"y_destro":{"type":"object"},"legenda":{"type":"boolean"},"griglia":{"type":"boolean"},"stessa_scala":{"type":"boolean","description":"per i Nyquist"},"dimensione":{"type":"string","enum":["singola","doppia"],"description":"colonna di un articolo"},"circuito":{"type":"string","description":"circuito equivalente in un riquadro, R0-p(R1,CPE1)"}},"required":["serie"]})J"},
+         R"J({"properties":{"nome":{"type":"string"},"serie":{"type":"array","items":{"type":"object","properties":{"foglio":{"type":"string"},"x":{"type":"string"},"y":{"type":"string"},"errore":{"type":"string"},"errore_x":{"type":"string"},"z":{"type":"string","description":"colonna che dà il colore: dei simboli, o di una mappa"},"colonne_z":{"type":"array","items":{"type":"string"},"description":"mappa da una tabella: una colonna per ogni valore di Y, al posto di y e z"},"valori_y":{"type":"array","items":{"type":"number"},"description":"la Y di ognuna delle colonne_z"},"nome":{"type":"string"},"stile":{"type":"string","enum":["linea","simboli","linea_simboli","colonne","mappa"]},"colore":{"type":"string","description":"#rrggbb"},"spessore":{"type":"number"},"simbolo":{"type":"string","enum":["cerchio","quadrato","triangolo","rombo","croce","piu","cerchio_vuoto","quadrato_vuoto","triangolo_vuoto","rombo_vuoto"]},"grandezza_simbolo":{"type":"number"},"asse_destro":{"type":"boolean"},"in_legenda":{"type":"boolean"}},"required":["foglio"]}},"titolo":{"type":"string"},"x":{"type":"object","description":"titolo, min, max, automatico, passo, log, invertito, interruzione: [da, a] è il tratto da saltare ([] la toglie)"},"y":{"type":"object"},"y_destro":{"type":"object"},"legenda":{"type":"boolean"},"griglia":{"type":"boolean"},"stessa_scala":{"type":"boolean","description":"per i Nyquist"},"dimensione":{"type":"string","enum":["singola","doppia"],"description":"colonna di un articolo"},"circuito":{"type":"string","description":"circuito equivalente in un riquadro, R0-p(R1,CPE1)"},)J"
+         R"J("testi":{"type":"array","items":{"type":"object","properties":{"testo":{"type":"string"},"x":{"type":"number"},"y":{"type":"number"},"freccia":{"type":"string","enum":["nessuna","punta","doppia","linea"]},"x_punta":{"type":"number"},"y_punta":{"type":"number"},"fisso":{"type":"boolean","description":"coordinate da 0 a 1 del riquadro, dall'alto a sinistra, invece dei dati"},"colore":{"type":"string"},"spessore":{"type":"number"},"dimensione":{"type":"number","description":"pt"},"bordo":{"type":"boolean"}},"required":["x","y"]},"description":"testi e frecce sul grafico; x e y sono il centro del testo o l'inizio della freccia"},"ingrandimenti":{"type":"array","items":{"type":"object","properties":{"x":{"type":"array","items":{"type":"number"}},"y":{"type":"array","items":{"type":"number"}},"posizione":{"type":"array","items":{"type":"number"},"description":"[0..1, 0..1] dello spazio libero, dall'alto a sinistra"},"larghezza":{"type":"number","description":"0.1..1 del grafico"},"altezza":{"type":"number"},"segna_zona":{"type":"boolean"},"linee":{"type":"boolean"},"numeri":{"type":"boolean"}},"required":["x","y"]},"description":"riquadri che mostrano ingrandita la zona x: [da, a], y: [da, a]"},"scala_colori":{"type":"object","properties":{"colori":{"type":"string","enum":["viridis","inferno","blu_rosso","arcobaleno","grigi"]},"invertita":{"type":"boolean"},"log":{"type":"boolean"},"min":{"type":"number"},"max":{"type":"number"},"automatico":{"type":"boolean"},"titolo":{"type":"string"},"barra":{"type":"boolean"},"sfumata":{"type":"boolean"},"curve_di_livello":{"type":"integer"}},"description":"per le serie con z"}},"required":["serie"]})J"},
         {"modifica_grafico", Effect::Change,
-         "Cambia un grafico: solo i campi dati, scritti come in crea_grafico. serie: con 'indice' (da 1) cambia quella serie, senza ne aggiunge una. togli_serie: indici da togliere. riquadro: quale, se il grafico ne ha più d'uno (da 1).",
-         R"J({"properties":{"grafico":{"type":"string"},"riquadro":{"type":"integer"},"serie":{"type":"array","items":{"type":"object"}},"togli_serie":{"type":"array","items":{"type":"integer"}},"titolo":{"type":"string"},"x":{"type":"object"},"y":{"type":"object"},"y_destro":{"type":"object"},"legenda":{"type":"boolean"},"griglia":{"type":"boolean"},"stessa_scala":{"type":"boolean"},"dimensione":{"type":"string","enum":["singola","doppia"]},"circuito":{"type":"string"}},"required":["grafico"]})J"},
+         "Cambia un grafico: solo i campi dati, scritti come in crea_grafico. serie: con 'indice' (da 1) cambia quella serie, senza ne aggiunge una. togli_serie: indici da togliere. testi e ingrandimenti sostituiscono tutti quelli che ci sono. riquadro: quale, se il grafico ne ha più d'uno (da 1).",
+         R"J({"properties":{"grafico":{"type":"string"},"riquadro":{"type":"integer"},"serie":{"type":"array","items":{"type":"object"}},"togli_serie":{"type":"array","items":{"type":"integer"}},"titolo":{"type":"string"},"x":{"type":"object"},"y":{"type":"object"},"y_destro":{"type":"object"},"legenda":{"type":"boolean"},"griglia":{"type":"boolean"},"stessa_scala":{"type":"boolean"},"dimensione":{"type":"string","enum":["singola","doppia"]},"circuito":{"type":"string"},"testi":{"type":"array","items":{"type":"object"}},"ingrandimenti":{"type":"array","items":{"type":"object"}},"scala_colori":{"type":"object"}},"required":["grafico"]})J"},
         {"analisi_impedenza", Effect::Change,
          "Fit di uno spettro con un circuito equivalente. Circuito: '-' in serie, p(…,…) in parallelo; elementi R, C, L, CPE, W, Wo, Ws, G, per esempio 'R0-p(R1,CPE1)'. Resta nel progetto come analisi.",
          R"J({"properties":{"foglio":{"type":"string"},"frequenza":{"type":"string"},"z_reale":{"type":"string"},"z_immaginaria":{"type":"string"},"circuito":{"type":"string"},"iniziali":{"type":"object","additionalProperties":{"type":"number"},"description":"senza: stimati dai dati"},"fissi":{"type":"array","items":{"type":"string"}},"avvii":{"type":"integer","description":"fit ripetuti da valori casuali"}},"required":["foglio","frequenza","z_reale","z_immaginaria","circuito"]})J"},
@@ -335,6 +336,16 @@ private:
             x.autoRange = false;
         }
         if (o["automatico"].toBool()) x.autoRange = true;
+        if (o.contains("interruzione")) {
+            const QJsonArray b = o["interruzione"].toArray();
+            x.breakFrom = x.breakTo = x.breakShare = 0;
+            if (!b.isEmpty()) {
+                const double u = b[0].toDouble(NAN), v = b.size() == 2 ? b[1].toDouble(NAN) : NAN;
+                if (!(v > u) || (x.log && u <= 0)) refuse("L'interruzione è [da, a], con da minore di a.");
+                x.breakFrom = u;
+                x.breakTo = v;
+            }
+        }
     }
     void series(LayerSpec& L, const QJsonObject& o) const {
         const bool isNew = !o.contains("indice");
@@ -342,26 +353,45 @@ private:
         if (!isNew && (o["indice"].toInt() < 1 || o["indice"].toInt() > L.series.size())) refuse("Non c'è la serie " + QString::number(o["indice"].toInt()) + ".");
         SeriesSpec& s = isNew ? made : L.series[o["indice"].toInt() - 1];
         if (isNew) {
-            if (!o.contains("foglio") || !o.contains("y")) refuse("Una serie nuova ha bisogno di foglio e y.");
+            if (!o.contains("foglio") || (!o.contains("y") && !o.contains("colonne_z"))) refuse("Una serie nuova ha bisogno di foglio e y (o colonne_z).");
             // the first colour that no other series has
             for (int k = 0; k < 10; ++k) {
                 s.color = seriesColor(k);
                 if (std::none_of(L.series.begin(), L.series.end(), [&](const SeriesSpec& x) { return x.color == s.color; })) break;
             }
         }
-        if (o.contains("foglio") || o.contains("x") || o.contains("y") || o.contains("errore")) {
+        if (o.contains("foglio") || o.contains("x") || o.contains("y") || o.contains("errore") || o.contains("errore_x") || o.contains("z") || o.contains("colonne_z")) {
             const Worksheet* w = o.contains("foglio") ? sheet(o["foglio"].toString()) : p_->sheet(s.sheet);
             if (!w) refuse("Il foglio della serie non c'è più: indicane uno.");
             auto id = [&](const QString& n) { return w->columns[static_cast<size_t>(column(*w, n))].id; };
-            if (o.contains("foglio") && w->id != s.sheet && !o.contains("y")) refuse("Con un altro foglio serve anche y.");
+            if (o.contains("foglio") && w->id != s.sheet && !o.contains("y") && !o.contains("colonne_z")) refuse("Con un altro foglio serve anche y.");
+            if (w->id != s.sheet) s.errCol = s.errXCol = s.zCol = 0;
             s.sheet = w->id;
+            if (o.contains("colonne_z")) {
+                const QJsonArray cols = o["colonne_z"].toArray(), at = o["valori_y"].toArray();
+                if (cols.size() < 2 || at.size() != cols.size()) refuse("Per una tabella servono almeno due colonne_z e un valori_y per ognuna.");
+                s.zCols.clear();
+                s.zAt.clear();
+                for (int k = 0; k < cols.size(); ++k) {
+                    if (!at[k].isDouble()) refuse("valori_y deve contenere numeri.");
+                    s.zCols << id(cols[k].toString());
+                    s.zAt << at[k].toDouble();
+                }
+                const int x = w->xFor(w->indexOf(s.zCols.first()));
+                if (!o.contains("x")) s.xCol = x >= 0 ? w->columns[static_cast<size_t>(x)].id : 0;
+                s.style = SeriesStyle::Map;
+            }
             if (o.contains("y")) {
+                s.zCols.clear();
+                s.zAt.clear();
                 s.yCol = id(o["y"].toString());
                 const int x = w->xFor(w->indexOf(s.yCol));
                 if (!o.contains("x")) s.xCol = x >= 0 ? w->columns[static_cast<size_t>(x)].id : 0;
             }
             if (o.contains("x")) s.xCol = o["x"].toString().isEmpty() ? 0 : id(o["x"].toString());
             if (o.contains("errore")) s.errCol = o["errore"].toString().isEmpty() ? 0 : id(o["errore"].toString());
+            if (o.contains("errore_x")) s.errXCol = o["errore_x"].toString().isEmpty() ? 0 : id(o["errore_x"].toString());
+            if (o.contains("z")) s.zCol = o["z"].toString().isEmpty() ? 0 : id(o["z"].toString());
         }
         auto pick = [](const QJsonValue& v, const QStringList& all, const char* what) {
             const auto k = all.indexOf(v.toString());
@@ -369,7 +399,9 @@ private:
             return static_cast<int>(k);
         };
         if (o.contains("nome")) s.name = o["nome"].toString();
-        if (o.contains("stile")) s.style = static_cast<SeriesStyle>(pick(o["stile"], {"linea", "simboli", "linea_simboli", "colonne"}, "Stile"));
+        if (o.contains("stile")) s.style = static_cast<SeriesStyle>(pick(o["stile"], {"linea", "simboli", "linea_simboli", "colonne", "mappa"}, "Stile"));
+        if (s.style == SeriesStyle::Map && !s.zCol && s.zCols.isEmpty()) refuse("Una mappa ha bisogno di z (una colonna) o di colonne_z e valori_y.");
+        if (!s.zCols.isEmpty() && s.style != SeriesStyle::Map) refuse("Una serie con colonne_z è una mappa.");
         if (o.contains("simbolo"))
             s.symbol = static_cast<SymbolShape>(pick(o["simbolo"], {"cerchio", "quadrato", "triangolo", "rombo", "croce", "piu", "cerchio_vuoto", "quadrato_vuoto", "triangolo_vuoto", "rombo_vuoto"}, "Simbolo"));
         if (o.contains("colore")) {
@@ -382,6 +414,71 @@ private:
         if (o.contains("asse_destro")) s.y2 = o["asse_destro"].toBool();
         if (o.contains("in_legenda")) s.inLegend = o["in_legenda"].toBool();
         if (isNew) L.series.append(made);
+    }
+    static constexpr const char* kArrows[] = {"nessuna", "punta", "doppia", "linea"};
+    static constexpr const char* kMaps[] = {"viridis", "inferno", "blu_rosso", "arcobaleno", "grigi"};
+    template <size_t N>
+    static int oneOf(const char* const (&all)[N], const QString& v, const char* what) {
+        QStringList names;
+        for (const char* n : all) names << n;
+        const auto k = names.indexOf(v);
+        if (k < 0) refuse(QString::fromUtf8(what) + " deve essere uno fra: " + names.join(", ") + ".");
+        return static_cast<int>(k);
+    }
+    static QColor colour(const QJsonValue& v) {
+        const QColor c = QColor::fromString(v.toString());
+        if (!c.isValid()) refuse("Colore non valido: " + v.toString());
+        return c;
+    }
+    static AnnotationSpec annotation(const QJsonObject& o) {
+        AnnotationSpec a;
+        a.text = o["testo"].toString();
+        if (o.contains("freccia")) a.arrow = static_cast<AnnotationSpec::Arrow>(oneOf(kArrows, o["freccia"].toString(), "freccia"));
+        if (a.text.isEmpty() && a.arrow == AnnotationSpec::NoArrow) refuse("Serve un testo o una freccia.");
+        if (!o["x"].isDouble() || !o["y"].isDouble()) refuse("Un testo ha bisogno di x e y.");
+        a.at = {o["x"].toDouble(), o["y"].toDouble()};
+        if (a.arrow != AnnotationSpec::NoArrow) {
+            if (!o["x_punta"].isDouble() || !o["y_punta"].isDouble()) refuse("Una freccia ha bisogno di x_punta e y_punta.");
+            a.tip = {o["x_punta"].toDouble(), o["y_punta"].toDouble()};
+        }
+        a.fixed = o["fisso"].toBool();
+        a.frame = o["bordo"].toBool();
+        if (o.contains("colore")) a.color = colour(o["colore"]);
+        if (o.contains("spessore")) a.width = std::clamp(o["spessore"].toDouble(), 0.1, 20.0);
+        if (o.contains("dimensione")) a.style.size = std::clamp(o["dimensione"].toDouble(), 4.0, 72.0);
+        return a;
+    }
+    static InsetSpec inset(const QJsonObject& o) {
+        InsetSpec i;
+        const QJsonArray x = o["x"].toArray(), y = o["y"].toArray(), at = o["posizione"].toArray();
+        if (x.size() != 2 || y.size() != 2) refuse("Un riquadro ingrandito ha bisogno di x: [da, a] e y: [da, a].");
+        i.x0 = x[0].toDouble(NAN), i.x1 = x[1].toDouble(NAN), i.y0 = y[0].toDouble(NAN), i.y1 = y[1].toDouble(NAN);
+        if (!(i.x1 > i.x0) || !(i.y1 > i.y0)) refuse("Zona da ingrandire non valida.");
+        if (at.size() == 2) i.place.moveTo(std::clamp(at[0].toDouble(), 0.0, 1.0), std::clamp(at[1].toDouble(), 0.0, 1.0));
+        if (o.contains("larghezza")) i.place.setWidth(std::clamp(o["larghezza"].toDouble(), 0.1, 1.0));
+        if (o.contains("altezza")) i.place.setHeight(std::clamp(o["altezza"].toDouble(), 0.1, 1.0));
+        i.region = o["segna_zona"].toBool(true);
+        i.links = o["linee"].toBool(true);
+        i.numbers = o["numeri"].toBool(true);
+        return i;
+    }
+    static void scale(ColorScaleSpec& c, const QJsonObject& o) {
+        if (o.contains("colori")) c.map = oneOf(kMaps, o["colori"].toString(), "colori");
+        if (o.contains("invertita")) c.reversed = o["invertita"].toBool();
+        if (o.contains("log")) c.log = o["log"].toBool();
+        if (o.contains("min") != o.contains("max")) refuse("Per la scala di colori servono min e max insieme.");
+        if (o.contains("min")) {
+            const double lo = o["min"].toDouble(NAN), hi = o["max"].toDouble(NAN);
+            if (!(hi > lo) || (c.log && lo <= 0)) refuse("Intervallo dei colori non valido.");
+            c.min = lo;
+            c.max = hi;
+            c.autoRange = false;
+        }
+        if (o["automatico"].toBool()) c.autoRange = true;
+        if (o.contains("titolo")) c.title = o["titolo"].toString();
+        if (o.contains("barra")) c.bar = o["barra"].toBool();
+        if (o.contains("sfumata")) c.smooth = o["sfumata"].toBool();
+        if (o.contains("curve_di_livello")) c.contours = std::clamp(o["curve_di_livello"].toInt(), 0, 100);
     }
     void look(GraphSpec& g, LayerSpec& L) const {
         // the last first: the numbers of the others do not change
@@ -404,6 +501,15 @@ private:
         if (a_.contains("legenda")) L.legend = a_["legenda"].toBool();
         if (a_.contains("griglia")) L.grid = a_["griglia"].toBool();
         if (a_.contains("stessa_scala")) L.equalAspect = a_["stessa_scala"].toBool();
+        if (a_.contains("testi")) {
+            L.annotations.clear();
+            for (const auto& v : a_["testi"].toArray()) L.annotations.append(annotation(v.toObject()));
+        }
+        if (a_.contains("ingrandimenti")) {
+            L.insets.clear();
+            for (const auto& v : a_["ingrandimenti"].toArray()) L.insets.append(inset(v.toObject()));
+        }
+        if (a_.contains("scala_colori")) scale(L.scale, a_["scala_colori"].toObject());
         if (a_.contains("circuito")) {
             if (!text("circuito").isEmpty() && !circuitSize(text("circuito")).isValid()) refuse("Il circuito non è scritto bene: " + text("circuito"));
             L.circuit = text("circuito");
@@ -415,7 +521,7 @@ private:
     }
     static QJsonObject described(const Project& p, const GraphSpec& g) {
         QJsonArray layers;
-        static const char* styles[] = {"linea", "simboli", "linea_simboli", "colonne"};
+        static const char* styles[] = {"linea", "simboli", "linea_simboli", "colonne", "mappa"};
         for (const LayerSpec& L : g.layers) {
             QJsonArray all;
             for (int k = 0; k < L.series.size(); ++k) {
@@ -426,6 +532,16 @@ private:
                     o["foglio"] = qs(w->name);
                     if (const Column* c = w->byId(s.xCol)) o["x"] = qs(c->name);
                     if (const Column* c = w->byId(s.yCol)) o["y"] = qs(c->name);
+                    if (const Column* c = w->byId(s.errCol)) o["errore"] = qs(c->name);
+                    if (const Column* c = w->byId(s.errXCol)) o["errore_x"] = qs(c->name);
+                    if (const Column* c = w->byId(s.zCol)) o["z"] = qs(c->name);
+                    if (!s.zCols.isEmpty()) {
+                        QJsonArray cols, at;
+                        for (int j = 0; j < s.zCols.size() && j < s.zAt.size(); ++j)
+                            if (const Column* c = w->byId(s.zCols[j])) cols.append(qs(c->name)), at.append(s.zAt[j]);
+                        o["colonne_z"] = cols;
+                        o["valori_y"] = at;
+                    }
                 }
                 if (s.y2) o["asse_destro"] = true;
                 all.append(o);
@@ -439,9 +555,29 @@ private:
                 if (!x->title.isEmpty()) o["titolo"] = x->title;
                 if (x->log) o["log"] = true;
                 if (!x->autoRange) o["min"] = x->min, o["max"] = x->max;
+                if (x->hasBreak()) o["interruzione"] = QJsonArray{x->breakFrom, x->breakTo};
                 if (!o.isEmpty()) l[k == 0 ? "x" : k == 1 ? "y" : "y_destro"] = o;
             }
             if (!L.circuit.isEmpty()) l["circuito"] = L.circuit;
+            QJsonArray notes, larger;
+            for (const AnnotationSpec& a : L.annotations) {
+                QJsonObject o{{"testo", a.text}, {"x", a.at.x()}, {"y", a.at.y()}, {"freccia", kArrows[a.arrow]}, {"colore", a.color.name()}, {"spessore", a.width}, {"fisso", a.fixed}, {"bordo", a.frame}};
+                if (a.arrow != AnnotationSpec::NoArrow) o["x_punta"] = a.tip.x(), o["y_punta"] = a.tip.y();
+                if (a.style.size > 0) o["dimensione"] = a.style.size;
+                notes.append(o);
+            }
+            for (const InsetSpec& i : L.insets)
+                larger.append(QJsonObject{{"x", QJsonArray{i.x0, i.x1}}, {"y", QJsonArray{i.y0, i.y1}}, {"posizione", QJsonArray{i.place.x(), i.place.y()}},
+                                          {"larghezza", i.place.width()}, {"altezza", i.place.height()}, {"segna_zona", i.region}, {"linee", i.links}, {"numeri", i.numbers}});
+            if (!notes.isEmpty()) l["testi"] = notes;
+            if (!larger.isEmpty()) l["ingrandimenti"] = larger;
+            if (L.hasColors()) {
+                const ColorScaleSpec& c = L.scale;
+                QJsonObject o{{"colori", kMaps[std::clamp(c.map, 0, 4)]}, {"invertita", c.reversed}, {"log", c.log}, {"barra", c.bar}, {"sfumata", c.smooth}, {"curve_di_livello", c.contours}};
+                if (!c.title.isEmpty()) o["titolo"] = c.title;
+                if (!c.autoRange) o["min"] = c.min, o["max"] = c.max;
+                l["scala_colori"] = o;
+            }
             layers.append(l);
         }
         QJsonObject o{{"grafico", g.name}, {"riquadri", layers}};

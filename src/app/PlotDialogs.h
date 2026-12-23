@@ -15,6 +15,9 @@ class QComboBox;
 class QDoubleSpinBox;
 class QLabel;
 class QLineEdit;
+class QPlainTextEdit;
+class QPushButton;
+class QSpinBox;
 
 class ExportDialog : public QDialog {
     Q_OBJECT
@@ -57,6 +60,8 @@ private:
     struct Row {
         QCheckBox* automatic = nullptr;
         QLineEdit *from = nullptr, *to = nullptr, *step = nullptr;
+        QLineEdit *cutFrom = nullptr, *cutTo = nullptr;
+        QSpinBox* share = nullptr;
     } rows_[3];
 };
 
@@ -122,4 +127,64 @@ private:
     QCheckBox* keep_;
     double ratio_;
     bool loading_ = false;
+};
+
+// A text or an arrow, shown on the graph while it is changed. A new one goes
+// away with Annulla.
+class AnnotationDialog : public QDialog {
+    Q_OBJECT
+public:
+    AnnotationDialog(PlotWidget* plot, int layer, int index, const AnnotationSpec& start, QWidget* parent = nullptr);
+    void reject() override;
+    void accept() override;
+
+private:
+    PlotWidget* plot_;
+    int layer_, index_;
+    bool new_;
+    AnnotationSpec before_, now_;
+    QPlainTextEdit* text_;
+    QComboBox *arrow_, *where_;
+    QDoubleSpinBox* width_;
+    QCheckBox* frame_;
+    QPushButton* color_;
+    FontRow font_;
+
+    void change();
+    void show(const AnnotationSpec* a);  // null: none
+};
+
+// The part a box shows, and what is drawn with it.
+class InsetDialog : public QDialog {
+    Q_OBJECT
+public:
+    InsetDialog(PlotWidget* plot, int layer, int index, QWidget* parent = nullptr);
+    void accept() override;
+
+private:
+    PlotWidget* plot_;
+    int layer_, index_;
+    QLineEdit* ends_[4];
+    QSpinBox *width_, *height_;
+    QCheckBox *region_, *links_, *numbers_;
+};
+
+class ColorScaleDialog : public QDialog {
+    Q_OBJECT
+public:
+    ColorScaleDialog(PlotWidget* plot, int layer, QWidget* parent = nullptr);
+    void reject() override;
+    void accept() override;
+
+private:
+    PlotWidget* plot_;
+    int layer_;
+    ColorScaleSpec before_;
+    QComboBox* map_;
+    QCheckBox *reversed_, *log_, *auto_, *bar_, *smooth_;
+    QLineEdit *min_, *max_, *title_;
+    QSpinBox* contours_;
+
+    void preview(const ColorScaleSpec& c);
+    ColorScaleSpec chosen(QString* why = nullptr) const;
 };

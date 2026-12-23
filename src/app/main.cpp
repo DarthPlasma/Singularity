@@ -68,6 +68,7 @@ int main(int argc, char** argv) {
     if (int at = args.indexOf("--make-examples"); at > 0 && at + 1 < args.size()) return demo::examples(w, args[at + 1]) ? 0 : 1;
     if (int at = args.indexOf("--demo-mcp"); at > 0 && at + 1 < args.size()) return demo::mcp(w, args[at + 1]) ? 0 : 1;
     if (int at = args.indexOf("--demo-methods"); at > 0 && at + 1 < args.size()) return demo::methods(w, args[at + 1]) ? 0 : 1;
+    if (int at = args.indexOf("--demo-graphs"); at > 0 && at + 1 < args.size()) return demo::graphs(w, args[at + 1]) ? 0 : 1;
     int demoAt = args.indexOf("--demo-shots");
     if (demoAt > 0 && demoAt + 1 < args.size()) {
         demo::run(w, args[demoAt + 1], demoAt + 2 < args.size() ? args[demoAt + 2] : QString());

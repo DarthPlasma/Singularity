@@ -55,6 +55,7 @@
 #include "app/GraphWindow.h"
 #include "app/ImpedanceGraph.h"
 #include "app/LayoutWindow.h"
+#include "app/MapDialog.h"
 #include "app/NoteWindow.h"
 #include "app/PeriodicTable.h"
 #include "app/Presets.h"
@@ -328,6 +329,7 @@ void MainWindow::buildMenus() {
     gr->addAction(tx("Dispersione"), this, [this] { plotSelection(static_cast<int>(SeriesStyle::Scatter)); });
     gr->addAction(tx("Linea + simboli"), this, [this] { plotSelection(static_cast<int>(SeriesStyle::LineSymbol)); });
     gr->addAction(tx("Colonne"), this, [this] { plotSelection(static_cast<int>(SeriesStyle::Columns)); });
+    gr->addAction(tx("Mappa di colore…"), this, [this] { plotMap(); });
     gr->addAction(tx("Impedenza…"), this, [this] {
         impedance::SpectraDialog dlg(*project_, this);
         if (dlg.exec() == QDialog::Accepted) impedance::draw(*this, dlg.chosen(), dlg.kind(), dlg.fits(), dlg.circuit());
@@ -347,6 +349,10 @@ void MainWindow::buildMenus() {
     gr->addAction(tx("Escludi punti con il mouse"), this, [this] {
         if (auto* g = activeGraphWindow()) g->plot()->setMaskMode(!g->plot()->maskMode());
         else status(tx("Porta in primo piano il grafico di cui escludere i punti."));
+    });
+    gr->addAction(tx("Riquadro ingrandito"), this, [this] {
+        if (auto* g = activeGraphWindow()) g->plot()->setInsetMode(!g->plot()->insetMode());
+        else status(tx("Porta in primo piano il grafico di cui ingrandire una zona."));
     });
     gr->addAction(tx("Intervallo degli assi…"), this, [this] {
         if (auto* g = activeGraphWindow()) AxisRangeDialog(g->plot(), 0, this).exec();
@@ -685,9 +691,14 @@ GraphWindow* MainWindow::plotColumns(quint64 sheetId, const QList<int>& cols, Se
         int xi = forcedX >= 0 ? forcedX : w->xFor(c);
         s.xCol = xi >= 0 ? w->columns[static_cast<size_t>(xi)].id : 0;
         s.yCol = w->columns[static_cast<size_t>(c)].id;
-        // error column right after the Y
-        if (c + 1 < static_cast<int>(w->columns.size()) && w->columns[static_cast<size_t>(c + 1)].role == ColumnRole::YErr)
-            s.errCol = w->columns[static_cast<size_t>(c + 1)].id;
+        // the errors are right after the Y, or that of X right after the X
+        for (int from : {xi, c})
+            for (int k = from + 1; from >= 0 && k < static_cast<int>(w->columns.size()); ++k) {
+                const Column& e = w->columns[static_cast<size_t>(k)];
+                if (e.role == ColumnRole::XErr) s.errXCol = e.id;
+                else if (e.role == ColumnRole::YErr) from == c ? void(s.errCol = e.id) : void();
+                else break;
+            }
         s.style = style;
         if (style == SeriesStyle::LineSymbol) s.symbolEvery = 0;
         s.color = seriesColor(L.series.size());
@@ -703,7 +714,20 @@ GraphWindow* MainWindow::plotColumns(quint64 sheetId, const QList<int>& cols, Se
     return openGraph(g->id);
 }
 
+void MainWindow::plotMap() {
+    WorksheetWindow* sw = lastSheetWindow();
+    const Worksheet* w = sw ? project_->sheet(sw->sheetId()) : nullptr;
+    if (!w) return status(tx("Apri un foglio e seleziona le colonne da disegnare."));
+    MapDialog dlg(*w, sw->selectedColumns(), this);
+    if (dlg.exec() != QDialog::Accepted) return;
+    GraphSpec* g = project_->addGraph();
+    g->layers[0] = dlg.layer();
+    project_->notifyGraph(g->id);
+    openGraph(g->id);
+}
+
 void MainWindow::plotSelection(int style, bool addToActive) {
+    if (style == static_cast<int>(SeriesStyle::Map)) return plotMap();
     WorksheetWindow* s = lastSheetWindow();
     if (!s) {
         status(tx("Apri un foglio e seleziona le colonne da disegnare."));

@@ -462,7 +462,7 @@ void figures(MainWindow& mw, const QString& dir) {
         d.grab().save(file("48-intervallo-assi.png"));
         QList<QLineEdit*> free;
         for (auto* e : d.findChildren<QLineEdit*>())
-            if (!e->placeholderText().isEmpty()) free << e;
+            if (e->placeholderText() == "automatico") free << e;
         r.check(free.size() == 2 && !free[0]->text().isEmpty() && free[1]->text().isEmpty(), "nella finestra");
         if (free.size() == 2) free[0]->setText("0,2");
         d.accept();
@@ -1026,7 +1026,8 @@ void figures(MainWindow& mw, const QString& dir) {
             });
             h->circuit(0);
             settle();
-            r.check(N.circuit == "R0-p(C1,R1-Ws1)-L1" && N.circuitWidth == 0.5, "circuito cambiato");
+            const LayerSpec& now = h->graph()->layers[0];  // undoing has put others in their place
+            r.check(now.circuit == "R0-p(C1,R1-Ws1)-L1" && now.circuitWidth == 0.5, "circuito cambiato");
             h->setSize(GraphSize::SingleColumn);
             settle();
             h->plot()->grab().save(file("83-nyquist-colonna.png"));

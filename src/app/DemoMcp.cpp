@@ -225,6 +225,20 @@ bool mcp(MainWindow& mw, const QString& dir) {
     check(g.ok && p->graphs[0]->layers[0].series.size() == 1 && p->graphs[0]->sizeMode == GraphSize::SingleColumn, "grafico cambiato");
     check(c.call("annulla", {{"nome", "Corrente"}}).ok && p->graphs[0]->layers[0].series.size() == 2, "grafico annullato");
     check(!c.call("modifica_grafico", {{"grafico", "Corrente"}, {"x", QJsonObject{{"min", 5}, {"max", 1}}}}).ok, "intervallo sbagliato");
+    // what goes on a graph besides the curves, given back as it was written
+    {
+        const QJsonObject note{{"testo", "qui"}, {"x", 1}, {"y", 2}, {"freccia", "punta"}, {"x_punta", 2}, {"y_punta", 3}};
+        g = c.call("modifica_grafico", {{"grafico", "Corrente"}, {"testi", QJsonArray{note}}, {"ingrandimenti", QJsonArray{QJsonObject{{"x", QJsonArray{1, 2}}, {"y", QJsonArray{0, 1}}, {"larghezza", 0.3}}}},
+                                        {"x", QJsonObject{{"interruzione", QJsonArray{2, 3}}}}, {"serie", QJsonArray{QJsonObject{{"indice", 1}, {"errore_x", "C"}, {"z", "C"}}}}, {"scala_colori", QJsonObject{{"colori", "inferno"}, {"curve_di_livello", 5}}}});
+        const LayerSpec L = p->graphs[0]->layers[0];
+        check(g.ok && L.annotations.size() == 1 && L.annotations[0].tip == QPointF(2, 3) && L.insets.size() == 1 && L.insets[0].place.width() == 0.3 && L.x.breakTo == 3 && L.series[0].errXCol && L.series[0].zCol && L.scale.map == 1, "testi, riquadri, interruzione e colori");
+        const QJsonObject back = g.json["riquadri"].toArray()[0].toObject();
+        check(back["testi"].toArray()[0].toObject()["testo"] == "qui" && back["ingrandimenti"].toArray().size() == 1 && back["scala_colori"].toObject()["colori"] == "inferno" && back["x"].toObject()["interruzione"].toArray().size() == 2, "descritti");
+        check(!c.call("modifica_grafico", {{"grafico", "Corrente"}, {"testi", QJsonArray{QJsonObject{{"x", 1}, {"y", 2}}}}}).ok && !c.call("modifica_grafico", {{"grafico", "Corrente"}, {"scala_colori", QJsonObject{{"colori", "rosa"}}}}).ok && p->graphs[0]->layers[0].annotations.size() == 1, "testo vuoto e colori sconosciuti: no");
+        g = c.call("crea_grafico", {{"nome", "Mappa"}, {"serie", QJsonArray{QJsonObject{{"foglio", "Scarica"}, {"colonne_z", QJsonArray{"B", "C"}}, {"valori_y", QJsonArray{1, 2}}}}}});
+        check(g.ok && p->graphs.size() == 2 && p->graphs[1]->layers[0].series[0].style == SeriesStyle::Map && c.call("immagine", {{"nome", "Mappa"}}).ok, "mappa da una tabella");
+        check(!c.call("crea_grafico", {{"nome", "Mappa 2"}, {"serie", QJsonArray{QJsonObject{{"foglio", "Scarica"}, {"y", "B"}, {"stile", "mappa"}}}}}).ok && p->graphs.size() == 2, "mappa senza z: no");
+    }
     for (const char* k : {"g.png", "g.svg", "g.pdf"})
         check(c.call("esporta_grafico", {{"nome", "Corrente"}, {"percorso", out.filePath(k)}}).ok && QFile(out.filePath(k)).size() > 1000, k);
     check(!c.call("esporta_grafico", {{"nome", "Corrente"}, {"percorso", "g.png"}}).ok, "percorso relativo: no");

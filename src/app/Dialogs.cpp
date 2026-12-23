@@ -894,7 +894,7 @@ GraphPropertiesDialog::GraphPropertiesDialog(const GraphSpec& g, int layer, cons
     sName_->setPlaceholderText(tx("dal commento o dal nome lungo della colonna"));
     sName_->setToolTip(tx("Pedice: H/d2/dO. Apice: cm/u-2/u. Grassetto /b…/b, corsivo /i…/i, lettere greche /g…/g."));
     sStyle_ = new QComboBox;
-    sStyle_->addItems({tx("Linea"), tx("Dispersione"), tx("Linea + simboli"), tx("Colonne")});
+    sStyle_->addItems({tx("Linea"), tx("Dispersione"), tx("Linea + simboli"), tx("Colonne"), tx("Mappa di colore")});
     sSymbol_ = new QComboBox;
     sSymbol_->addItems({tx("Nessuno"), tx("Cerchio"), tx("Quadrato"), tx("Triangolo"), tx("Rombo"), tx("Croce"), tx("Più"),
                        tx("Cerchio vuoto"), tx("Quadrato vuoto"), tx("Triangolo vuoto"), tx("Rombo vuoto")});
@@ -921,7 +921,11 @@ GraphPropertiesDialog::GraphPropertiesDialog(const GraphSpec& g, int layer, cons
     sX_ = new QComboBox;
     sY_ = new QComboBox;
     sErr_ = new QComboBox;
-    for (QComboBox* c : {sSheet_, sX_, sY_, sErr_}) c->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    sErrX_ = new QComboBox;
+    sZ_ = new QComboBox;
+    sZ_->setObjectName("zColumn");
+    sZ_->setToolTip(tx("Il numero che dà il colore: di ogni simbolo, o della mappa. La scala dei colori si cambia con il tasto destro sul grafico."));
+    for (QComboBox* c : {sSheet_, sX_, sY_, sErr_, sErrX_, sZ_}) c->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     for (const auto& w : project_->sheets) sSheet_->addItem(qs(w->name), QVariant::fromValue(w->id));
     sFrom_ = new QSpinBox;
     sTo_ = new QSpinBox;
@@ -941,7 +945,9 @@ GraphPropertiesDialog::GraphPropertiesDialog(const GraphSpec& g, int layer, cons
         const quint64 id = sSheet_->currentData().toULongLong();
         if (id == s.sheet) return;
         s.sheet = id;
-        s.xCol = s.yCol = s.errCol = 0;
+        s.xCol = s.yCol = s.errCol = s.errXCol = s.zCol = 0;
+        s.zCols.clear();
+        s.zAt.clear();
         if (const sing::Worksheet* w = project_->sheet(id))
             for (size_t c = 0; c < w->columns.size(); ++c)
                 if (w->columns[c].kind == ColumnKind::Number && w->columns[c].role == ColumnRole::Y) {
@@ -954,7 +960,7 @@ GraphPropertiesDialog::GraphPropertiesDialog(const GraphSpec& g, int layer, cons
         storeSeries();
         showInList(series_);
     });
-    for (QComboBox* c : {sX_, sY_, sErr_})
+    for (QComboBox* c : {sX_, sY_, sErr_, sErrX_, sZ_})
         connect(c, &QComboBox::activated, this, [this] {
             storeSeries();
             showInList(series_);
@@ -964,7 +970,12 @@ GraphPropertiesDialog::GraphPropertiesDialog(const GraphSpec& g, int layer, cons
     sf->addRow(tx("Foglio:"), sSheet_);
     sf->addRow("X:", sX_);
     sf->addRow("Y:", sY_);
-    sf->addRow(tx("Errore:"), sErr_);
+    auto* errors = new QHBoxLayout;
+    errors->addWidget(sErr_, 1);
+    errors->addWidget(new QLabel(tx("su X:")));
+    errors->addWidget(sErrX_, 1);
+    sf->addRow(tx("Errore su Y:"), errors);
+    sf->addRow(tx("Colore da (Z):"), sZ_);
     sf->addRow(tx("Righe, da – a:"), rowsLay);
     sf->addRow(tx("Nome:"), sName_);
     sf->addRow(tx("Stile:"), sStyle_);
@@ -993,7 +1004,22 @@ GraphPropertiesDialog::GraphPropertiesDialog(const GraphSpec& g, int layer, cons
         if (series_ < 0) return;
         const auto style = static_cast<SeriesStyle>(i);
         const bool none = sSymbol_->currentIndex() == 0;
-        if (style == SeriesStyle::Line || style == SeriesStyle::Columns) {
+        if (style == SeriesStyle::Map && sZ_->isEnabled() && sZ_->currentIndex() == 0) {
+            // the column that is a Z, or else the first one not used yet
+            const sing::Worksheet* w = project_->sheet(g_.layers[layer_].series[series_].sheet);
+            int found = -1;
+            for (int k = 1; w && k < sZ_->count(); ++k) {
+                const quint64 id = sZ_->itemData(k).toULongLong();
+                const Column* c = w->byId(id);
+                if (c && c->role == ColumnRole::Z) {
+                    found = k;
+                    break;
+                }
+                if (found < 0 && id != sX_->currentData().toULongLong() && id != sY_->currentData().toULongLong()) found = k;
+            }
+            if (found > 0) sZ_->setCurrentIndex(found);
+        }
+        if (style == SeriesStyle::Line || style == SeriesStyle::Columns || style == SeriesStyle::Map) {
             storeSeries();  // the shape, for when the symbols come back
             sSymbol_->setCurrentIndex(0);
         } else if (none) {
@@ -1002,9 +1028,10 @@ GraphPropertiesDialog::GraphPropertiesDialog(const GraphSpec& g, int layer, cons
         }
         symbolFields();
     });
-    sf->addRow("", sY2_);
-    sf->addRow("", sNeg_);
-    sf->addRow("", sLegend_);
+    auto* checks = new QHBoxLayout;
+    for (QCheckBox* b : {sY2_, sNeg_, sLegend_}) checks->addWidget(b);
+    checks->addStretch(1);
+    sf->addRow("", checks);
     auto* add = new QPushButton(tx("Aggiungi serie"));
     add->setEnabled(!project_->sheets.empty());
     connect(add, &QPushButton::clicked, this, &GraphPropertiesDialog::addSeries);
@@ -1092,7 +1119,7 @@ void GraphPropertiesDialog::loadLayer() {
 QString GraphPropertiesDialog::seriesTitle(const SeriesSpec& s, int index) const {
     if (!s.name.isEmpty()) return s.name;
     if (const sing::Worksheet* w = s.sheet ? project_->sheet(s.sheet) : nullptr)
-        if (const Column* c = w->byId(s.yCol)) return qs(w->name) + " · " + qs(c->displayName());
+        if (const Column* c = w->byId(s.zCols.isEmpty() ? s.yCol : s.zCols.first())) return qs(w->name) + " · " + qs(c->displayName());
     return QString(tx("Serie %1")).arg(index + 1);
 }
 
@@ -1147,15 +1174,15 @@ void GraphPropertiesDialog::addSeries() {
 
 void GraphPropertiesDialog::fillColumns(quint64 sheet) {
     const sing::Worksheet* w = sheet ? project_->sheet(sheet) : nullptr;
-    for (QComboBox* c : {sX_, sY_, sErr_}) c->clear();
+    for (QComboBox* c : {sX_, sY_, sErr_, sErrX_, sZ_}) c->clear();
     sX_->addItem(tx("numero di riga"), QVariant::fromValue<quint64>(0));
-    sErr_->addItem(tx("nessuno"), QVariant::fromValue<quint64>(0));
+    for (QComboBox* c : {sErr_, sErrX_, sZ_}) c->addItem(tx("nessuno"), QVariant::fromValue<quint64>(0));
     if (!w) return;
     for (const Column& c : w->columns) {
         if (c.kind != ColumnKind::Number) continue;
         const QString t = qs(c.name) + (c.longName.empty() ? QString() : " — " + qs(c.longName)) +
                           (c.unit.empty() ? QString() : " (" + qs(c.unit) + ")");
-        for (QComboBox* b : {sX_, sY_, sErr_}) b->addItem(t, QVariant::fromValue(c.id));
+        for (QComboBox* b : {sX_, sY_, sErr_, sErrX_, sZ_}) b->addItem(t, QVariant::fromValue(c.id));
     }
 }
 
@@ -1187,7 +1214,9 @@ void GraphPropertiesDialog::storeLayer() {
 
 void GraphPropertiesDialog::symbolFields() {
     const bool on = series_ >= 0;
-    sSymbol_->setEnabled(on && sStyle_->currentIndex() != static_cast<int>(SeriesStyle::Columns));
+    const bool map = sStyle_->currentIndex() == static_cast<int>(SeriesStyle::Map);
+    for (QWidget* w : std::initializer_list<QWidget*>{sColor_, sWidth_, sPen_, sLegend_}) w->setEnabled(on && !map);
+    sSymbol_->setEnabled(on && !map && sStyle_->currentIndex() != static_cast<int>(SeriesStyle::Columns));
     sSize_->setEnabled(on && sSymbol_->currentIndex() > 0);
     sEvery_->setEnabled(on && sSymbol_->currentIndex() > 0);
 }
@@ -1198,7 +1227,11 @@ void GraphPropertiesDialog::loadSeries() {
         w->setEnabled(on);
     // the series of an analysis carry their own numbers
     const bool own = !on || g_.layers[layer_].series[series_].sheet == 0;
-    for (QWidget* w : std::initializer_list<QWidget*>{sSheet_, sX_, sY_, sErr_}) w->setEnabled(!own);
+    for (QWidget* w : std::initializer_list<QWidget*>{sSheet_, sX_, sY_, sErr_, sErrX_, sZ_}) w->setEnabled(!own);
+    // a map from a table has its Y and Z in many columns
+    const bool table = on && !g_.layers[layer_].series[series_].zCols.isEmpty();
+    if (table)
+        for (QWidget* w : std::initializer_list<QWidget*>{sY_, sErr_, sErrX_, sZ_, sStyle_}) w->setEnabled(false);
     if (!on) {
         fillColumns(0);
         sSheet_->setCurrentIndex(-1);
@@ -1210,6 +1243,9 @@ void GraphPropertiesDialog::loadSeries() {
     sX_->setCurrentIndex(own ? -1 : sX_->findData(QVariant::fromValue(s.xCol)));
     sY_->setCurrentIndex(own ? -1 : sY_->findData(QVariant::fromValue(s.yCol)));
     sErr_->setCurrentIndex(own ? -1 : sErr_->findData(QVariant::fromValue(s.errCol)));
+    sErrX_->setCurrentIndex(own ? -1 : sErrX_->findData(QVariant::fromValue(s.errXCol)));
+    sZ_->setCurrentIndex(own || table ? -1 : sZ_->findData(QVariant::fromValue(s.zCol)));
+    if (table) sY_->setCurrentIndex(-1);
     sFrom_->setValue(s.firstRow);
     sTo_->setValue(s.lastRow);
     sName_->setText(s.name);
@@ -1235,6 +1271,8 @@ void GraphPropertiesDialog::storeSeries() {
         if (sX_->currentIndex() >= 0) s.xCol = sX_->currentData().toULongLong();
         if (sY_->currentIndex() >= 0) s.yCol = sY_->currentData().toULongLong();
         if (sErr_->currentIndex() >= 0) s.errCol = sErr_->currentData().toULongLong();
+        if (sErrX_->currentIndex() >= 0) s.errXCol = sErrX_->currentData().toULongLong();
+        if (sZ_->currentIndex() >= 0) s.zCol = sZ_->currentData().toULongLong();
     }
     s.firstRow = sFrom_->value();
     s.lastRow = sTo_->value();

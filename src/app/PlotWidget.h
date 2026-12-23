@@ -5,11 +5,13 @@
 
 #include <QWidget>
 #include <functional>
+#include <memory>
 #include <set>
 
 class QMenu;
 
 #include "app/GraphSpec.h"
+#include "core/field.h"
 
 // Something drawn on a white page: shown, exported and copied the same way.
 class Picture {
@@ -35,9 +37,9 @@ class PlotWidget : public QWidget, public Picture {
     Q_OBJECT
 public:
     struct Data {
-        QVector<double> x, y, err;
-        QString xLabel, yLabel, name;
-        QString xUnit, yUnit;
+        QVector<double> x, y, err, errX, z;
+        QString xLabel, yLabel, zLabel, name;
+        QString xUnit, yUnit, zUnit;
         std::set<size_t> masked;  // indices of points left out; collect() takes them away
     };
     // A point of a curve, as the cells it comes from.
@@ -92,6 +94,36 @@ public:
     QRectF legendRect(int layer) const { return layer >= 0 && layer < geo_.size() ? geo_[layer].legend : QRectF(); }
 
     QRectF circuitRect(int layer) const { return layer >= 0 && layer < geo_.size() ? geo_[layer].circuit : QRectF(); }
+    QRectF scaleRect(int layer) const { return layer >= 0 && layer < geo_.size() ? geo_[layer].bar : QRectF(); }
+
+    bool colorRange(int layer, double& lo, double& hi) const;
+
+    // Texts and arrows. Which part is under the mouse: the text or the start of
+    // the arrow, its end, or all of it.
+    enum class Grip { Whole, Start, Tip };
+    int annotationAt(QPointF px, int& layer, Grip& grip) const;  // -1: none
+    void selectAnnotation(int layer, int index);
+    bool removeSelectedAnnotation();
+    // A new one there: an arrow has its end on that point.
+    AnnotationSpec newAnnotation(int layer, QPointF px, bool arrow) const;
+    struct AnnotationGeo {
+        bool shown = false;
+        QRectF text;
+        QPointF at, tip;
+        bool arrow = false;
+    };
+    AnnotationGeo annotationGeo(int layer, int index) const;
+    // From the data to a place of the frame or back, where it is now.
+    void anchor(int layer, AnnotationSpec& a, bool fixed) const;
+
+    // The boxes that show a part larger. While choosing, the next rectangle
+    // drawn with the mouse is the part of a new one.
+    void setInsetMode(bool on);
+    bool insetMode() const { return choose_; }
+    bool addInset(int layer, QRectF part);  // in pixels
+    int insetAt(QPointF px, int& layer) const;
+    QRectF insetRect(int layer, int index) const;
+
     // What a right click there offers; more is added by the window of the graph.
     void fillMenu(QMenu& m, QPoint at);
     void setMenuExtra(std::function<void(QMenu&, int layer)> f) { menuExtra_ = std::move(f); }
@@ -110,6 +142,10 @@ signals:
     void axisRequested(int layer, int axis);  // 0 X, 1 Y, 2 right Y: a double click on it
     void legendRequested(int layer);  // a double click on it
     void circuitRequested(int layer);  // a double click on it
+    void annotationRequested(int layer, int index, const AnnotationSpec& start);  // -1: a new one
+    void insetRequested(int layer, int index);
+    void scaleRequested(int layer);
+    void insetModeChanged(bool on);
     void resized();
 
 protected:
@@ -130,6 +166,9 @@ public:
         double step = 0;  // of the numbers, 0 = automatic
         bool log = false, reversed = false;
         double a = 0, b = 1;  // pixel range
+        double breakFrom = 0, breakTo = 0, share = 0;
+        bool broken() const { return breakTo > breakFrom && lo < breakFrom && breakTo < hi && (!log || breakFrom > 0) && lo < hi; }
+        double firstPart() const;  // of the length, without the gap
         double toPix(double v) const;
         double fromPix(double p) const;
     };
@@ -137,8 +176,16 @@ public:
         QRectF page, plot;
         Axis x, y, y2;
         bool hasY2 = false;
-        QRectF legend, circuit;
+        QRectF legend, circuit, bar;
+        double zLo = 0, zHi = 1;  // of the colours
         QVector<CursorGeo> cursors;
+        QVector<AnnotationGeo> annotations;
+        struct Inset {
+            QRectF box, plot;
+            Axis x, y;
+        };
+        QVector<Inset> insets;
+        QVector<std::shared_ptr<const sing::Field>> fields;  // of the maps
     };
 
 private:
@@ -149,7 +196,7 @@ private:
     QString hint_;
 
     // interaction
-    enum class Drag { None, Pan, Zoom, Cursor, Legend, Mask } drag_ = Drag::None;
+    enum class Drag { None, Pan, Zoom, Cursor, Legend, Mask, Annotation, Inset, InsetSize } drag_ = Drag::None;
     int dragLayer_ = -1, dragPart_ = All;
     int hoverLayer_ = -1, hoverPart_ = None;  // the axis under the mouse, highlighted
     QPointF dragStart_, dragNow_;
@@ -161,7 +208,19 @@ private:
     bool circuitDrag_ = false;  // Drag::Legend moves the circuit
     int circuitUnder(QPointF px) const;
     int legendUnder(QPointF px) const;  // the layer whose legend can be dragged from there, -1: none
+    int noteLayer_ = -1, note_ = -1;  // the selected text or arrow
+    Grip grip_ = Grip::Whole;
+    AnnotationSpec noteStart_;
+    int insetLayer_ = -1, inset_ = -1;  // the selected box
+    QRectF insetStart_;
+    bool onCorner(QPointF px, int layer, int index) const;  // that changes its size
+    void selectInset(int layer, int index);
+    bool removeSelectedInset();
+    bool grabs(QPointF px) const;  // something to drag is there
+    bool choose_ = false;
     std::function<void(QMenu&, int)> menuExtra_;
+    static QPointF place(const AnnotationSpec& a, const Geo& g, QPointF at);  // in pixels
+    static QPointF unplace(const AnnotationSpec& a, const Geo& g, QPointF px);
 
     // The series that can be drawn, with their data as it is drawn.
     struct Drawn {
@@ -172,9 +231,17 @@ private:
         QVector<int> rows;      // of each point, when some are left out
         QVector<double> outX, outY;  // those left out
         QVector<int> outRows;
+        std::shared_ptr<const sing::Field> field;  // of a map
         int row(int i) const { return rows.isEmpty() ? firstRow + i : rows[i]; }
     };
     QVector<Drawn> collect(const LayerSpec& L) const;
+    // Making the grid of a map takes longer than drawing it: the last ones stay.
+    struct Known {
+        QVector<double> x, y, z;
+        std::shared_ptr<const sing::Field> field;
+    };
+    mutable QVector<Known> known_;
+    std::shared_ptr<const sing::Field> fieldOf(const Data& d) const;
     static bool snapCursor(const QVector<Drawn>& ser, const Geo& g, CursorSpec& c, QPointF px, int only);
     // Puts a free one on the point of a curve nearest to px. It stays on the
     // curve it has, unless px is upon another one.
@@ -183,7 +250,8 @@ private:
     void renderCursors(QPainter& p, const LayerSpec& L, const QVector<Drawn>& ser, Geo& g);
     bool ownGraph() const;  // of the project, not of an analysis
 
-    void renderLayer(QPainter& p, const QRectF& page, LayerSpec& L, Geo& g, bool screen);
+    void renderLayer(QPainter& p, const QRectF& page, LayerSpec& L, Geo& g, bool screen, const InsetSpec* inset = nullptr);
+    void renderAnnotations(QPainter& p, const LayerSpec& L, Geo& g);
     void applyRange(int layer, const Geo& g, int parts = All);
     void setHover(int layer, int part);
     void showCursor();

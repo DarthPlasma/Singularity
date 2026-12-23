@@ -213,7 +213,7 @@ Seleziona le colonne Y e scegli un tipo dal menu *Grafico*: linea, dispersione, 
 | Doppio clic nel grafico | scala automatica |
 | Doppio clic su un asse o sul titolo | caratteri dell'asse |
 | Doppio clic sulla legenda | caratteri della legenda |
-| Trascinamento della legenda | la sposta |
+| Trascinamento di legenda, testi, frecce e riquadri | li sposta |
 | Tasto destro | tutte le altre funzioni |
 
 *Modifica → Annulla* (Ctrl+Z) e *Ripeti* valgono per il grafico in primo piano: zoom, spostamenti, cursori, dimensioni, proprietà, caratteri e serie aggiunte. Ogni grafico ricorda gli ultimi 100 passi, finché il progetto è aperto. Il nome del grafico non cambia.
@@ -225,9 +225,47 @@ Seleziona le colonne Y e scegli un tipo dal menu *Grafico*: linea, dispersione, 
 - **Assi:** titolo, intervallo, scala logaritmica o invertita.
 - **Un numero ogni:** la distanza tra un numero e il successivo. Vuoto è automatico; su un asse logaritmico sono decadi.
 - **Unità negli assi:** *Grandezza [unità]*, *Grandezza (unità)* o *Grandezza / unità*. Vale per i titoli automatici: quelli scritti a mano restano come sono.
-- **Serie:** colonne, barre di errore, righe da usare, stile, colore, asse Y destro. *Aggiungi serie* ne mette altre, anche da un altro foglio.
+- **Serie:** colonne, barre di errore su Y e su X, righe da usare, stile, colore, asse Y destro. *Aggiungi serie* ne mette altre, anche da un altro foglio.
 - **Simbolo:** scegliendone uno, i simboli compaiono anche su una linea; cerchio, quadrato, triangolo e rombo ci sono pieni e vuoti; *Nessuno* li toglie.
 - **Un simbolo ogni (righe):** 1 lo mette su ogni riga di dati, 10 su una ogni dieci. *Auto* li distanzia da solo secondo lo spazio, e li mostra tutti se sono pochi.
+
+Se accanto alla colonna X o Y c'è una colonna con ruolo *Errore X* o *Errore Y*, le barre di errore compaiono da sole.
+
+## Testi e frecce
+
+Con il tasto destro, *Testi e frecce*, aggiungi un testo, una freccia o un testo da cui parte una freccia. Il testo può avere più righe e gli stessi comandi dei titoli (vedi *Legenda, pedici e apici*).
+
+- **Trascina** il testo o la punta per spostarli; un doppio clic li modifica, **Canc** elimina quello selezionato.
+- **Posizione:** *Sui dati* segue zoom e assi; *Fermo nel riquadro* resta dov'è.
+
+## Ingrandire una zona
+
+*Grafico → Riquadro ingrandito*, poi traccia un rettangolo sulla zona. Compare un riquadro con quella parte ingrandita e i suoi assi, dove copre meno dati.
+
+![Un riquadro ingrandito, un testo, una freccia e le barre di errore su X e Y.](riquadro)
+
+Il riquadro si trascina e si allarga dall'angolo in basso a destra. La rotella sopra il riquadro cambia la zona che mostra. Con un doppio clic scrivi l'intervallo esatto e scegli se segnare la zona sul grafico.
+
+## Assi interrotti
+
+Quando due serie sono molto lontane, l'asse può saltare il tratto vuoto. In *Intervallo degli assi…* scrivi *Interruzione da* e *a*; *Prima parte* dice quanto asse occupa il tratto prima dell'interruzione.
+
+![Un asse Y interrotto tra 10 e 880.](interrotto)
+
+> I dati dentro il tratto saltato non si vedono. L'interruzione non si può usare insieme a *Stessa scala su X e Y*.
+
+## Mappe di colore
+
+*Grafico → Mappa di colore…* disegna un numero Z come colore su X e Y. I dati possono essere:
+
+- **Tre colonne X, Y e Z.** I punti possono stare su una griglia o essere sparsi: in questo caso il colore è interpolato tra punti vicini, e fuori dalla zona dei punti non c'è niente.
+- **Una tabella**, con una colonna per ogni valore di Y: per esempio spettri a tempi diversi. Se i nomi delle colonne contengono un numero, quello diventa la Y.
+
+![Una mappa da punti sparsi, con le curve di livello.](mappa)
+
+Un doppio clic sulla barra dei colori, o *Scala di colori…* con il tasto destro, cambia colori, intervallo, titolo e curve di livello.
+
+Per colorare i **simboli** di un grafico a dispersione secondo una terza colonna, scegli *Colore da (Z)* nelle proprietà del grafico.
 
 ## Escludere punti
 
@@ -306,7 +344,7 @@ I cursori si trascinano. Un clic ne seleziona uno e **Canc** lo elimina. L'etich
 
 Dal navigatore un preset si rinomina, si elimina o si esporta come file `.gsd`. *File → Importa preset (.gsd)…* lo porta in un altro progetto.
 
-> Caratteri, dimensioni, cursori e preset valgono per i grafici del progetto, non per i disegni dentro le finestre di analisi.
+> Caratteri, dimensioni, cursori, testi, riquadri ingranditi e preset valgono per i grafici del progetto, non per i disegni dentro le finestre di analisi.
 
 # Layout: più grafici in una pagina
 

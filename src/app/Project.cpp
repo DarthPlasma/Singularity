@@ -682,7 +682,8 @@ QStringList Project::mixedUnits(const GraphSpec& g) const {
             QVector<Seen> seen;
             for (const SeriesSpec& s : L.series) {
                 const Worksheet* w = s.sheet ? sheet(s.sheet) : nullptr;
-                const Column* y = w ? w->byId(s.yCol) : nullptr;
+                const bool table = !s.zCols.isEmpty();  // its Y are not in a column
+                const Column* y = w && !(table && axis > 0) ? w->byId(table ? s.zCols.first() : s.yCol) : nullptr;
                 if (!y || y->kind != ColumnKind::Number || (axis > 0 && s.y2 != (axis == 2))) continue;
                 const Column* c = axis > 0 ? y : s.xCol ? w->byId(s.xCol) : nullptr;
                 if (c && c->kind != ColumnKind::Number) c = nullptr;  // drawn against the row
@@ -723,14 +724,38 @@ QStringList Project::mixedUnits(const GraphSpec& g) const {
 bool Project::seriesData(const SeriesSpec& s, PlotWidget::Data& d) const {
     Worksheet* w = sheet(s.sheet);
     if (!w) return false;
-    const Column* yc = w->byId(s.yCol);
-    if (!yc || yc->kind != ColumnKind::Number) return false;
-    d.y = QVector<double>(yc->data.begin(), yc->data.end());
     // the unit as the label of the axis has it, in the brackets at its end
     auto unitOf = [](const Column& c, const QString& label) {
         const QString name = qs(c.displayName());
         return label.size() > name.size() + 3 ? label.mid(name.size() + 2).chopped(1) : QString();
     };
+    if (!s.zCols.isEmpty()) {
+        // a table: a point for each of its cells
+        const Column* xc = s.xCol ? w->byId(s.xCol) : nullptr;
+        if (xc && xc->kind != ColumnKind::Number) xc = nullptr;
+        d.xLabel = xc ? qs(xc->axisLabel()) : tx("Riga");
+        if (xc) d.xUnit = unitOf(*xc, d.xLabel);
+        for (int k = 0; k < s.zCols.size() && k < s.zAt.size(); ++k) {
+            const Column* c = w->byId(s.zCols[k]);
+            if (!c || c->kind != ColumnKind::Number || !std::isfinite(s.zAt[k])) continue;
+            if (d.zUnit.isEmpty()) {  // of the name of a column there is no use: it is one Y
+                QString label = qs(c->axisLabel());
+                d.zUnit = unitOf(*c, label);
+            }
+            const int n = static_cast<int>(xc ? std::min(c->data.size(), xc->data.size()) : c->data.size());
+            for (int i = std::max(0, s.firstRow - 1); i < (s.lastRow > 0 ? std::min(n, s.lastRow) : n); ++i) {
+                const size_t row = static_cast<size_t>(i);
+                const bool out = c->masked.count(row) || (xc && xc->masked.count(row));
+                d.x << (xc ? xc->data[row] : i + 1);
+                d.y << s.zAt[k];
+                d.z << (out ? std::nan("") : c->data[row]);
+            }
+        }
+        return !d.x.isEmpty();
+    }
+    const Column* yc = w->byId(s.yCol);
+    if (!yc || yc->kind != ColumnKind::Number) return false;
+    d.y = QVector<double>(yc->data.begin(), yc->data.end());
     d.yLabel = qs(yc->axisLabel());
     d.yUnit = unitOf(*yc, d.yLabel);
     d.name = qs(yc->comment).simplified();  // in the legend
@@ -747,6 +772,12 @@ bool Project::seriesData(const SeriesSpec& s, PlotWidget::Data& d) const {
     }
     if (const Column* ec = s.errCol ? w->byId(s.errCol) : nullptr)
         d.err = QVector<double>(ec->data.begin(), ec->data.end());
+    if (const Column* ec = s.errXCol ? w->byId(s.errXCol) : nullptr) d.errX = QVector<double>(ec->data.begin(), ec->data.end());
+    if (const Column* zc = s.zCol ? w->byId(s.zCol) : nullptr; zc && zc->kind == ColumnKind::Number) {
+        d.z = QVector<double>(zc->data.begin(), zc->data.end());
+        d.zLabel = qs(zc->axisLabel());
+        d.zUnit = unitOf(*zc, d.zLabel);
+    }
     d.masked = yc->masked;
     if (xc && xc->kind == ColumnKind::Number) d.masked.insert(xc->masked.begin(), xc->masked.end());
     int n = std::min(d.x.size(), d.y.size());

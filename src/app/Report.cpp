@@ -170,7 +170,8 @@ void writeGraph(QTextStream& out, const Project& p, const GraphSpec& g) {
             if (!s.sheet) out << "inline " << s.x.size() << " points";
             else
                 out << "sheet " << (w ? "\"" + QString::fromStdString(w->name) + "\"" : QString("(missing)")) << " x "
-                    << colName(s.xCol) << " y " << colName(s.yCol) << (s.errCol ? " err " + colName(s.errCol) : QString());
+                    << colName(s.xCol) << " y " << colName(s.yCol) << (s.errCol ? " err " + colName(s.errCol) : QString()) << (s.errXCol ? " errX " + colName(s.errXCol) : QString())
+                    << (s.zCol ? " z " + colName(s.zCol) : QString()) << (s.zCols.isEmpty() ? QString() : QString(" z of %1 columns").arg(s.zCols.size()));
             if (s.firstRow || s.lastRow) out << ", rows " << s.firstRow << ".." << s.lastRow;
             out << (s.y2 ? ", right axis" : "") << (s.negateY ? ", -y" : "") << "\n";
         }

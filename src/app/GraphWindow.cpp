@@ -37,7 +37,7 @@ GraphWindow::GraphWindow(Project* p, quint64 id, QWidget* parent) : QWidget(pare
     lay->addWidget(warning_);
     lay->addWidget(status_);
     connect(plot_, &PlotWidget::hover, this, [this](const QString& t) {
-        if (!plot_->maskMode()) status_->setText(t);
+        if (!plot_->maskMode() && !plot_->insetMode()) status_->setText(t);
     });
     connect(plot_, &PlotWidget::maskModeChanged, this, [this](bool on) {
         status_->setText(on ? tx("Clic su un punto: lo esclude o lo include di nuovo · trascina: esclude un rettangolo (Maiusc: include) · Esc: fine") : QString(" "));
@@ -56,6 +56,24 @@ GraphWindow::GraphWindow(Project* p, quint64 id, QWidget* parent) : QWidget(pare
     connect(plot_, &PlotWidget::exportRequested, this, &GraphWindow::exportImage);
     connect(plot_, &PlotWidget::axisRequested, this, &GraphWindow::axisStyle);
     connect(plot_, &PlotWidget::circuitRequested, this, &GraphWindow::circuit);
+    auto held = [this](auto dialog) {  // shown while choosing: a single step to undo
+        project_->holdGraph(id_);
+        dialog();
+        project_->releaseGraph(id_);
+    };
+    connect(plot_, &PlotWidget::annotationRequested, this, [this, held](int layer, int k, const AnnotationSpec& start) {
+        held([&] { AnnotationDialog(plot_, layer, k, start, this).exec(); });
+    });
+    connect(plot_, &PlotWidget::insetRequested, this, [this, held](int layer, int k) {
+        held([&] { InsetDialog(plot_, layer, k, this).exec(); });
+    });
+    connect(plot_, &PlotWidget::scaleRequested, this, [this, held](int layer) {
+        held([&] { ColorScaleDialog(plot_, layer, this).exec(); });
+    });
+    connect(plot_, &PlotWidget::insetModeChanged, this, [this](bool on) {
+        status_->setText(on ? tx("Traccia con il mouse un rettangolo sulla zona da ingrandire · Esc: annulla") : QString(" "));
+        status_->setStyleSheet(on ? "color:#084298; background:#cfe2ff; padding:2px 6px;" : "color:#555; padding:2px 6px;");
+    });
     connect(plot_, &PlotWidget::legendRequested, this, [this](int layer) {
         project_->holdGraph(id_);  // shown while choosing: a single step to undo
         LegendStyleDialog(plot_, layer, this).exec();

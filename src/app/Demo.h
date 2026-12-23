@@ -20,4 +20,7 @@ bool mcp(MainWindow& mw, const QString& dir);
 // Batteries, electrochemistry on columns and the richer fits (--demo-methods <dir>).
 bool methods(MainWindow& mw, const QString& dir);
 
+// What a graph has besides its curves (--demo-graphs <dir>).
+bool graphs(MainWindow& mw, const QString& dir);
+
 }

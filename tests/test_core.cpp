@@ -11,6 +11,7 @@
 #include "core/elements.h"
 #include "core/expr.h"
 #include "core/extrema.h"
+#include "core/field.h"
 #include "core/richtext.h"
 #include "core/spline.h"
 #include "core/textio.h"
@@ -1484,10 +1485,75 @@ static void testModels() {
     NEAR(g.r2All, 1, 1e-9);
 }
 
+static void testField() {
+    // a grid with a missing point and one given twice
+    std::vector<double> x, y, z;
+    for (int j = 0; j < 4; ++j)
+        for (int i = 0; i < 5; ++i)
+            if (i != 2 || j != 1) x.push_back(i * 0.1), y.push_back(10.0 * j), z.push_back(i + 10 * j);
+    x.push_back(0), y.push_back(0), z.push_back(2);
+    sing::Field f = sing::makeField(x, y, z);
+    CHECK(f.regular && f.x.size() == 5 && f.y.size() == 4);
+    NEAR(f.cell(0, 0), 1, 1e-12);
+    CHECK(std::isnan(f.cell(2, 1)));
+    NEAR(f.at(0.35, 25), 28.5, 1e-9);
+    CHECK(std::isnan(f.at(0.15, 5)) && std::isnan(f.at(-0.01, 5)));
+    NEAR(f.at(0.1, 10), 11, 1e-12);  // on a point beside the missing one
+    NEAR(f.nearest(0.44, 34), 34, 1e-12);
+    CHECK(std::isnan(f.nearest(0.46, 0)));
+    const auto e = sing::cellEdges(f.y);
+    CHECK(e.size() == 5 && e[0] == -5 && e[4] == 35);
+
+    // scattered points of a plane give the plane back, everywhere inside
+    x.clear(), y.clear(), z.clear();
+    unsigned seed = 7;
+    auto rnd = [&seed] { seed = seed * 1103515245u + 12345u; return ((seed >> 16) & 0x7fff) / 32768.0; };
+    for (double cx : {0.0, 1.0})
+        for (double cy : {0.0, 1.0}) x.push_back(cx), y.push_back(cy);
+    for (int k = 0; k < 3000; ++k) x.push_back(rnd()), y.push_back(rnd());
+    for (size_t k = 0; k < x.size(); ++k) z.push_back(3 + 2 * x[k] - 5 * y[k]);
+    f = sing::makeField(x, y, z);
+    CHECK(!f.regular);
+    int missing = 0;
+    double worst = 0;
+    for (size_t j = 0; j < f.y.size(); ++j)
+        for (size_t i = 0; i < f.x.size(); ++i) {
+            const double v = f.cell(i, j);
+            if (!std::isfinite(v)) ++missing;
+            else worst = std::max(worst, std::fabs(v - (3 + 2 * f.x[i] - 5 * f.y[j])));
+        }
+    CHECK(missing == 0);
+    CHECK(worst < 1e-6);
+    double area = 0;  // the triangles cover the square once
+    const auto t = sing::triangulate(x, y);
+    for (const auto& k : t) {
+        const size_t a = static_cast<size_t>(k[0]), b = static_cast<size_t>(k[1]), c = static_cast<size_t>(k[2]);
+        area += std::fabs((x[b] - x[a]) * (y[c] - y[a]) - (x[c] - x[a]) * (y[b] - y[a])) / 2;
+    }
+    NEAR(area, 1, 1e-6);
+
+    // contour of a cone: a circle
+    x.clear(), y.clear(), z.clear();
+    for (int j = 0; j <= 80; ++j)
+        for (int i = 0; i <= 80; ++i) x.push_back(i / 40.0 - 1), y.push_back(j / 40.0 - 1), z.push_back(std::hypot(x.back(), y.back()));
+    f = sing::makeField(x, y, z);
+    double length = 0;
+    worst = 0;
+    for (const auto& s : sing::contour(f, 0.5)) {
+        length += std::hypot(s.x1 - s.x0, s.y1 - s.y0);
+        worst = std::max(worst, std::fabs(std::hypot(s.x0, s.y0) - 0.5));
+    }
+    NEAR(length, 3.14159265, 1e-3);
+    CHECK(worst < 1e-3);
+    CHECK((sing::roundLevels(0, 10, 4) == std::vector<double>{2, 4, 6, 8}));
+    CHECK(sing::makeField({1, 1}, {1, 2}, {1, 2}).empty());
+}
+
 int main() {
     testBattery();
     testMethods();
     testModels();
+    testField();
     std::printf("Unità\n");
     testUnits();
     std::printf("Formule\n");

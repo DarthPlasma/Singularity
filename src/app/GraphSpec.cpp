@@ -61,6 +61,7 @@ QJsonObject axisJson(const AxisSpec& a) {
     QJsonObject o{{"title", a.title}, {"auto", a.autoRange}, {"min", a.min}, {"max", a.max},
                   {"log", a.log},     {"reversed", a.reversed}};
     if (a.step > 0) o["step"] = a.step;
+    if (a.hasBreak()) o["break"] = QJsonArray{a.breakFrom, a.breakTo, a.breakShare};
     if (a.numbers != TextStyle{}) o["numbers"] = styleJson(a.numbers);
     if (a.titleStyle != TextStyle{}) o["titleStyle"] = styleJson(a.titleStyle);
     return o;
@@ -75,6 +76,11 @@ AxisSpec axisFrom(const QJsonObject& o) {
     a.log = o["log"].toBool();
     a.reversed = o["reversed"].toBool();
     a.step = std::max(0.0, o["step"].toDouble(0));
+    if (const QJsonArray b = o["break"].toArray(); b.size() == 3 && b[1].toDouble() > b[0].toDouble()) {
+        a.breakFrom = b[0].toDouble();
+        a.breakTo = b[1].toDouble();
+        a.breakShare = std::clamp(b[2].toDouble(), 0.0, 0.95);
+    }
     a.numbers = styleFrom(o["numbers"].toObject());
     a.titleStyle = styleFrom(o["titleStyle"].toObject());
     return a;
@@ -118,7 +124,17 @@ QJsonObject toJson(const GraphSpec& g) {
                           {"legend", s.inLegend},
                           {"fillTo", s.fillTo},
                           {"fillColor", s.fillColor.name(QColor::HexArgb)}};
+            if (s.errXCol) o["errX"] = QString::number(s.errXCol);
+            if (s.zCol) o["z"] = QString::number(s.zCol);
+            if (!s.zCols.isEmpty()) {
+                QJsonArray ids;
+                for (quint64 id : s.zCols) ids.append(QString::number(id));
+                o["zs"] = ids;
+                o["zAt"] = vec(s.zAt);
+            }
             if (s.sheet == 0) {
+                if (!s.errX.isEmpty()) o["exd"] = vec(s.errX);
+                if (!s.z.isEmpty()) o["zd"] = vec(s.z);
                 o["xd"] = vec(s.x);
                 o["yd"] = vec(s.y);
                 o["ed"] = vec(s.err);
@@ -128,6 +144,18 @@ QJsonObject toJson(const GraphSpec& g) {
         QJsonArray cursors;
         for (const CursorSpec& c : l.cursors)
             cursors.append(QJsonObject{{"kind", static_cast<int>(c.kind)}, {"series", c.series}, {"x", c.x}, {"y", c.y}});
+        QJsonArray annotations;
+        for (const AnnotationSpec& a : l.annotations)
+            annotations.append(QJsonObject{{"text", a.text}, {"arrow", a.arrow}, {"fixed", a.fixed}, {"x", a.at.x()}, {"y", a.at.y()}, {"tipX", a.tip.x()}, {"tipY", a.tip.y()},
+                                           {"style", styleJson(a.style)}, {"color", a.color.name(QColor::HexArgb)}, {"width", a.width}, {"frame", a.frame}});
+        QJsonArray insets;
+        for (const InsetSpec& i : l.insets)
+            insets.append(QJsonObject{{"part", QJsonArray{i.x0, i.x1, i.y0, i.y1}},
+                                      {"place", QJsonArray{i.place.x(), i.place.y(), i.place.width(), i.place.height()}},
+                                      {"region", i.region}, {"links", i.links}, {"numbers", i.numbers}});
+        const ColorScaleSpec& c = l.scale;
+        const QJsonObject scale{{"map", c.map}, {"reversed", c.reversed}, {"log", c.log}, {"auto", c.autoRange}, {"min", c.min}, {"max", c.max},
+                                {"title", c.title}, {"bar", c.bar}, {"smooth", c.smooth}, {"contours", c.contours}};
         QJsonArray legendAt;
         if (l.legendAt) legendAt = {l.legendAt->x(), l.legendAt->y()};
         QJsonObject circuit;
@@ -135,6 +163,9 @@ QJsonObject toJson(const GraphSpec& g) {
             circuit = {{"text", l.circuit}, {"x", l.circuitAt.x()}, {"y", l.circuitAt.y()}, {"width", l.circuitWidth}, {"frame", l.circuitFrame}};
         layers.append(QJsonObject{{"legendAt", legendAt},
                                   {"circuit", circuit},
+                                  {"annotations", annotations},
+                                  {"insets", insets},
+                                  {"scale", scale},
                                   {"legendStyle", styleJson(l.legendStyle)},
                                   {"cursors", cursors},
                                   {"cursorDelta", l.cursorDelta},
@@ -194,7 +225,12 @@ GraphSpec graphFromJson(const QJsonObject& o) {
             s.firstRow = so["from"].toInt();
             s.lastRow = so["to"].toInt();
             s.name = so["name"].toString();
-            s.style = static_cast<SeriesStyle>(so["style"].toInt());
+            s.errXCol = so["errX"].toString().toULongLong();
+            s.zCol = so["z"].toString().toULongLong();
+            for (const auto& id : so["zs"].toArray()) s.zCols.append(id.toString().toULongLong());
+            s.zAt = vecFrom(so["zAt"]);
+            s.zAt.resize(s.zCols.size());
+            s.style = static_cast<SeriesStyle>(std::clamp(so["style"].toInt(), 0, static_cast<int>(SeriesStyle::Map)));
             s.color = QColor(so["color"].toString());
             s.width = so["width"].toDouble(1.5);
             s.pen = static_cast<Qt::PenStyle>(so["pen"].toInt(1));
@@ -210,6 +246,8 @@ GraphSpec graphFromJson(const QJsonObject& o) {
                 s.x = vecFrom(so["xd"]);
                 s.y = vecFrom(so["yd"]);
                 s.err = vecFrom(so["ed"]);
+                s.errX = vecFrom(so["exd"]);
+                s.z = vecFrom(so["zd"]);
             }
             l.series.append(s);
         }
@@ -222,6 +260,45 @@ GraphSpec graphFromJson(const QJsonObject& o) {
             c.x = co["x"].toDouble();
             c.y = co["y"].toDouble();
             l.cursors.append(c);
+        }
+        for (const auto& av : lo["annotations"].toArray()) {
+            const QJsonObject ao = av.toObject();
+            AnnotationSpec a;
+            a.text = ao["text"].toString();
+            a.arrow = static_cast<AnnotationSpec::Arrow>(std::clamp(ao["arrow"].toInt(), 0, 3));
+            a.fixed = ao["fixed"].toBool();
+            a.at = {ao["x"].toDouble(), ao["y"].toDouble()};
+            a.tip = {ao["tipX"].toDouble(), ao["tipY"].toDouble()};
+            a.style = styleFrom(ao["style"].toObject());
+            if (const QColor c(ao["color"].toString()); c.isValid()) a.color = c;
+            a.width = std::clamp(ao["width"].toDouble(1), 0.1, 20.0);
+            a.frame = ao["frame"].toBool();
+            if (!a.text.isEmpty() || a.arrow != AnnotationSpec::NoArrow) l.annotations.append(a);
+        }
+        for (const auto& iv : lo["insets"].toArray()) {
+            const QJsonObject io = iv.toObject();
+            const QJsonArray p = io["part"].toArray(), r = io["place"].toArray();
+            InsetSpec i;
+            if (p.size() != 4 || r.size() != 4) continue;
+            i.x0 = p[0].toDouble(), i.x1 = p[1].toDouble(), i.y0 = p[2].toDouble(), i.y1 = p[3].toDouble();
+            if (!(i.x1 > i.x0) || !(i.y1 > i.y0)) continue;
+            i.place = {std::clamp(r[0].toDouble(), 0.0, 1.0), std::clamp(r[1].toDouble(), 0.0, 1.0), std::clamp(r[2].toDouble(), 0.1, 1.0), std::clamp(r[3].toDouble(), 0.1, 1.0)};
+            i.region = io["region"].toBool(true);
+            i.links = io["links"].toBool(true);
+            i.numbers = io["numbers"].toBool(true);
+            l.insets.append(i);
+        }
+        if (const QJsonObject c = lo["scale"].toObject(); !c.isEmpty()) {
+            l.scale.map = std::max(0, c["map"].toInt());
+            l.scale.reversed = c["reversed"].toBool();
+            l.scale.log = c["log"].toBool();
+            l.scale.autoRange = c["auto"].toBool(true);
+            l.scale.min = c["min"].toDouble(0);
+            l.scale.max = c["max"].toDouble(1);
+            l.scale.title = c["title"].toString();
+            l.scale.bar = c["bar"].toBool(true);
+            l.scale.smooth = c["smooth"].toBool(true);
+            l.scale.contours = std::clamp(c["contours"].toInt(), 0, 100);
         }
         g.layers.append(l);
     }
@@ -261,9 +338,12 @@ QJsonObject graphPreset(const GraphSpec& g) {
         for (const char* k : {"equal", "legend", "legendStyle", "grid", "unitStyle"}) to[k] = from[k];
         for (const char* k : {"x", "y", "y2"}) {
             QJsonObject a = from[k].toObject();
-            for (const char* data : {"title", "auto", "min", "max", "step"}) a.remove(data);
+            for (const char* data : {"title", "auto", "min", "max", "step", "break"}) a.remove(data);
             to[k] = a;
         }
+        QJsonObject scale = from["scale"].toObject();
+        for (const char* data : {"title", "auto", "min", "max", "log"}) scale.remove(data);
+        to["scale"] = scale;
         QJsonArray series;
         for (const auto& sv : from["series"].toArray()) {
             const QJsonObject s = sv.toObject();
@@ -303,11 +383,18 @@ void applyGraphPreset(GraphSpec& g, const QJsonObject& preset) {
         L.legendStyle = P.legendStyle;
         L.grid = P.grid;
         L.unitStyle = P.unitStyle;
+        if (L.hasColors()) {  // the look, not what belongs to the numbers
+            L.scale.map = P.scale.map;
+            L.scale.reversed = P.scale.reversed;
+            L.scale.bar = P.scale.bar;
+            L.scale.smooth = P.scale.smooth;
+            L.scale.contours = P.scale.contours;
+        }
         for (int k = 0; k < L.series.size() && !P.series.isEmpty(); ++k) {
             SeriesSpec& s = L.series[k];
             const SeriesSpec& q = P.series[std::min<int>(k, P.series.size() - 1)];
             const bool own = k < P.series.size();  // more curves than the preset: like its last one, in other colours
-            s.style = q.style;
+            if (s.style != SeriesStyle::Map && q.style != SeriesStyle::Map) s.style = q.style;
             s.width = q.width;
             s.pen = q.pen;
             s.symbol = own ? q.symbol : static_cast<SymbolShape>(k % 6);
