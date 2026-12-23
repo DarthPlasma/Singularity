@@ -61,6 +61,7 @@ jobs:
       - name: The package on its own
         shell: pwsh
         run: |
+          $env:SINGULARITY_PYTHON = (Get-Command python).Source
           $env:PATH = "C:\Windows\System32;C:\Windows"
           $env:QT_QPA_PLATFORM = "offscreen"
           # piping the output makes PowerShell wait for a windowed program to end
@@ -69,6 +70,9 @@ jobs:
           # https from the package: the notice of new versions
           .\Singularity-windows\Singularity.exe --check-updates | Out-Host
           if ($LASTEXITCODE -ne 0) { throw "the packaged app cannot reach GitHub" }
+          # scripts, in the Python of this machine
+          .\Singularity-windows\Singularity.exe --demo-scripts "$PWD\windows-shots\scripts" | Out-Host
+          if ($LASTEXITCODE -ne 0) { throw "Python scripts do not work in the package" }
           if (Test-Path Singularity-windows\debug) { Remove-Item -Recurse -Force Singularity-windows\debug }
 
       - uses: actions/upload-artifact@v4
@@ -145,6 +149,9 @@ jobs:
           test -f ../linux-shots/7-butler-volmer.png
           # https from the package: the notice of new versions
           env -i PATH=/usr/bin:/bin HOME="$HOME" QT_QPA_PLATFORM=offscreen ./squashfs-root/AppRun --check-updates
+          # scripts, in the Python of this machine
+          env -i PATH=/usr/bin:/bin HOME="$HOME" QT_QPA_PLATFORM=offscreen APPIMAGE="$PWD/x" \
+            ./squashfs-root/AppRun --demo-scripts "$PWD/../linux-shots/scripts"
           rm -rf squashfs-root debug
 
       - uses: actions/upload-artifact@v4
