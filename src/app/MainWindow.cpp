@@ -62,6 +62,7 @@
 #include "app/Presets.h"
 #include "app/PlotDialogs.h"
 #include "app/TableDialogs.h"
+#include "app/Updates.h"
 #include "app/WorksheetWindow.h"
 
 using sing::Column;
@@ -240,6 +241,11 @@ void MainWindow::buildSettingsMenu() {
                 QProcess::startDetached(QCoreApplication::applicationFilePath(), {});
         });
     }
+    menu->addSeparator();
+    QAction* news = menu->addAction(tx("Avvisa se c'è una versione nuova"));
+    news->setCheckable(true);
+    news->setChecked(Updates::enabled());
+    connect(news, &QAction::toggled, this, [](bool on) { Updates::setEnabled(on); });
 }
 
 // ------------------------------------------------------------------ menus
@@ -390,6 +396,7 @@ void MainWindow::buildMenus() {
 
     analysis::buildMenus(*this, menuBar());
 
+    updates_ = new Updates(this);
     buildSettingsMenu();
     mcp_ = new mcp::Server(this);
     mcp_->buildMenu(menuBar()->addMenu("MCP"));
@@ -410,6 +417,7 @@ void MainWindow::buildMenus() {
         d->setAttribute(Qt::WA_DeleteOnClose);
         d->show();
     });
+    help->addAction(tx("Controlla aggiornamenti…"), this, [this] { updates_->ask(); });
     help->addAction(tx("Informazioni su Singularity"), this, [this] {
         QMessageBox::about(this, tx("Singularity"),
                            QString(tx("<h3>Singularity %1</h3><p>Analisi, calcolo e grafici a colonne con unità di misura.</p>"

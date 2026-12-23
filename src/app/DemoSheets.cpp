@@ -6,7 +6,13 @@
 #include <QHeaderView>
 #include <QMdiArea>
 #include <QMdiSubWindow>
+#include <QMessageBox>
+#include <QPushButton>
+#include <QSettings>
 #include <QTableView>
+#include <QTcpServer>
+#include <QTcpSocket>
+#include <QThread>
 #include <cmath>
 #include <cstdio>
 #include <random>
@@ -18,6 +24,7 @@
 #include "app/MainWindow.h"
 #include "app/PlotWidget.h"
 #include "app/TableDialogs.h"
+#include "app/Updates.h"
 #include "app/WorksheetWindow.h"
 
 using sing::Column;
@@ -252,6 +259,68 @@ bool sheets(MainWindow& mw, const QString& dir) {
         settle();
         sw->parentWidget()->grab().save(out.filePath("unito.png"));
     }
+    // ---- the notice of a new version, from a server of our own
+    {
+        check(Updates::newer(R"({"tag_name":"v0.10.0"})", "0.9.1") == "0.10.0" && Updates::newer(R"({"tag_name":"v0.9.1"})", "0.9.1").isEmpty() && Updates::newer(R"({"tag_name":"v0.9.0"})", "0.9.1").isEmpty() &&
+                  Updates::newer(R"({"tag_name":"v1.0.0-beta"})", "0.9.1").isEmpty() && Updates::newer("<html>", "0.9.1").isEmpty(),
+              "versioni a confronto");
+        QSettings keep;  // those of the user come back at the end
+        const QVariant last = keep.value("updates/last"), skip = keep.value("updates/skip");
+        QByteArray answer = R"({"tag_name":"v99.1.0"})";
+        QTcpServer server;
+        server.listen(QHostAddress::LocalHost);
+        QObject::connect(&server, &QTcpServer::newConnection, &server, [&] {
+            QTcpSocket* c = server.nextPendingConnection();
+            QObject::connect(c, &QTcpSocket::readyRead, c, [c, &answer] {
+                if (!c->readAll().contains("\r\n\r\n")) return;
+                c->write("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: " + QByteArray::number(answer.size()) + "\r\n\r\n" + answer);
+                c->disconnectFromHost();
+            });
+        });
+        Updates u(&mw);
+        u.setSource(QUrl(QString("http://127.0.0.1:%1/").arg(server.serverPort())));
+        auto wait = [&](bool box) {
+            for (int k = 0; k < 100 && (!box || !u.box()); ++k) {
+                QApplication::processEvents();
+                QThread::msleep(box ? 20 : 3);
+            }
+        };
+        auto press = [&](const QString& text) {
+            for (auto* b : u.box()->buttons())
+                if (b->text() == text) return b->click();
+        };
+        keep.remove("updates/skip");
+        u.ask(false);
+        wait(true);
+        const bool told = u.box() && u.box()->text().contains("99.1.0");
+        check(told, "una versione nuova si annuncia");
+        if (told) {
+            settle();
+            u.box()->grab().save(out.filePath("versione.png"));
+            press(tx("Salta questa"));
+            wait(false);
+            u.ask(false);
+            wait(false);
+            check(!u.box(), "saltata: non si ripete");
+        }
+        answer = R"({"tag_name":"v0.0.1"})";
+        u.ask();
+        wait(true);
+        check(u.box() && u.box()->text().contains(SINGULARITY_VERSION) && u.box()->buttons().size() == 1, "gia' aggiornato");
+        if (u.box()) u.box()->close();
+        wait(false);
+        server.close();
+        u.ask(false);
+        wait(false);
+        check(!u.box(), "senza rete all'avvio non dice niente");
+        auto back = [&keep](const char* k, const QVariant& v) {
+            if (v.isValid()) keep.setValue(k, v);
+            else keep.remove(k);
+        };
+        back("updates/last", last);
+        back("updates/skip", skip);
+    }
+
     mdi->closeAllSubWindows();
     p->clear();
     p->setModified(false);

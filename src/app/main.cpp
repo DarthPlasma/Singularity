@@ -13,6 +13,7 @@
 #include "app/Report.h"
 #include "app/MainWindow.h"
 #include "app/Mcp.h"
+#include "app/Updates.h"
 
 namespace {
 class App : public QApplication {
@@ -78,9 +79,11 @@ int main(int argc, char** argv) {
     }
     // a program that dies without saving, for the check of the recovery
     if (int at = args.indexOf("--demo-crash"); at > 0 && at + 1 < args.size()) demo::crash(w, args[at + 1]);
+    if (args.contains("--check-updates")) return w.updates()->probe();
     w.startSession(Recovery::defaultFolder(), "recentProjects");
     w.mcp()->restore();
     for (int i = 1; i < args.size(); ++i) w.openFile(args[i]);
     QTimer::singleShot(0, &w, &MainWindow::offerRecovery);
+    QTimer::singleShot(3000, w.updates(), &Updates::atStart);
     return app.exec();
 }

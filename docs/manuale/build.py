@@ -65,10 +65,12 @@ def convert(lines):
         if para:
             out.append("<p>" + inline(" ".join(para)) + "</p>")
         if items:
-            out.append("<ul>")
-            for depth, text in items:
-                out.append(("<li class='sub'>" if depth else "<li>") + inline(text) + "</li>")
-            out.append("</ul>")
+            tag = "ol" if items[0][2] else "ul"
+            out.append(f"<{tag}>")
+            for depth, text, number in items:
+                kind = " class='sub'" if depth else f" value='{number}'" if number else ""
+                out.append(f"<li{kind}>" + inline(text) + "</li>")
+            out.append(f"</{tag}>")
         if rows:
             out.append("<table>")
             for k, row in enumerate(rows):
@@ -97,6 +99,9 @@ def convert(lines):
             anchor = f"c{chapter}s{section}"
             toc.append((2, f"{chapter}.{section}", title, anchor))
             out.append(f"<h2 id='{anchor}'><span class='n'>{chapter}.{section}</span>{inline(title)}</h2>")
+        elif line.startswith("### "):
+            flush()
+            out.append(f"<h3>{inline(line[4:].strip())}</h3>")
         elif m := re.match(r"!\[(.*)\]\((.*)\)", line):
             flush()
             src = picture(m.group(2))
@@ -114,16 +119,16 @@ def convert(lines):
             cells = [c.strip() for c in line.strip().strip("|").split("|")]
             if not all(re.fullmatch(r"-+", c) for c in cells):
                 rows.append(cells)
-        elif re.match(r"\s*- ", line):
+        elif m := re.match(r"\s*(?:-|(\d+)\.) ", line):
             if para:
                 out.append("<p>" + inline(" ".join(para)) + "</p>")
                 para = []
             depth = 1 if line.startswith("  ") else 0
-            items.append((depth, re.sub(r"^\s*- ", "", line)))
+            items.append((depth, line[m.end():], m.group(1)))
         else:
             if items and raw.startswith("  "):
-                d, t = items[-1]
-                items[-1] = (d, t + " " + line.strip())
+                d, t, n = items[-1]
+                items[-1] = (d, t + " " + line.strip(), n)
             else:
                 para.append(line.strip())
     flush()
@@ -133,6 +138,7 @@ def convert(lines):
 # name: file of raw/, and the part of it to keep
 FULL = (0, 0, 1, 0.78)
 FIGURES = {
+    "versione": ("versione",),
     "finestra-serie": ("m-serie-fit-finestra",), "serie-fit": ("m-serie-fit",), "serie-tabella": ("m-serie-tabella",), "serie-tafel": ("m-serie-tafel",),
     "foglio-filtrato": ("filtrato",),
     "unisci-fogli": ("unisci",),
@@ -150,7 +156,7 @@ FIGURES = {
     "esempio": ("../../esempi/cella-a-combustibile",),
 }
 # The pictures of small windows: not stretched across the page.
-SMALL = {"caratteri", "menu", "singola", "intervallo", "elettrodo", "calcolatrice", "finestra-layout", "precisione", "colonna", "proprieta", "importa", "cursori", "interrotto", "mappa", "banda", "confronto", "globale", "batteria", "dqdv", "finestra-randles", "koutecky", "unisci-fogli", "pivot", "finestra-serie", "serie-fit", "serie-tafel"}
+SMALL = {"caratteri", "menu", "singola", "intervallo", "elettrodo", "calcolatrice", "finestra-layout", "precisione", "colonna", "proprieta", "importa", "cursori", "interrotto", "mappa", "banda", "confronto", "globale", "batteria", "dqdv", "finestra-randles", "koutecky", "unisci-fogli", "pivot", "finestra-serie", "serie-fit", "serie-tafel", "versione"}
 
 
 def table_of(kind):
@@ -196,10 +202,12 @@ body { font: 10.5pt/1.5 'Helvetica Neue', Helvetica, Arial, sans-serif; color: #
 h1 { font-size: 20pt; color: #1d2433; border-bottom: 2px solid #2f6fd0; padding-bottom: 2mm;
   page-break-before: always; margin-top: 0; }
 h2 { font-size: 13.5pt; color: #2f6fd0; margin-top: 7mm; page-break-after: avoid; }
+h3 { font-size: 11pt; margin: 5mm 0 1.5mm; page-break-after: avoid; }
 h1 .n, h2 .n { color: #2f6fd0; margin-right: 4mm; }
 p { margin: 2mm 0; text-align: justify; hyphens: auto; }
 ul { margin: 2mm 0 2mm 0; padding-left: 6mm; }
 li { margin: 1mm 0; }
+ol li.sub { list-style-type: disc; }
 li.sub { margin-left: 6mm; list-style: circle; }
 code { font: 9.5pt Menlo, monospace; background: #eef1f6; padding: 0 1mm; border-radius: 1mm; }
 table { border-collapse: collapse; width: 100%; margin: 3mm 0; font-size: 9.5pt; }

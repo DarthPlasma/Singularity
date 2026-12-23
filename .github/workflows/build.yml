@@ -66,6 +66,9 @@ jobs:
           # piping the output makes PowerShell wait for a windowed program to end
           .\Singularity-windows\Singularity.exe --demo-shots "$PWD\windows-shots" "$PWD\tests\data" | Out-Host
           if (-not (Test-Path windows-shots\7-butler-volmer.png)) { throw "the packaged app did not finish the demo" }
+          # https from the package: the notice of new versions
+          .\Singularity-windows\Singularity.exe --check-updates | Out-Host
+          if ($LASTEXITCODE -ne 0) { throw "the packaged app cannot reach GitHub" }
           if (Test-Path Singularity-windows\debug) { Remove-Item -Recurse -Force Singularity-windows\debug }
 
       - uses: actions/upload-artifact@v4
@@ -140,6 +143,8 @@ jobs:
           env -i PATH=/usr/bin:/bin HOME="$HOME" QT_QPA_PLATFORM=offscreen APPIMAGE="$PWD/x" \
             ./squashfs-root/AppRun --demo-shots "$PWD/../linux-shots" "$GITHUB_WORKSPACE/tests/data"
           test -f ../linux-shots/7-butler-volmer.png
+          # https from the package: the notice of new versions
+          env -i PATH=/usr/bin:/bin HOME="$HOME" QT_QPA_PLATFORM=offscreen ./squashfs-root/AppRun --check-updates
           rm -rf squashfs-root debug
 
       - uses: actions/upload-artifact@v4

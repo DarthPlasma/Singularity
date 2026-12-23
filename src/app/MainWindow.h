@@ -25,6 +25,7 @@ namespace sing {
 class Worksheet;
 }
 struct ImportedFile;
+class Updates;
 namespace mcp {
 class Server;
 }
@@ -79,6 +80,7 @@ public:
     // While the list lives, refused names go there and not in a box.
     std::shared_ptr<QStringList> quietly();
     mcp::Server* mcp() const { return mcp_; }
+    Updates* updates() const { return updates_; }
     QString makeReport();  // Segnala: returns the base path of the files written
 
 protected:
@@ -123,6 +125,7 @@ private:
     void openProject();
     void importData();
     mcp::Server* mcp_ = nullptr;
+    Updates* updates_ = nullptr;
     std::weak_ptr<QStringList> quiet_;
     void treeMenu(const QPoint& pos);
 };

@@ -59,6 +59,8 @@ mkdir -p $SHOTS
 DYLD_FRAMEWORK_PATH= QT_PLUGIN_PATH= QT_QPA_PLATFORM=offscreen \
   $A/Contents/MacOS/Singularity --demo-shots $SHOTS "$PWD/tests/data" 2>/dev/null | grep "\[demo\]" || true
 [[ -f $SHOTS/7-butler-volmer.png ]] || { echo "the packaged app did not run the demo"; exit 1; }
+DYLD_FRAMEWORK_PATH= QT_PLUGIN_PATH= QT_QPA_PLATFORM=offscreen $A/Contents/MacOS/Singularity --check-updates 2>/dev/null ||
+  { echo "the packaged app cannot reach GitHub"; exit 1; }
 /bin/rm -rf -- "$SHOTS" $A/../debug "$WORK/debug"
 
 ln -s /Applications $P/Applicazioni

@@ -73,6 +73,17 @@ Se il programma si chiude all'improvviso, all'avvio successivo propone di **recu
 
 *Foglio → Nuova nota di testo* crea una pagina per appunti, salvata nel progetto.
 
+## Versioni nuove
+
+All'avvio, al massimo una volta al giorno, Singularity chiede a GitHub qual è l'ultima versione pubblicata. Se è più recente della tua lo dice, con un pulsante che apre la pagina da cui scaricarla. *Salta questa* evita di ripetere l'avviso. L'installazione resta a te: il programma non scarica niente da solo.
+
+![L'avviso di una versione nuova.](versione)
+
+- *Aiuto → Controlla aggiornamenti…* controlla subito.
+- *Impostazioni → Avvisa se c'è una versione nuova* lo spegne.
+
+Con la richiesta non parte nessun dato tuo né del progetto. Senza internet il programma funziona come sempre.
+
 ## Segnalare un problema
 
 Il pulsante rosso con il punto esclamativo salva nella cartella `debug`, accanto al programma, lo stato (`.dmp`), il progetto (`.sgp`) e un'immagine della finestra. I file restano sul tuo computer e contengono i tuoi dati.
