@@ -968,6 +968,7 @@ bool Project::writeTo(const QString& path, QString* err) const {
     for (const auto& s : presets) pr.append(QJsonObject{{"id", QString::number(s->id)}, {"kind", s->kind}, {"name", s->name}, {"data", s->data}});
     for (const auto& n : notes) no.append(QJsonObject{{"id", QString::number(n->id)}, {"name", n->name}, {"text", n->text}});
     QJsonObject root{{"layouts", la}, {"presets", pr}, {"notes", no}, {"constants", sheetJson(*constants_)}, {"format", "singularity"}, {"version", 1}, {"sheets", sh}, {"graphs", gr}, {"analyses", an}, {"calibrations", cal}};
+    if (!reportChoices.isEmpty()) root["report"] = reportChoices;
     // the file of before stays whole until the new one is complete
     QSaveFile f(path);
     f.setDirectWriteFallback(true);  // folders where no other file can be made
@@ -1031,6 +1032,7 @@ bool Project::load(const QString& path, QString* err) {
         sing::reserveObjectId(l->id);
         layouts.push_back(l);
     }
+    reportChoices = root["report"].toObject();
     for (const auto& v : root["presets"].toArray()) {
         const QJsonObject o = v.toObject();
         auto s = std::make_shared<PresetSpec>();
@@ -1065,6 +1067,7 @@ void Project::clear() {
     layouts.clear();
     presets.clear();
     notes.clear();
+    reportChoices = {};
     newConstants();
     undo_.clear();
     redo_.clear();

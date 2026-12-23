@@ -4,6 +4,7 @@
 #include "app/Electro.h"
 #include "app/Fits.h"
 #include "app/Results.h"
+#include "app/Statistics.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -206,22 +207,6 @@ void tTest(MainWindow& mw) {
                   {"differenza", num(t.diff)},
                   {tx("IC 95% della differenza"), num(t.ciLow) + " … " + num(t.ciHigh)}}) +
                "<b>" + verdict + "</b>");
-}
-
-void anova(MainWindow& mw) {
-    Sel s = selection(mw, 2, tx("almeno due colonne (un gruppo per colonna)"));
-    if (!s.w) return;
-    std::vector<std::vector<double>> g;
-    for (int c : s.cols) g.push_back(finiteOf(col(s, c)));
-    st::Anova a = st::anovaOneWay(g);
-    QList<QStringList> rows{{"<b>Fonte</b>", "<b>SS</b>", "<b>gdl</b>", "<b>MS</b>", "<b>F</b>", "<b>p</b>"},
-                            {tx("Fra i gruppi"), num(a.ssBetween), QString::number(a.dfBetween), num(a.msBetween), num(a.F, 4), num(a.p, 4)},
-                            {tx("Nei gruppi"), num(a.ssWithin), QString::number(a.dfWithin), num(a.msWithin), "", ""}};
-    QString means;
-    for (int k = 0; k < s.cols.size(); ++k)
-        means += QString(tx("%1: media %2 (n = %3)<br>")).arg(qs(col(s, s.cols[k]).displayName()), num(a.means[k])).arg(a.counts[k]);
-    mw.log(tx("ANOVA a una via — ") + qs(s.w->name),
-           table(rows) + means + "<b>" + (a.p < 0.05 ? tx("Le medie differiscono (p < 0,05)") : tx("Nessuna differenza significativa")) + "</b>");
 }
 
 // ================================================================== fits
@@ -844,7 +829,12 @@ void buildMenus(MainWindow& mw, QMenuBar* bar) {
     stat->addAction(tx("Correlazione (Pearson, Spearman)"), m, [m] { correlation(*m); });
     stat->addSeparator();
     stat->addAction(tx("Test t…"), m, [m] { tTest(*m); });
-    stat->addAction(tx("ANOVA a una via"), m, [m] { anova(*m); });
+    stat->addAction(tx("Confronto tra gruppi (ANOVA)…"), m, [m] { compareGroupsAsking(*m); });
+    stat->addAction(tx("ANOVA a due vie…"), m, [m] { twoFactorsAsking(*m); });
+    stat->addAction(tx("Test non parametrici…"), m, [m] { rankTestAsking(*m); });
+    stat->addAction(tx("Test di normalità…"), m, [m] { normalityAsking(*m); });
+    stat->addSeparator();
+    stat->addAction(tx("Componenti principali (PCA)…"), m, [m] { componentsAsking(*m); });
 
     QMenu* an = bar->addMenu(tx("&Analisi"));
     QMenu* fit = an->addMenu(tx("Fit"));
@@ -911,6 +901,11 @@ void run(MainWindow& mw, const char* action) {
     else if (a == "series") seriesFitAsking(mw);
     else if (a == "tafels") seriesTafelAsking(mw);
     else if (a == "bvs") seriesButlerAsking(mw);
+    else if (a == "groups") compareGroupsAsking(mw);
+    else if (a == "twoway") twoFactorsAsking(mw);
+    else if (a == "ranks") rankTestAsking(mw);
+    else if (a == "normal") normalityAsking(mw);
+    else if (a == "pca") componentsAsking(mw);
 }
 
 }  // namespace analysis

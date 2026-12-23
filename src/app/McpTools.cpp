@@ -14,6 +14,7 @@
 #include "app/EisWindow.h"
 #include "app/Electro.h"
 #include "app/Fits.h"
+#include "app/Statistics.h"
 #include "app/GraphWindow.h"
 #include "app/ImpedanceGraph.h"
 #include "app/CircuitEditor.h"
@@ -21,6 +22,7 @@
 #include "app/LayoutWindow.h"
 #include "app/MainWindow.h"
 #include "app/Mcp.h"
+#include "app/PdfReport.h"
 #include "app/TableDialogs.h"
 #include "app/WorksheetWindow.h"
 #include "core/expr.h"
@@ -97,6 +99,16 @@ const QList<Tool>& tools() {
          R"J({"properties":{"curve":{"type":"array","items":{"type":"object","properties":{"foglio":{"type":"string"},"y":{"type":"string"},"valore":{"type":"number","description":"il numero p della curva"}},"required":["foglio","y"]}},"formula":{"type":"string","description":"in x, o il nome di un modello pronto"},"iniziali":{"type":"object","additionalProperties":{"type":"number"}},"comuni":{"type":"array","items":{"type":"string"}},"fissi":{"type":"array","items":{"type":"string"}},"peso_uguale":{"type":"boolean"}},"required":["curve","formula"]})J"},
         {"fit_su_curve", Effect::Change, "Lo stesso modello su più curve, ognuna con i suoi parametri: una tabella con una riga per curva e un grafico con i dati e i modelli. Modello: 'lineare', 'polinomio 3', un modello pronto (riferimento fit) o una formula in x.",
          R"J({"properties":{"curve":{"type":"array","items":{"type":"object","properties":{"foglio":{"type":"string"},"y":{"type":"string"},"valore":{"type":"number","description":"diventa la X della tabella: temperatura, concentrazione…"}},"required":["foglio","y"]}},"modello":{"type":"string"},"iniziali":{"type":"object","additionalProperties":{"type":"number"},"description":"senza, con un modello pronto: stimati su ogni curva"},"fissi":{"type":"array","items":{"type":"string"}},"dalla_precedente":{"type":"boolean","description":"ogni fit parte dal risultato del precedente"}},"required":["curve","modello"]})J"},
+        {"confronta_gruppi", Effect::Change, "Confronta due o più gruppi: ANOVA a una via, ANOVA di Welch o Kruskal-Wallis, con i confronti a coppie (Tukey, Bonferroni, Holm; Games-Howell per Welch, Dunn per Kruskal-Wallis). Crea un foglio con i gruppi, uno con le coppie e un grafico.",
+         R"J({"properties":{"foglio":{"type":"string"},"colonne":{"type":"array","items":{"type":"string"},"description":"una per gruppo"},"valori":{"type":"string","description":"in alternativa a colonne, con gruppo"},"gruppo":{"type":"string","description":"la colonna che dice il gruppo di ogni riga"},"test":{"type":"string","enum":["anova","welch","kruskal"]},"coppie":{"type":"string","enum":["tukey","bonferroni","holm","nessuna"],"description":"per welch e kruskal conta solo nessuna"},"alfa":{"type":"number","description":"0.05 se manca"}},"required":["foglio"]})J"},
+        {"anova_due_vie", Effect::Change, "ANOVA a due vie, una riga per misura: effetto di due fattori e della loro interazione (somme dei quadrati di tipo III), con il grafico delle medie.",
+         R"J({"properties":{"foglio":{"type":"string"},"valori":{"type":"string"},"fattore_1":{"type":"string"},"fattore_2":{"type":"string"},"senza_interazione":{"type":"boolean"},"alfa":{"type":"number"}},"required":["foglio","valori","fattore_1","fattore_2"]})J"},
+        {"test_non_parametrico", Effect::Change, "Test sui ranghi: mann_whitney (due colonne indipendenti), wilcoxon (due colonne appaiate per riga), friedman (tre o più colonne degli stessi campioni). Per gruppi indipendenti: confronta_gruppi con kruskal.",
+         R"J({"properties":{"foglio":{"type":"string"},"colonne":{"type":"array","items":{"type":"string"}},"test":{"type":"string","enum":["mann_whitney","wilcoxon","friedman"]},"alfa":{"type":"number"}},"required":["foglio","colonne","test"]})J"},
+        {"test_normalita", Effect::Change, "Shapiro-Wilk e Anderson-Darling su una o più colonne, con un grafico Q-Q per ognuna. I risultati danno la p di Shapiro-Wilk (oltre 5000 valori, di Anderson-Darling).",
+         R"J({"properties":{"foglio":{"type":"string"},"colonne":{"type":"array","items":{"type":"string"}},"alfa":{"type":"number"}},"required":["foglio","colonne"]})J"},
+        {"componenti_principali", Effect::Change, "Analisi delle componenti principali (PCA): righe = campioni, colonne = variabili. Crea fogli e grafici di punteggi, pesi e varianza spiegata.",
+         R"J({"properties":{"foglio":{"type":"string"},"colonne":{"type":"array","items":{"type":"string"}},"nomi":{"type":"string","description":"colonna con il nome o il gruppo delle righe"},"non_standardizzare":{"type":"boolean","description":"solo centrate sulla media, come per gli spettri"},"componenti":{"type":"integer","description":"senza: quelle che spiegano il 95%"}},"required":["foglio","colonne"]})J"},
         {"tafel", Effect::Change, "Analisi di Tafel di una o più curve di polarizzazione (corrente con X potenziale): pendenze, α, E_corr, i_corr, una riga per curva, e il grafico.",
          R"J({"properties":{"curve":{"type":"array","items":{"type":"object","properties":{"foglio":{"type":"string"},"y":{"type":"string"},"valore":{"type":"number","description":"diventa la X della tabella: temperatura, concentrazione…"}},"required":["foglio","y"]}},"finestra_anodica_mV":{"type":"array","items":{"type":"number"},"description":"due sovratensioni positive dal potenziale di corrente minima; senza: 50 e 150"},"finestra_catodica_mV":{"type":"array","items":{"type":"number"}},"n":{"type":"integer"},"temperatura_C":{"type":"number"}},"required":["curve"]})J"},
         {"butler_volmer", Effect::Change, "Fit di Butler-Volmer di una o più curve di polarizzazione: corrente di scambio, αa, αc ed E_eq, una riga per curva, e il grafico.",
@@ -130,6 +142,8 @@ const QList<Tool>& tools() {
         {"salva_progetto", Effect::Disk, "Salva il progetto (.sgp). Senza percorso: nel suo file.", R"J({"properties":{"percorso":{"type":"string","description":"assoluto, .sgp"}}})J"},
         {"esporta_grafico", Effect::Disk, "Esporta un grafico o un layout in un'immagine: .png, .jpg, .svg o .pdf.",
          R"J({"properties":{"nome":{"type":"string"},"percorso":{"type":"string","description":"assoluto"},"dpi":{"type":"number","description":"per png e jpg, 300 se manca"}},"required":["nome","percorso"]})J"},
+        {"report_pdf", Effect::Disk, "Scrive un report in PDF con parti del progetto, nell'ordine dato: grafici, layout, analisi, fogli e note per nome, titoli di sezione, testi e salti di pagina. Senza contenuto: quello scelto l'ultima volta, o uno proposto. Le scelte restano nel progetto.",
+         R"J({"properties":{"percorso":{"type":"string","description":"assoluto, .pdf"},"titolo":{"type":"string"},"autore":{"type":"string"},"orizzontale":{"type":"boolean"},"contenuto":{"type":"array","items":{"type":"object","description":"uno tra nome, titolo, testo e pagina_nuova","properties":{"nome":{"type":"string"},"titolo":{"type":"string"},"testo":{"type":"string"},"pagina_nuova":{"type":"boolean"},"didascalia":{"type":"string"},"larghezza":{"type":"string","enum":["propria","meta","tutta"],"description":"di grafici, layout e analisi; due a metà stanno affiancati"},"righe":{"type":"integer","description":"di un foglio al massimo, 30 se manca, 0 = tutte"},"cifre":{"type":"integer"},"tabella":{"type":"boolean","description":"dei risultati di un'analisi"}}}}},"required":["percorso"]})J"},
         {"esporta_foglio", Effect::Disk, "Esporta un foglio in un file di testo: .txt con tabulazioni o .csv con punto e virgola.",
          R"J({"properties":{"foglio":{"type":"string"},"percorso":{"type":"string","description":"assoluto"}},"required":["foglio","percorso"]})J"},
     };
@@ -173,6 +187,11 @@ QString title(const QString& name) {
         {"randles_sevcik", tx("Analisi di Randles-Ševčík")},
         {"confronta_modelli", tx("Confrontare modelli")},
         {"fit_globale", tx("Fare un fit globale")},
+        {"confronta_gruppi", tx("Confrontare dei gruppi")},
+        {"anova_due_vie", tx("Fare un'ANOVA a due vie")},
+        {"test_non_parametrico", tx("Fare un test non parametrico")},
+        {"test_normalita", tx("Fare un test di normalità")},
+        {"componenti_principali", tx("Fare un'analisi PCA")},
         {"fit_su_curve", tx("Fare un fit su più curve")},
         {"tafel", tx("Analisi di Tafel")},
         {"butler_volmer", tx("Fit di Butler-Volmer")},
@@ -187,6 +206,7 @@ QString title(const QString& name) {
         {"importa_dati", tx("Importare un file")},
         {"salva_progetto", tx("Salvare il progetto")},
         {"esporta_grafico", tx("Esportare un'immagine")},
+        {"report_pdf", tx("Scrivere un report in PDF")},
         {"esporta_foglio", tx("Esportare un foglio")},
     };
     const auto it = all.find(name);
@@ -1265,6 +1285,44 @@ Reply Runner::run(const QString& name) {
         c.guess = !c.chain && c.init.size() == c.fixed.size();
         return done(analysis::seriesFit(mw_, c));
     }
+    auto columnsOf = [&](const Worksheet& w) {
+        QList<int> o;
+        for (const QString& n : list("colonne")) o << column(w, n);
+        return o;
+    };
+    const double alpha = std::clamp(real("alfa", 0.05), 1e-6, 0.5);
+    if (name == "confronta_gruppi") {
+        const Worksheet& w = *sheet(text("foglio"));
+        analysis::GroupsOf g;
+        g.sheet = w.id;
+        if (a_.contains("valori")) g.value = column(w, text("valori")), g.factor = column(w, text("gruppo"));
+        else g.columns = columnsOf(w);
+        analysis::CompareGroups c;
+        c.alpha = alpha;
+        if (const QString t = text("test"); t == "welch") c.test = analysis::CompareGroups::Welch;
+        else if (t == "kruskal") c.test = analysis::CompareGroups::Kruskal;
+        if (const QString t = text("coppie"); t == "nessuna") c.pairs = analysis::CompareGroups::None;
+        else if (t == "bonferroni") c.pairs = analysis::CompareGroups::Bonferroni;
+        else if (t == "holm") c.pairs = analysis::CompareGroups::Holm;
+        return done(analysis::compareGroups(mw_, g, c));
+    }
+    if (name == "anova_due_vie") {
+        const Worksheet& w = *sheet(text("foglio"));
+        return done(analysis::twoFactors(mw_, {w.id, column(w, text("valori")), column(w, text("fattore_1")), column(w, text("fattore_2")), !a_["senza_interazione"].toBool(), alpha}));
+    }
+    if (name == "test_non_parametrico") {
+        const Worksheet& w = *sheet(text("foglio"));
+        const QString t = text("test");
+        return done(analysis::rankTest(mw_, w.id, columnsOf(w), t == "friedman" ? analysis::RankKind::Friedman : t == "wilcoxon" ? analysis::RankKind::Wilcoxon : analysis::RankKind::MannWhitney, alpha));
+    }
+    if (name == "test_normalita") {
+        const Worksheet& w = *sheet(text("foglio"));
+        return done(analysis::normality(mw_, w.id, columnsOf(w), alpha));
+    }
+    if (name == "componenti_principali") {
+        const Worksheet& w = *sheet(text("foglio"));
+        return done(analysis::components(mw_, {w.id, columnsOf(w), optional(w, "nomi"), !a_["non_standardizzare"].toBool(), a_["componenti"].toInt(0)}));
+    }
     if (name == "tafel") {
         analysis::TafelChoices c;
         range("finestra_anodica_mV", c.a0, c.a1);
@@ -1360,6 +1418,46 @@ Reply Runner::run(const QString& name) {
         QString err;
         if (!pic->exportTo(path, pic->pictureSize(), dpi, &err)) refuse(err.isEmpty() ? "Impossibile scrivere " + path : err);
         return {"Esportato in " + path, {}, false};
+    }
+    if (name == "report_pdf") {
+        const QString path = outPath({"pdf"});
+        pdf::Spec s = p_->reportChoices.isEmpty() ? pdf::suggested(*p_) : pdf::saved(*p_);
+        if (a_.contains("titolo")) s.title = text("titolo");
+        if (a_.contains("autore")) s.author = text("autore");
+        if (a_.contains("orizzontale")) s.landscape = a_["orizzontale"].toBool();
+        if (a_.contains("contenuto")) {
+            s.items.clear();
+            static const char* const kinds[] = {"", "sheet", "graph", "analysis", "layout", "note"};
+            for (const auto& v : a_["contenuto"].toArray()) {
+                const QJsonObject o = v.toObject();
+                pdf::Item i;
+                if (o.contains("nome")) {
+                    const auto [kind, id] = item(o["nome"].toString());
+                    i.kind = kinds[kind];
+                    i.id = id;
+                } else if (o["pagina_nuova"].toBool()) {
+                    i.kind = "break";
+                } else {
+                    i.kind = o.contains("titolo") ? "heading" : "text";
+                    i.text = o[i.kind == "heading" ? "titolo" : "testo"].toString();
+                    if (i.text.trimmed().isEmpty()) refuse("Ogni parte ha un nome, un titolo, un testo o pagina_nuova.");
+                }
+                i.caption = o["didascalia"].toString();
+                const QString width = o["larghezza"].toString();
+                i.width = width == "meta" ? pdf::Item::Half : width == "tutta" ? pdf::Item::Full : pdf::Item::AsIs;
+                i.rows = std::max(0, o["righe"].toInt(i.rows));
+                i.digits = std::clamp(o["cifre"].toInt(i.digits), 2, 15);
+                i.table = o["tabella"].toBool(true);
+                s.items.append(i);
+            }
+        }
+        if (s.items.isEmpty()) refuse("Il report è vuoto: indica il contenuto.");
+        pdf::Sources sources(mw_);
+        const pdf::Document doc(sources, s);
+        QString err;
+        if (!doc.write(path, &err)) refuse(err);
+        pdf::keep(*p_, s);
+        return {QString("Report di %1 pagine in %2").arg(doc.pages()).arg(path), {}, false};
     }
     if (name == "esporta_foglio") {
         const Worksheet* w = sheet(text("foglio"));

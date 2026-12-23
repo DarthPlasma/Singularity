@@ -69,6 +69,25 @@ Il pacchetto è costruito su Ubuntu 22.04 a 64 bit: serve un sistema almeno altr
 
 Se il programma si chiude all'improvviso, all'avvio successivo propone di **recuperare** la copia. Dopo il recupero, il progetto va salvato. Salvando, o chiudendo normalmente, la copia si elimina.
 
+## Report in PDF
+
+*File → Report in PDF…* raccoglie parti del progetto in un documento con pagine, figure e tabelle numerate, da stampare o allegare.
+
+![A sinistra il contenuto e il suo ordine, a destra le pagine come verranno.](finestra-report)
+
+1. In **Nel progetto** scegli che cosa mettere e premi *Aggiungi*: grafici, layout, analisi, fogli, note e quanto scritto nel riquadro *Risultati* da quando il progetto è aperto. La prima volta trovi già una proposta.
+2. In **Nel report** cambi l'ordine con *Su* e *Giù*, e aggiungi titoli di sezione, testi e pagine nuove.
+3. Seleziona una voce per cambiarne didascalia e larghezza. **Due figure a metà pagina**, una dopo l'altra, stanno affiancate.
+4. Premi *Esporta PDF…*
+
+- **Fogli:** scegli le colonne, quante righe al massimo (di solito 30) e le cifre. Una tabella larga continua sotto, ripetendo la prima colonna. Le righe filtrate non ci sono; i valori esclusi sono barrati.
+- **Analisi:** scegli le figure, per esempio Nyquist e Bode, e se mettere la tabella dei risultati con gli errori.
+- **Modalità tabella** della cromatografia: crea prima il foglio con i risultati e aggiungi quello.
+
+![Una pagina del report.](pagina-report)
+
+Le scelte restano nel progetto. Se i dati cambiano, riapri la finestra ed esporta di nuovo: grafici, fogli e analisi sono sempre quelli del momento. Solo i testi presi dal riquadro *Risultati* restano com'erano.
+
 ## Note di testo
 
 *Foglio → Nuova nota di testo* crea una pagina per appunti, salvata nel progetto.
@@ -451,7 +470,66 @@ Seleziona una o più colonne e scegli dal menu *Statistica*.
 | Istogramma | una colonna; il numero di classi può essere automatico |
 | Correlazione | almeno due colonne; dà Pearson e Spearman |
 | Test t | una colonna contro un valore, oppure due colonne (varianze uguali, Welch o appaiato) |
-| ANOVA a una via | una colonna per gruppo |
+| Confronto tra gruppi (ANOVA) | una colonna per gruppo, oppure una di valori e una che dice il gruppo |
+| ANOVA a due vie | una colonna di valori e due di fattori |
+| Test non parametrici | due colonne, o tre e più per Friedman |
+| Test di normalità | una o più colonne |
+| Componenti principali (PCA) | una colonna per variabile, una riga per campione |
+
+Gli ultimi cinque aprono una finestra dove si possono ancora cambiare le colonne. Celle vuote, punti esclusi e righe filtrate restano fuori. Il **livello di significatività** è 0,05 se non lo cambi.
+
+### Confronto tra gruppi
+
+Dice se le medie di due o più gruppi sono diverse, e **quali**.
+
+| Test | Quando | Confronti a coppie |
+|---|---|---|
+| ANOVA | varianze simili | Tukey, Bonferroni o Holm |
+| ANOVA di Welch | varianze diverse | Games-Howell |
+| Kruskal-Wallis | dati non normali, o in ordine di merito | Dunn con correzione di Holm |
+
+![Quattro elettroliti: le barre sono le deviazioni standard, le lettere vengono dai confronti a coppie.](gruppi)
+
+- Le **lettere** riassumono i confronti: due gruppi con una lettera in comune non sono diversi in modo significativo. La *a* va al gruppo più alto.
+- Nel foglio *Confronti* c'è una riga per coppia: differenza, intervallo di confidenza e *p* già corretto per il numero di confronti. Holm e Dunn non danno l'intervallo.
+- Nei *Risultati* c'è anche il test di Levene sulle varianze: se dice che sono diverse, un avviso consiglia Welch.
+- Le colonne possono avere unità diverse, come mA e µA: si convertono in quella della prima.
+
+### ANOVA a due vie
+
+Serve quando cambiano due cose insieme, per esempio temperatura e catalizzatore. I dati vanno in tre colonne, con una riga per misura: il valore e i livelli dei due fattori, scritti come parole o come numeri.
+
+![Le medie con i due fattori: le linee non sono parallele, quindi i fattori interagiscono.](duevie)
+
+La tabella dà l'effetto di ciascun fattore e della loro **interazione**: se è significativa, l'effetto di uno dipende dal livello dell'altro. L'η² parziale dice quanto pesa ogni effetto, da 0 a 1.
+
+> Con una sola misura per combinazione l'interazione non si può stimare: togli la spunta. I gruppi possono avere numerosità diverse; si usano le somme dei quadrati di tipo III.
+
+### Test non parametrici
+
+Usano l'ordine dei valori invece dei valori stessi, quindi non chiedono che i dati siano normali.
+
+- **Mann-Whitney:** due gruppi indipendenti.
+- **Wilcoxon:** due misure degli stessi campioni, uno per riga.
+- **Friedman:** tre o più misure degli stessi campioni.
+
+Con pochi dati e senza valori uguali *p* è esatta. La *differenza tipica* (Hodges-Lehmann) dice di quanto la prima colonna sta sopra la seconda.
+
+### Test di normalità
+
+Shapiro-Wilk e Anderson-Darling, con un grafico **Q-Q** per ogni colonna: se i dati sono normali, i punti seguono la retta. Una *p* sotto il livello scelto indica che non lo sono. Con meno di 8 valori si vedono solo scarti molto grandi, e Anderson-Darling non si calcola.
+
+### Componenti principali (PCA)
+
+Riassume molte colonne in poche componenti. Serve per esempio a vedere se una serie di spettri si divide in famiglie. Ogni riga è un campione e ogni colonna una variabile.
+
+![Punteggi di 24 spettri: i tre lotti si separano.](pca)
+
+- I **punteggi** dicono dove sta ogni campione. Se indichi una colonna con il gruppo, ogni gruppo ha il suo colore; con pochi campioni ne compaiono i nomi.
+- I **pesi** dicono quali colonne contano in ogni componente. Se i nomi delle colonne sono numeri, come le lunghezze d'onda, il grafico li usa come asse X.
+- La **varianza spiegata** dice quanta parte delle differenze sta in ogni componente. Se non scegli quante tenerne, bastano quelle che arrivano al 95%, e almeno due.
+
+Dividere ogni colonna per la sua deviazione standard serve quando le unità o le ampiezze sono diverse; per gli spettri di solito si toglie la spunta.
 
 ## Fit
 

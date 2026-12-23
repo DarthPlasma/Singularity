@@ -27,5 +27,7 @@ bool graphs(MainWindow& mw, const QString& dir);
 bool peaks(MainWindow& mw, const QString& dir);
 // Filters, find and replace, joins and pivot tables (--demo-sheets <dir>).
 bool sheets(MainWindow& mw, const QString& dir);
+// The report in PDF, from the example projects (--demo-report <dir> <examples>).
+bool pdfReport(MainWindow& mw, const QString& dir, const QString& examples);
 
 }

@@ -737,20 +737,22 @@ bool PeaksWindow::run(const std::function<bool(int, int)>& progress, QString* er
     return true;
 }
 
+QVector<QPair<QString, Picture*>> PeaksWindow::pictures() const { return {{tx("Grafico"), plot_}}; }
+
 QVector<AnalysisResult> PeaksWindow::results() const {
     QVector<AnalysisResult> out;
     const QString au = areaUnit(false);
     for (size_t i = 0; i < fit_.peaks.size(); ++i) {
         const auto& p = fit_.peaks[i];
         const Extra& e = extras_[i];
-        const QString n = " " + QString::number(i + 1);
-        out.append({tx("Posizione") + n, xUnit_, p.x, p.seX});
-        out.append({tx("Altezza") + n, yUnit_, p.height, p.seHeight});
-        out.append({tx("Area") + n, au, p.area, p.seArea});
-        out.append({"FWHM" + n, xUnit_, p.fwhm, p.seFwhm});
-        if (std::isfinite(e.d.v)) out.append({"d" + n, "Å", e.d.v, e.d.se});
-        if (std::isfinite(e.size.v)) out.append({tx("Cristalliti") + n, "nm", e.size.v, e.size.se});
-        if (std::isfinite(e.energy)) out.append({tx("Energia") + n, "eV", e.energy});
+        const QString of = QString::number(i + 1), n = " " + of;
+        out.append({tx("Posizione") + n, xUnit_, p.x, p.seX, of});
+        out.append({tx("Altezza") + n, yUnit_, p.height, p.seHeight, of});
+        out.append({tx("Area") + n, au, p.area, p.seArea, of});
+        out.append({"FWHM" + n, xUnit_, p.fwhm, p.seFwhm, of});
+        if (std::isfinite(e.d.v)) out.append({"d" + n, "Å", e.d.v, e.d.se, of});
+        if (std::isfinite(e.size.v)) out.append({tx("Cristalliti") + n, "nm", e.size.v, e.size.se, of});
+        if (std::isfinite(e.energy)) out.append({tx("Energia") + n, "eV", e.energy, NAN, of});
     }
     return out;
 }

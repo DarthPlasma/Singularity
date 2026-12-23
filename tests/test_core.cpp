@@ -28,6 +28,7 @@
 #include "core/worksheet.h"
 #include "eis/eisfit.h"
 #include "stats/stats.h"
+#include "stats/tests.h"
 #include "volt/volt.h"
 
 using namespace sing;
@@ -539,7 +540,187 @@ static void testKinetics() {
 
 #include <clocale>
 // The GUI runs with the system locale: parsing must not depend on it.
-static void testLocale() {
+static // Against SciPy 1.17 (type III sums of squares and components: against NumPy).
+void testMoreTests() {
+    namespace st = sing::stats;
+    const st::Groups g = {{10.001,10.299,9.726,9.109,9.545,9.008,10.06,11.34}, {10.462,10.269,11.935,11.735,11.358,9.804,11.156}, {13.056,11.425,12.134,10.979,11.468,11.027,12.312,11.486,12.717}, {10.792,9.933,4.108,9.053,10.279,10.683}};
+    NEAR(st::levene(g).statistic, 1.0052529764753748, 1e-08);
+    NEAR(st::levene(g).p, 0.40621692983879776, 1e-08);
+    NEAR(st::welchAnova(g).statistic, 9.806658197275025, 1e-08);
+    NEAR(st::welchAnova(g).p, 0.001275578962100754, 1e-08);
+    NEAR(st::kruskalWallis(g).statistic, 17.206733230926773, 1e-08);
+    NEAR(st::kruskalWallis(g).p, 0.0006408125024992633, 1e-08);
+    NEAR(st::studentizedRangeSurvival(3.5, 3, 10), 0.07710331083841038, 1e-07);
+    NEAR(st::studentizedRangeSurvival(4.2, 5, 20), 0.05235357667356144, 1e-07);
+    NEAR(st::studentizedRangeSurvival(1.0, 4, 7), 0.8912066756783746, 1e-07);
+    NEAR(st::studentizedRangeSurvival(6, 3, 2), 0.09209380424648683, 1e-07);
+    NEAR(st::studentizedRangeSurvival(3.6, 8, 200), 0.1827697488910216, 1e-07);
+    NEAR(st::studentizedRangeSurvival(9, 3, 1), 0.14838306535248957, 1e-07);
+    NEAR(st::studentizedRangeQuantile(0.95, 4, 26), 3.8796401494995, 1e-06);
+    {
+        const auto p = st::compareAll(g, st::PostHoc::Tukey);
+        NEAR(p[0].p, 0.40288980027995425, 1e-7);
+        NEAR(p[1].p, 0.02325519206262605, 1e-7);
+        NEAR(p[1].low, -3.70113419889593, 1e-6);
+        NEAR(p[1].high, -0.21664357888184904, 1e-6);
+        NEAR(p[2].p, 0.7191880896943641, 1e-7);
+        NEAR(p[3].p, 0.5445427179551732, 1e-7);
+        NEAR(p[3].low, -2.691959581692318, 1e-6);
+        NEAR(p[3].high, 0.9218960896288293, 1e-6);
+        NEAR(p[4].p, 0.08331784452794988, 1e-7);
+        NEAR(p[5].p, 0.003001629320242616, 1e-7);
+    }
+    {
+        const auto p = st::compareAll(g, st::PostHoc::GamesHowell);
+        NEAR(p[0].p, 0.07896349580404616, 1e-7);
+        NEAR(p[1].p, 0.00037613963710092513, 1e-7);
+        NEAR(p[1].low, -2.9987841713700103, 1e-6);
+        NEAR(p[1].high, -0.9189936064077691, 1e-6);
+        NEAR(p[2].p, 0.8951952492931717, 1e-7);
+        NEAR(p[3].p, 0.15727825037993237, 1e-7);
+        NEAR(p[3].low, -2.0342536262427338, 1e-6);
+        NEAR(p[3].high, 0.26419013417924475, 1e-6);
+        NEAR(p[4].p, 0.4089101274464133, 1e-7);
+        NEAR(p[5].p, 0.1578588572762245, 1e-7);
+    }
+    {
+        const auto p = st::compareAll(g, st::PostHoc::Bonferroni);
+        NEAR(p[0].p, 0.746894229760302, 1e-8);
+        NEAR(p[1].p, 0.028739449614124654, 1e-8);
+        NEAR(p[2].p, 1.0, 1e-8);
+        NEAR(p[3].p, 1.0, 1e-8);
+        NEAR(p[4].p, 0.11411069536693164, 1e-8);
+        NEAR(p[5].p, 0.0034122297684959797, 1e-8);
+    }
+    {
+        const auto p = st::compareAll(g, st::PostHoc::Holm);
+        NEAR(p[0].p, 0.373447114880151, 1e-8);
+        NEAR(p[1].p, 0.02394954134510388, 1e-8);
+        NEAR(p[2].p, 0.38132647643980777, 1e-8);
+        NEAR(p[3].p, 0.38132647643980777, 1e-8);
+        NEAR(p[4].p, 0.07607379691128775, 1e-8);
+        NEAR(p[5].p, 0.0034122297684959797, 1e-8);
+    }
+    {
+        const auto p = st::compareAll(g, st::PostHoc::Dunn);
+        NEAR(p[0].p, 0.19831814684733115, 1e-8);
+        NEAR(p[1].p, 0.0015970006273270001, 1e-8);
+        NEAR(p[2].p, 0.9092933331612927, 1e-8);
+        NEAR(p[3].p, 0.2676912619664368, 1e-8);
+        NEAR(p[4].p, 0.25846389143604204, 1e-8);
+        NEAR(p[5].p, 0.005875230778973288, 1e-8);
+    }
+    NEAR(st::mannWhitney(g[0], g[1]).statistic, 8.0, 1e-08);
+    NEAR(st::mannWhitney(g[0], g[1]).p, 0.020512820512820513, 1e-08);
+    const std::vector<double> ta = {10.0,10.0,10.0,9.0,10.0,9.0,10.0,11.0}, tb = {13.0,11.0,12.0,11.0,11.0,11.0,12.0,11.0,13.0};
+    NEAR(st::mannWhitney(ta, tb).p, 0.0009853568029655113, 1e-08);
+    const std::vector<double> before = {13.056,11.425,12.134,10.979,11.468,11.027,12.312,11.486,12.717}, after = {13.574,11.312,12.321,11.064,10.431,11.112,11.932,10.555,12.667};
+    NEAR(st::wilcoxonPaired(before, after).statistic, 17.0, 1e-08);
+    NEAR(st::wilcoxonPaired(before, after).p, 0.553268714219993, 1e-08);
+    NEAR(st::wilcoxonPaired({1.1, 2.3, 3.2, 4.8, 5.1, 6.4}, {1, 2.1, 2.9, 4.4, 5.6, 5.8}).p, 0.3125, 1e-8);
+    const std::vector<double> before2 = {13.0,11.5,12.0,11.0,11.5,11.0,12.5,11.5,12.5}, after2 = {13.5,11.5,12.5,11.0,10.5,11.0,12.0,10.5,12.5};
+    NEAR(st::wilcoxonPaired(before2, after2).p, 0.40762594770278093, 1e-08);
+    const st::Groups fr = {{-0.1,0.1,0.1,-1.2,0.1,1.4,-1.5,0.9,0.1,-0.6}, {2.5,1.3,-0.7,0.6,1.1,0.3,1.2,0.4,1.2,1.9}, {0.3,1.2,0.5,1.1,-0.2,0.4,0.8,1.9,2.1,-0.3}, {0.7,2.1,-0.5,1.0,1.4,2.8,2.2,1.2,1.1,1.2}};
+    NEAR(st::friedman(fr).statistic, 8.039999999999992, 1e-08);
+    NEAR(st::friedman(fr).p, 0.04519221940437148, 1e-08);
+    NEAR(st::shapiroWilk(g[0]).statistic, 0.9321690969193064, 1e-06);
+    NEAR(st::shapiroWilk(g[0]).p, 0.5360251530103153, 2e-06);
+    NEAR(st::shapiroWilk(g[3]).statistic, 0.7076561114497811, 1e-06);
+    NEAR(st::shapiroWilk(g[3]).p, 0.007436119470790894, 2e-06);
+    NEAR(st::shapiroWilk(ta).statistic, 0.8104249751235143, 1e-06);
+    NEAR(st::shapiroWilk(ta).p, 0.03697051132466415, 2e-06);
+    const std::vector<double> three = {1.0,2.0,4.5};
+    NEAR(st::shapiroWilk(three).statistic, 0.9423076923076923, 1e-06);
+    NEAR(st::shapiroWilk(three).p, 0.5367371250662004, 2e-06);
+    const std::vector<double> five = {1.0,2.2,2.9,7.0,7.5};
+    NEAR(st::shapiroWilk(five).statistic, 0.8668121154849087, 1e-06);
+    NEAR(st::shapiroWilk(five).p, 0.2537537982851421, 2e-06);
+    const std::vector<double> many = {0.245,2.047,0.728,0.025,1.327,0.492,2.952,0.843,0.977,0.434,0.019,5.384,0.469,2.07,0.147,2.742,0.014,0.858,0.092,0.186,1.591,2.65,0.678,1.455,1.083,0.477,2.231,1.838,0.341,0.725,1.148,1.148,0.083,5.289,0.004,1.405,1.284,0.285,0.679,0.372,0.016,0.807,1.199,1.149,4.46,0.168,0.191,0.584,0.213,0.552,2.793,1.342,0.598,0.748,5.849,0.546,1.131,1.881,1.248,1.212};
+    NEAR(st::shapiroWilk(many).statistic, 0.7716433284835809, 1e-06);
+    NEAR(st::shapiroWilk(many).p, 2.8328589716538138e-08, 2e-06);
+    NEAR(st::andersonDarling(many).statistic, 4.02767156959996, 1e-08);
+    NEAR(st::normalQuantile(1e-10), -6.361340902404056, 1e-09);
+    NEAR(st::normalQuantile(0.001), -3.090232306167813, 1e-09);
+    NEAR(st::normalQuantile(0.02), -2.053748910631823, 1e-09);
+    NEAR(st::normalQuantile(0.3), -0.5244005127080409, 1e-09);
+    NEAR(st::normalQuantile(0.5), 0.0, 1e-09);
+    NEAR(st::normalQuantile(0.9), 1.2815515655446004, 1e-09);
+    NEAR(st::normalQuantile(0.99999), 4.264890793923841, 1e-09);
+    const std::vector<double> y2 = {4.415,5.659,4.674,4.969,4.024,4.124,3.733,6.454,5.608,6.28,5.708,5.283,5.404,5.264,6.405,6.175,6.22,5.573,6.216,7.692,6.297,6.068,6.902,7.544};
+    const std::vector<int> fa = {0,0,0,0,0,0,0,1,1,1,1,1,1,1,2,2,2,2,2,2,2,2,2,2}, fb = {0,0,0,0,1,1,1,0,0,0,0,0,1,1,0,0,0,0,1,1,1,1,1,1};
+    const auto t = st::anovaTwoWay(y2, fa, fb, true);
+    NEAR(t.a.ss, 15.92172154275896, 1e-08);
+    NEAR(t.a.p, 1.8752165168955671e-06, 1e-08);
+    NEAR(t.b.ss, 0.38429117908496746, 1e-08);
+    NEAR(t.b.p, 0.2447457705925975, 1e-08);
+    NEAR(t.ab.ss, 3.0643583645557184, 1e-08);
+    NEAR(t.ab.p, 0.011613984071221805, 1e-08);
+    NEAR(st::anovaTwoWay(y2, fa, fb, false).a.p, 1.2433415444904675e-05, 1e-08);
+    {
+        sing::Mat m(7, 4);
+        m.a = {-2.463,1.691,1.583,1.547,4.138,1.909,1.969,1.782,1.083,-0.821,-0.353,-0.503,-2.565,2.419,0.83,1.142,1.462,1.122,1.309,1.689,0.757,1.511,1.673,1.898,3.884,2.225,1.561,1.566};
+        const auto r = st::pca(m, true);
+        NEAR(r.eigenvalue[0], 2.7137042237264417, 1e-9);
+        NEAR(r.share[1], 0.25912160372082954, 1e-9);
+        NEAR(r.scores(2, 0), -3.584563840957729, 1e-9);
+        NEAR(r.loadings(1, 0), 0.5359620205458177, 1e-9);
+    }
+    {
+        sing::Mat m(4, 7);
+        m.a = {-2.463,4.138,1.083,-2.565,1.462,0.757,3.884,1.691,1.909,-0.821,2.419,1.122,1.511,2.225,1.583,1.969,-0.353,0.83,1.309,1.673,1.561,1.547,1.782,-0.503,1.142,1.689,1.898,1.566};
+        const auto r = st::pca(m, false);
+        NEAR(r.eigenvalue[0], 11.617072578076128, 1e-9);
+        NEAR(r.share[1], 0.04119295681360979, 1e-9);
+        NEAR(r.scores(2, 0), 1.277931886947103, 1e-9);
+        NEAR(r.loadings(1, 0), -0.3282447058057313, 1e-9);
+    }
+    NEAR(st::normalQuantile(0.5) + 1, 1, 1e-12);
+    // letters: 1 and 2 differ, 0 from none
+    CHECK((st::letters({2, 3, 1}, {{0, 1, 0, 0, 0, 0.3}, {0, 2, 0, 0, 0, 0.4}, {1, 2, 0, 0, 0, 0.01}}) == std::vector<std::string>{"ab", "a", "b"}));
+    CHECK((st::letters({1, 2, 3}, {{0, 1, 0, 0, 0, 0.01}, {0, 2, 0, 0, 0, 0.01}, {1, 2, 0, 0, 0, 0.01}}) == std::vector<std::string>{"c", "b", "a"}));
+    CHECK((st::letters({1, 2, 3}, {{0, 1, 0, 0, 0, 1}, {0, 2, 0, 0, 0, 1}, {1, 2, 0, 0, 0, 1}}) == std::vector<std::string>{"a", "a", "a"}));
+    auto refused = [](auto f) {
+        try {
+            f();
+        } catch (const std::invalid_argument& e) {
+            return std::string(e.what()).size() > 5;
+        }
+        return false;
+    };
+    CHECK(refused([] { st::levene({{1, 2}, {3}}); }));
+    CHECK(refused([] { st::kruskalWallis({{1, 1}, {1, 1}}); }));
+    CHECK(refused([] { st::compareAll({{1, 1}, {2, 2}}, st::PostHoc::Tukey); }));
+    CHECK(refused([] { st::wilcoxonPaired({1, 2, 3}, {1, 2, 3}); }));
+    CHECK(refused([] { st::anovaTwoWay({1, 2, 3}, {0, 0, 1}, {0, 1, 0}, true); }));   // a combination is missing
+    CHECK(refused([] { st::anovaTwoWay({1, 2, 3, 5}, {0, 0, 1, 1}, {0, 1, 0, 1}, true); }));  // one value for each
+    CHECK(st::anovaTwoWay({1, 2, 3, 5}, {0, 0, 1, 1}, {0, 1, 0, 1}, false).error.df == 1);
+    CHECK(refused([] { st::shapiroWilk({1, 1, 1}); }));
+    CHECK(std::isnan(st::andersonDarling({1, 2, 3}).p));
+    CHECK(refused([] { sing::Mat m(4, 2, 1.0); st::pca(m, true); }));
+    {
+        // large and of rank 3: the directions stay at right angles
+        sing::Mat m(90, 60);
+        for (int i = 0; i < 90; ++i)
+            for (int j = 0; j < 60; ++j) m(i, j) = std::sin(i * 0.31) * j + std::cos(i * 0.9) * std::sin(j * 0.4) + i * 0.01 * std::cos(j * 1.0);
+        const auto p = st::pca(m, false);
+        CHECK(p.share.size() == 3);
+        const auto one = p.loadings.transposed() * p.loadings, back = p.scores * p.loadings.transposed();
+        bool good = true;
+        for (int a = 0; a < 3; ++a)
+            for (int b = 0; b < 3; ++b) good = good && std::fabs(one(a, b) - (a == b)) < 1e-9;
+        for (int i = 0; i < 90; ++i)
+            for (int j = 0; j < 60; ++j) good = good && std::fabs(back(i, j) + p.mean[static_cast<size_t>(j)] - m(i, j)) < 1e-9;
+        CHECK(good);
+    }
+    // the components give the data back
+    sing::Mat m(5, 3);
+    for (int i = 0; i < 15; ++i) m.a[static_cast<size_t>(i)] = std::sin(i * 1.7) * (i % 3 + 1);
+    const auto pc = st::pca(m, true);
+    const auto back = pc.scores * pc.loadings.transposed();
+    NEAR(back(3, 1) * pc.scale[1] + pc.mean[1], m(3, 1), 1e-10);
+}
+
+void testLocale() {
     const char* loc = std::setlocale(LC_ALL, "it_IT.UTF-8");
     if (!loc) loc = std::setlocale(LC_ALL, "");
     CHECK(sing::parseUnit("Ω").ok);
@@ -1979,6 +2160,7 @@ int main() {
     testVolt();
     std::printf("Statistica\n");
     testStats();
+    testMoreTests();
     std::printf("Funzioni standard nelle formule\n");
     testMoreFunctions();
     testCells();

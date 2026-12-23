@@ -263,6 +263,9 @@ bool mcp(MainWindow& mw, const QString& dir) {
     check(!c.call("esporta_grafico", {{"nome", "Corrente"}, {"percorso", "g.png"}}).ok, "percorso relativo: no");
     check(!c.call("esporta_grafico", {{"nome", "Corrente"}, {"percorso", out.filePath("g.sh")}}).ok, "altra estensione: no");
     check(c.call("esporta_foglio", {{"foglio", "Scarica"}, {"percorso", out.filePath("scarica.csv")}}).ok, "foglio esportato");
+    check(c.call("report_pdf", {{"percorso", out.filePath("mcp.pdf")}, {"titolo", "Prova"}, {"contenuto", QJsonArray{QJsonObject{{"titolo", "Dati"}}, QJsonObject{{"nome", "Scarica"}, {"righe", 5}}, QJsonObject{{"testo", "Fine."}}}}}).ok &&
+              QFile::exists(out.filePath("mcp.pdf")) && !c.call("report_pdf", {{"percorso", out.filePath("mcp.txt")}}).ok && !c.call("report_pdf", {{"percorso", out.filePath("x.pdf")}, {"contenuto", QJsonArray{QJsonObject{{"nome", "Manca"}}}}}).ok,
+          "report in PDF");
     g = c.call("importa_dati", {{"percorso", out.filePath("scarica.csv")}});
     check(g.ok && g.json["righe"].toInt() == 5 && p->sheets.size() == 2, "foglio importato");
     check(!c.call("importa_dati", {{"percorso", out.filePath("manca.csv")}}).ok, "file che non c'e'");
@@ -364,6 +367,17 @@ bool mcp(MainWindow& mw, const QString& dir) {
         check(g.ok && g.json["fogli"].toArray().size() == 2, "confronto tra modelli");
         g = c.call("fit_globale", {{"curve", of("V", "Doppio")}, {"formula", "a*p*0+b+0*x"}, {"iniziali", QJsonObject{{"a", 1}, {"b", 1}}}, {"fissi", QJsonArray{"a"}}, {"comuni", QJsonArray{"b"}}});
         check(g.ok && std::abs(found(g.json["risultati"].toArray(), "b (" + tx("comune") + ")") - 0.1) < 0.01, "fit globale");
+        c.call("crea_foglio", {{"nome", "Prove ripetute"}, {"colonne", QJsonArray{column("A", "mA", QJsonArray{1, 2, 3, 2.5}), column("B", "mA", QJsonArray{5, 6, 7.2, 6.1}), column("C", "µA", QJsonArray{1100, 2100, 2900, 2400}), column("Vie", "", QJsonArray{1, 1, 2, 2}), column("Lato", "", QJsonArray{1, 2, 1, 2})}}});
+        g = c.call("confronta_gruppi", {{"foglio", "Prove ripetute"}, {"colonne", QJsonArray{"A", "B", "C"}}});
+        check(g.ok && g.json["fogli"].toArray().size() == 2 && found(g.json["risultati"].toArray(), "p") < 1e-3, "confronto tra gruppi");
+        g = c.call("anova_due_vie", {{"foglio", "Prove ripetute"}, {"valori", "A"}, {"fattore_1", "Vie"}, {"fattore_2", "Lato"}});
+        check(!g.ok && c.call("anova_due_vie", {{"foglio", "Prove ripetute"}, {"valori", "A"}, {"fattore_1", "Vie"}, {"fattore_2", "Lato"}, {"senza_interazione", true}}).ok, "ANOVA a due vie");
+        g = c.call("test_non_parametrico", {{"foglio", "Prove ripetute"}, {"colonne", QJsonArray{"A", "B"}}, {"test", "mann_whitney"}});
+        check(g.ok && std::abs(found(g.json["risultati"].toArray(), "p") - 2.0 / 70) < 1e-9, "Mann-Whitney");
+        g = c.call("test_normalita", {{"foglio", "Prove ripetute"}, {"colonne", QJsonArray{"A"}}});
+        const bool normal = g.ok;
+        g = c.call("componenti_principali", {{"foglio", "Prove ripetute"}, {"colonne", QJsonArray{"A", "B", "C"}}, {"componenti", 2}});
+        check(normal && g.ok && g.json["fogli"].toArray().size() == 3, "normalita' e componenti principali");
         QJsonArray pe, pi;
         for (int k = -40; k <= 40; ++k) pe.append(k * 0.005 + 0.0005), pi.append(std::exp(0.5 * 38.921738 * (k * 0.005 + 0.0005)) - std::exp(-0.5 * 38.921738 * (k * 0.005 + 0.0005)));
         c.call("crea_foglio", {{"nome", "Polare"}, {"colonne", QJsonArray{column("E", "V", pe), column("I", "mA", pi)}}});

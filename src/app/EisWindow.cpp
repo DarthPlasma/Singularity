@@ -544,6 +544,8 @@ bool EisWindow::run(const std::function<bool(int, int)>& progress, QString* err)
     return true;
 }
 
+QVector<QPair<QString, Picture*>> EisWindow::pictures() const { return {{tx("Nyquist"), nyq_}, {tx("Bode"), bode_}, {tx("Residui"), res_}, {tx("Kramers-Kronig"), kkPlot_}}; }
+
 QVector<AnalysisResult> EisWindow::results() const {
     QVector<AnalysisResult> out;
     if (!haveFit_ || !circuit_) return out;

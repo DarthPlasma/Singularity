@@ -138,6 +138,7 @@ def convert(lines):
 # name: file of raw/, and the part of it to keep
 FULL = (0, 0, 1, 0.78)
 FIGURES = {
+    "finestra-report": ("report-finestra",), "pagina-report": ("report-pagina-1",),
     "versione": ("versione",),
     "finestra-serie": ("m-serie-fit-finestra",), "serie-fit": ("m-serie-fit",), "serie-tabella": ("m-serie-tabella",), "serie-tafel": ("m-serie-tafel",),
     "foglio-filtrato": ("filtrato",),
@@ -149,14 +150,14 @@ FIGURES = {
     "cursori": ("32-cursori",), "menu": ("33-menu-grafico",), "caratteri": ("34-caratteri",),
     "proprieta": ("43-proprieta",), "singola": ("45-singola-7pt",), "intervallo": ("48-intervallo-assi",),
     "esporta": ("21-esporta-immagine",), "layout": ("37-layout-quadrato",), "xrd": ("p-xrd",), "raman": ("p-raman",), "finestra-layout": ("36-finestra-layout",),
-    "nyquist": ("2-impedenza-nyquist",), "excel": ("36-importa-excel",), "mcp-json": ("mcp/json",), "mcp-consenso": ("mcp/consenso",), "riquadro": ("g-riquadro",), "interrotto": ("g-interrotto",), "mappa": ("g-mappa",), "banda": ("m-banda",), "confronto": ("m-confronto",), "globale": ("m-globale",), "batteria": ("m-batteria-cicli",), "dqdv": ("m-batteria-dqdv",), "finestra-randles": ("m-randles-finestra",), "koutecky": ("m-koutecky",), "ripeti": ("87-ripeti",), "spettri": ("81-nyquist-sovrapposti",), "kk": ("4-impedenza-kk", FULL), "voltammetria": ("5-voltammetria",),
+    "nyquist": ("2-impedenza-nyquist",), "excel": ("36-importa-excel",), "mcp-json": ("mcp/json",), "mcp-consenso": ("mcp/consenso",), "riquadro": ("g-riquadro",), "interrotto": ("g-interrotto",), "mappa": ("g-mappa",), "banda": ("m-banda",), "gruppi": ("m-gruppi",), "duevie": ("m-duevie",), "pca": ("m-pca-punteggi",), "confronto": ("m-confronto",), "globale": ("m-globale",), "batteria": ("m-batteria-cicli",), "dqdv": ("m-batteria-dqdv",), "finestra-randles": ("m-randles-finestra",), "koutecky": ("m-koutecky",), "ripeti": ("87-ripeti",), "spettri": ("81-nyquist-sovrapposti",), "kk": ("4-impedenza-kk", FULL), "voltammetria": ("5-voltammetria",),
     "tafel": ("6-tafel",), "butler": ("7-butler-volmer",), "tarature": ("24-tarature",), "retta-taratura": ("34-retta-di-taratura",), "retta-interno": ("34-retta-standard-interno",), "tabella-aree": ("35-tabella-aree",),
     "cromatografia": ("26-cromatografia-concentrazioni",), "elettrodo": ("31-cambia-elettrodo",),
     "calcolatrice": ("41-calcolatrice",), "tavola": ("42-tavola-periodica",),
     "esempio": ("../../esempi/cella-a-combustibile",),
 }
 # The pictures of small windows: not stretched across the page.
-SMALL = {"caratteri", "menu", "singola", "intervallo", "elettrodo", "calcolatrice", "finestra-layout", "precisione", "colonna", "proprieta", "importa", "cursori", "interrotto", "mappa", "banda", "confronto", "globale", "batteria", "dqdv", "finestra-randles", "koutecky", "unisci-fogli", "pivot", "finestra-serie", "serie-fit", "serie-tafel", "versione"}
+SMALL = {"gruppi", "duevie", "pca", "caratteri", "menu", "singola", "intervallo", "elettrodo", "calcolatrice", "finestra-layout", "precisione", "colonna", "proprieta", "importa", "cursori", "interrotto", "mappa", "banda", "confronto", "globale", "batteria", "dqdv", "finestra-randles", "koutecky", "unisci-fogli", "pivot", "finestra-serie", "serie-fit", "serie-tafel", "versione", "pagina-report"}
 
 
 def table_of(kind):

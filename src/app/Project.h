@@ -59,6 +59,7 @@ public:
     std::vector<std::shared_ptr<PresetSpec>> presets;
     std::vector<std::shared_ptr<NoteSpec>> notes;
     QString filePath;
+    QJsonObject reportChoices;  // of the report in PDF, see PdfReport.h
 
     sing::Worksheet* sheet(quint64 id) const;  // the constants sheet too
     // The constants sheet: name, value, unit; always there, three fixed columns.

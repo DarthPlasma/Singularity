@@ -388,6 +388,8 @@ void VoltWindow::compute() {
 
 bool VoltWindow::run(const std::function<bool(int, int)>&, QString* err) { return calculate(err); }
 
+QVector<QPair<QString, Picture*>> VoltWindow::pictures() const { return {{tx("Grafico"), plot_}}; }
+
 QVector<AnalysisResult> VoltWindow::results() const {
     if (!haveResult_) return {};
     const QString xu = xUnit_->text().isEmpty() ? "V" : xUnit_->text(), yu = yUnit_->text().isEmpty() ? "A" : yUnit_->text();

@@ -58,6 +58,7 @@
 #include "app/LayoutWindow.h"
 #include "app/MapDialog.h"
 #include "app/NoteWindow.h"
+#include "app/PdfReportDialog.h"
 #include "app/PeriodicTable.h"
 #include "app/Presets.h"
 #include "app/PlotDialogs.h"
@@ -194,7 +195,7 @@ QString MainWindow::makeReport() {
     status(QString(tx("Segnalato: %1.dmp, .sgp e .png in %2")).arg(name, folder));
     log(tx("Segnalazione"), QString(tx("Salvati <b>%1</b>.dmp, .sgp e .png nella cartella <a href=\"%2\">%3</a>."))
                             .arg(name, QUrl::fromLocalFile(QFileInfo(base).absolutePath()).toString(),
-                                 folder.toHtmlEscaped()));
+                                 folder.toHtmlEscaped()), false);
     return base;
 }
 
@@ -267,6 +268,7 @@ void MainWindow::buildMenus() {
         if (auto* g = activeGraphWindow()) g->exportImage();
         else if (auto* l = activeLayoutWindow()) l->exportImage();
     });
+    file->addAction(tx("Report in PDF…"), this, &MainWindow::makePdfReport);
     file->addAction(tx("Importa preset (.gsd)…"), this, [this] { presets::importFiles(project_, this); });
     file->addSeparator();
     file->addAction(tx("Esci"), QKeySequence::Quit, this, &QWidget::close);
@@ -775,7 +777,13 @@ void MainWindow::plotSelection(int style, bool addToActive) {
     plotColumns(s->sheetId(), s->selectedColumns(), static_cast<SeriesStyle>(style), into);
 }
 
-void MainWindow::log(const QString& title, const QString& html) {
+void MainWindow::makePdfReport() { PdfReportDialog(*this).exec(); }
+
+void MainWindow::log(const QString& title, const QString& html, bool record) {
+    if (record) {
+        if (records_.size() >= 200) records_.removeFirst();
+        records_.append({title, QDateTime::currentDateTime().toString("HH:mm:ss"), html});
+    }
     log_->append(QString(tx("<p><b>%1</b> <span style='color:#888'>%2</span><br>%3</p>"))
                      .arg(title.toHtmlEscaped(), QDateTime::currentDateTime().toString("HH:mm:ss"), html));
     log_->verticalScrollBar();
@@ -962,6 +970,7 @@ void MainWindow::newProject() {
     mdi_->closeAllSubWindows();
     windows_.clear();  // they are deleted later: a window of the next project may have the same number
     project_->clear();
+    records_.clear();
     Worksheet* w = project_->addSheet();
     w->addColumn(ColumnRole::X);
     w->addColumn(ColumnRole::Y);
@@ -993,6 +1002,7 @@ bool MainWindow::openFile(const QString& path) {
         QMessageBox::warning(this, tx("Apri"), err);
         return false;
     }
+    records_.clear();
     openWindows();
     project_->setModified(false);  // opening a window is no change
     updateTitle();
@@ -1260,7 +1270,7 @@ Worksheet* MainWindow::addImported(const QString& path, const ImportedFile& f) {
     project_->setModified();
     emit project_->sheetChanged(w->id);
     log(tx("Importato ") + QFileInfo(path).fileName(),
-        QString(tx("%1 colonne, %2 righe nel foglio «%3».")).arg(r.columns.size()).arg(w->rowCount()).arg(qs(w->name)));
+        QString(tx("%1 colonne, %2 righe nel foglio «%3».")).arg(r.columns.size()).arg(w->rowCount()).arg(qs(w->name)), false);
     return w;
 }
 

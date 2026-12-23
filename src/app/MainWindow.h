@@ -60,7 +60,13 @@ public:
     void plotSelection(int style, bool addToActive = false);
     void plotMap();
 
-    void log(const QString& title, const QString& html);
+    // In Risultati; record: also among the results that a report can take.
+    void log(const QString& title, const QString& html, bool record = true);
+    struct Record {
+        QString title, time, html;
+    };
+    const QVector<Record>& records() const { return records_; }
+    void makePdfReport();
     void status(const QString& text);
     bool openFile(const QString& path);
     int importFiles(const QStringList& paths);  // asks, for all of them at once if wanted; how many sheets
@@ -94,6 +100,7 @@ private:
     QMdiArea* mdi_;
     QTreeWidget* tree_;
     QTextBrowser* log_;
+    QVector<Record> records_;  // of this project, since it was opened
     Calculator* calculator_ = nullptr;
     PeriodicTable* elements_ = nullptr;
     QMap<quint64, QMdiSubWindow*> windows_;

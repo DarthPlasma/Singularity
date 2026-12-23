@@ -924,7 +924,6 @@ void PlotWidget::renderLayer(QPainter& p, const QRectF& page, LayerSpec& L, Geo&
             p.setBrush(fill);
             for (const QPointF& q : v)
                 if (isFiniteValue(q.x()) && isFiniteValue(q.y())) p.drawRect(QRectF(q.x() - w / 2, std::min(q.y(), y0), w, std::fabs(y0 - q.y())));
-            continue;
         }
         if (hasLine(sp.style) && sp.pen != Qt::NoPen) {
             p.setPen(QPen(sp.color, sp.width, sp.pen, Qt::RoundCap, Qt::RoundJoin));
@@ -941,7 +940,7 @@ void PlotWidget::renderLayer(QPainter& p, const QRectF& page, LayerSpec& L, Geo&
         }
         // error bars
         if (!s.d.err.isEmpty()) {
-            p.setPen(QPen(sp.color, 1));
+            p.setPen(QPen(sp.style == SeriesStyle::Columns ? QColor(40, 40, 40) : sp.color, 1));  // seen on the bars too
             for (int i = 0; i < v.size() && i < s.d.err.size(); ++i) {
                 double e = s.d.err[i];
                 if (!isFiniteValue(e) || !isFiniteValue(v[i].x())) continue;
@@ -954,7 +953,7 @@ void PlotWidget::renderLayer(QPainter& p, const QRectF& page, LayerSpec& L, Geo&
             }
         }
         if (!s.d.errX.isEmpty()) {
-            p.setPen(QPen(sp.color, 1));
+            p.setPen(QPen(sp.style == SeriesStyle::Columns ? QColor(40, 40, 40) : sp.color, 1));
             for (int i = 0; i < v.size() && i < s.d.errX.size(); ++i) {
                 const double e = s.d.errX[i];
                 if (!isFiniteValue(e) || !isFiniteValue(v[i].x()) || !isFiniteValue(v[i].y())) continue;

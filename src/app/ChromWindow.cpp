@@ -732,6 +732,8 @@ bool ChromWindow::run(const std::function<bool(int, int)>&, QString* err) {
     return !rows_.empty();
 }
 
+QVector<QPair<QString, Picture*>> ChromWindow::pictures() const { return {{tx("Grafico"), plot_}}; }
+
 QVector<AnalysisResult> ChromWindow::results() const {
     QVector<AnalysisResult> out;
     const CalibrationSpec* cal = project_->calibration(calibration_->currentData().toULongLong());
@@ -742,13 +744,13 @@ QVector<AnalysisResult> ChromWindow::results() const {
         // without a compound, the place of the peak among those delimited
         QString n = compoundName(r);
         if (n.isEmpty()) n = QString(tx("picco %1")).arg(r.zone + 1) + (zones_[r.zone].result.peaks.size() > 1 ? "." + QString::number(r.index + 1) : QString());
-        out.append({tx("t ritenzione") + " " + n, tu, r.peak.time});
-        out.append({tx("Area") + " " + n, au, r.peak.area});
+        out.append({tx("t ritenzione") + " " + n, tu, r.peak.time, NAN, n});
+        out.append({tx("Area") + " " + n, au, r.peak.area, NAN, n});
         if (std::isfinite(r.q.conc) && !r.q.internal)
             out.append({(output() == chrom::Output::Volumes ? tx("Volume") : tx("Concentrazione")) + " " + n,
-                        qs(cal->data.compounds[static_cast<size_t>(r.q.compound)].concUnit), r.q.conc, r.q.seConc > 0 ? r.q.seConc : NAN});
+                        qs(cal->data.compounds[static_cast<size_t>(r.q.compound)].concUnit), r.q.conc, r.q.seConc > 0 ? r.q.seConc : NAN, n});
         if (output() != chrom::Output::Concentrations && std::isfinite(r.fraction))
-            out.append({(output() == chrom::Output::Volumes ? tx("Frazione in volume") : tx("Frazione molare")) + " " + n, "%", 100 * r.fraction});
+            out.append({(output() == chrom::Output::Volumes ? tx("Frazione in volume") : tx("Frazione molare")) + " " + n, "%", 100 * r.fraction, NAN, n});
     }
     return out;
 }

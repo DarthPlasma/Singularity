@@ -45,6 +45,7 @@ public:
     void restore(const QJsonObject& s) override;
     bool run(const std::function<bool(int, int)>& progress, QString* err) override;
     QVector<AnalysisResult> results() const override;
+    QVector<QPair<QString, Picture*>> pictures() const override;
     void setSource(quint64 sheetId, int xCol = -1, int yCol = -1);
     void setMode(sing::chrom::Technique t, sing::chrom::Output o);
     void setInjected(const QString& value, const QString& unit);  // volume injected; empty: unknown

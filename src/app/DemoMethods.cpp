@@ -24,6 +24,7 @@
 #include "app/GraphWindow.h"
 #include "app/Lang.h"
 #include "app/MainWindow.h"
+#include "app/Statistics.h"
 #include "app/WorksheetWindow.h"
 
 using sing::ColumnRole;
@@ -69,7 +70,7 @@ bool methods(MainWindow& mw, const QString& dir) {
         t.start(60);
         analysis::run(mw, action);
         t.stop();
-        const bool ok = seen && !refused && (p->sheets.size() > before || !std::strcmp(action, "ohmic"));
+        const bool ok = seen && !refused && (p->sheets.size() > before || !std::strcmp(action, "ohmic") || !std::strcmp(action, "ranks"));
         check(ok, (std::string("finestra ") + action).c_str());
         return ok;
     };
@@ -419,6 +420,126 @@ bool methods(MainWindow& mw, const QString& dir) {
     window("bvs", "serie-butler");
     QApplication::processEvents();
     mw.grab().save(out.filePath("m-programma.png"));
+
+    // ---- four electrolytes: B and C alike, D the best; one column in µA
+    fresh();
+    w = p->addSheet("Elettroliti");
+    {
+        const double at[] = {10, 12, 12.3, 15};
+        const char* const names[] = {"LiPF₆", "LiTFSI", "LiFSI", "Misto"};
+        for (int k = 0; k < 4; ++k) {
+            std::vector<double> v;
+            for (int i = 0; i < 8; ++i) v.push_back((at[k] + 0.7 * noise(random)) * (k == 2 ? 1000 : 1));
+            column(w, ColumnRole::Y, names[k], k == 2 ? "µA" : "mA", v);
+        }
+        w->recalc();
+    }
+    analysis::GroupsOf groups;
+    groups.sheet = w->id;
+    groups.columns = {0, 1, 2, 3};
+    d = analysis::compareGroups(mw, groups, {});
+    {
+        const auto& t = *p->sheet(d.sheets[0]);
+        check(value(d, "p") < 1e-6 && t.columns.back().text == std::vector<std::string>{"c", "b", "b", "a"} && near(t.columns[3].data[2], 12.3, 0.05) && p->sheet(d.sheets[1])->columns[2].data.size() == 6,
+              "confronto tra gruppi");
+    }
+    picture(d.graphs[0], "gruppi");
+    mw.openSheet(d.sheets[1])->parentWidget()->resize(720, 260);
+    QApplication::processEvents();
+    mw.openSheet(d.sheets[1])->parentWidget()->grab().save(out.filePath("m-gruppi-tabella.png"));
+    analysis::CompareGroups other;
+    other.test = analysis::CompareGroups::Kruskal;
+    d = analysis::compareGroups(mw, groups, other);
+    check(value(d, "H") > 15 && value(d, "p") < 1e-3 && p->sheet(d.sheets[0])->columns.back().text[3].front() == 'a', "Kruskal-Wallis");
+    other.test = analysis::CompareGroups::Welch;
+    d = analysis::compareGroups(mw, groups, other);
+    check(value(d, "F") > 20 && p->sheet(d.sheets[1])->columns.size() == 7, "Welch");
+    d = analysis::rankTest(mw, w->id, {0, 1}, analysis::RankKind::MannWhitney);
+    check(near(value(d, tx("Differenza tipica")), -2, 0.5), "Mann-Whitney");
+    d = analysis::normality(mw, w->id, {0});
+    check(value(d, "p") > 0.01 && d.graphs.size() == 1, "normalita'");
+    picture(d.graphs[0], "qq");
+    mw.openSheet(w->id);
+    window("groups", "gruppi");
+    mw.openSheet(w->id);
+    window("ranks", "ranghi");
+    mw.openSheet(w->id);
+    window("normal", "qq");
+    {
+        bool refused = false;
+        column(w, ColumnRole::Y, "Potenziale", "V", {1, 2, 3});
+        const size_t before = p->sheets.size();
+        try {
+            groups.columns << 4;
+            analysis::compareGroups(mw, groups, {});
+        } catch (const std::exception&) {
+            refused = true;
+        }
+        check(refused && p->sheets.size() == before, "grandezze diverse rifiutate");
+    }
+
+    // ---- temperature and catalyst: the second one gains more from the heat
+    fresh();
+    w = p->addSheet("Catalizzatori");
+    {
+        std::vector<double> t, y;
+        std::vector<std::string> kind;
+        for (int i = 0; i < 3; ++i)
+            for (int j = 0; j < 2; ++j)
+                for (int k = 0; k < 5; ++k) {
+                    t.push_back(25 + 20 * i);
+                    kind.push_back(j ? "Pt/C" : "Ni-Fe");
+                    y.push_back(20 + 4 * i + (j ? 3 + 5 * i : 0) + noise(random));
+                }
+        column(w, ColumnRole::X, "Temperatura", "°C", t);
+        auto& c = w->addColumn(ColumnRole::None, "Catalizzatore");
+        c.kind = sing::ColumnKind::Text;
+        c.text = kind;
+        column(w, ColumnRole::Y, "Corrente", "mA/cm²", y);
+        w->recalc();
+    }
+    d = analysis::twoFactors(mw, {w->id, 2, 0, 1});
+    check(value(d, "p Temperatura") < 1e-6 && value(d, "p Temperatura ×") < 1e-4 && value(d, "p Catalizzatore") < 1e-6 && !d.notes.isEmpty() && p->sheet(d.sheets[1])->columns.size() == 6 &&
+              p->sheet(d.sheets[1])->columns[0].data[2] == 65,
+          "ANOVA a due vie");
+    picture(d.graphs[0], "duevie");
+    d = analysis::twoFactors(mw, {w->id, 2, 1, 0});
+    picture(d.graphs[0], "duevie-nomi");
+    mw.openSheet(w->id);
+    window("twoway", "duevie");
+    groups = {w->id, {}, 2, 1};
+    d = analysis::compareGroups(mw, groups, {});
+    check(p->sheet(d.sheets[0])->columns[1].text == std::vector<std::string>{"Ni-Fe", "Pt/C"}, "gruppi da una colonna");
+
+    // ---- spectra of mixtures of two dyes: two components, three families
+    fresh();
+    w = p->addSheet("Spettri");
+    {
+        auto& c = w->addColumn(ColumnRole::Label, "Lotto");
+        c.kind = sing::ColumnKind::Text;
+        std::vector<std::vector<double>> v(41);
+        for (int i = 0; i < 24; ++i) {
+            const int lot = i / 8;
+            c.text.push_back(std::string("Lotto ") + static_cast<char>('A' + lot));
+            const double a = (lot == 0 ? 1.0 : lot == 1 ? 0.5 : 0.8) + 0.05 * noise(random), b = (lot == 0 ? 0.2 : lot == 1 ? 0.6 : 0.9) + 0.05 * noise(random);
+            for (int k = 0; k <= 40; ++k) {
+                const double x = 400 + 7.5 * k;
+                v[static_cast<size_t>(k)].push_back(a * std::exp(-std::pow((x - 480) / 35, 2)) + b * std::exp(-std::pow((x - 600) / 40, 2)) + 0.003 * noise(random));
+            }
+        }
+        for (int k = 0; k <= 40; ++k) column(w, ColumnRole::Y, qPrintable(QString("%1 nm").arg(400 + 7.5 * k)), "", v[static_cast<size_t>(k)]);
+        w->recalc();
+    }
+    QList<int> wavelengths;
+    for (int k = 1; k <= 41; ++k) wavelengths << k;
+    d = analysis::components(mw, {w->id, wavelengths, 0, false, 0});
+    check(d.sheets.size() == 3 && d.graphs.size() == 2 && value(d, tx("Varianza spiegata ") + "PC1") + value(d, tx("Varianza spiegata ") + "PC2") > 99 && mw.openGraph(d.graphs[0])->graph()->layers[0].series.size() == 3 &&
+              p->sheet(d.sheets[1])->columns[0].data[1] == 407.5,
+          "componenti principali");
+    picture(d.graphs[0], "pca-punteggi");
+    picture(d.graphs[1], "pca-pesi");
+    mw.openSheet(w->id);
+    window("pca", "pca");
     fresh();
     return bad == 0;
 }
