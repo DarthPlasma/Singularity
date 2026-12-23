@@ -37,7 +37,9 @@
 #include "app/Calculator.h"
 #include "app/Demo.h"
 #include "app/Dialogs.h"
+#include "app/EisWindow.h"
 #include "app/GraphWindow.h"
+#include "app/ImpedanceGraph.h"
 #include "app/Lang.h"
 #include "app/LayoutWindow.h"
 #include "app/MainWindow.h"
@@ -47,6 +49,8 @@
 #include "app/Presets.h"
 #include "app/Settings.h"
 #include "app/WorksheetWindow.h"
+
+#include "eis/circuit.h"
 
 using sing::Column;
 using sing::ColumnRole;
@@ -924,6 +928,114 @@ void figures(MainWindow& mw, const QString& dir) {
             one->trigger();
             r.check(Y().masked == std::set<size_t>{5}, "questo punto");
         }
+    }
+
+    {
+        Report r{"grafico di impedenza"};
+        // three spectra: two analysed and fitted, one only in a sheet, as -Z'' in kΩ
+        const sing::eis::Circuit c("R0-p(R1,CPE1)");
+        for (int k = 0; k < 3; ++k) {
+            sing::Worksheet* z = p->addSheet(QString("Cella %1").arg(k + 1));
+            const bool kilo = k == 2;
+            z->addColumn(ColumnRole::X, "Frequenza", "Hz");
+            z->addColumn(ColumnRole::Y, "Z'", kilo ? "kΩ" : "Ω");
+            z->addColumn(ColumnRole::Y, kilo ? "-Z''" : "Z''", kilo ? "kΩ" : "Ω");
+            for (int i = 0; i <= 50; ++i) {
+                const double hz = std::pow(10.0, 5 - 0.14 * i);
+                const auto v = c.impedance(hz, {10.0 + k, 80.0 + 30 * k, 2e-4, 0.88});
+                z->columns[0].data.push_back(hz);
+                z->columns[1].data.push_back(v.real() / (kilo ? 1000 : 1));
+                z->columns[2].data.push_back(v.imag() / (kilo ? -1000 : 1));
+            }
+            if (k == 0) z->columns[1].setMasked(50, true);
+            z->recalc();
+            emit p->sheetChanged(z->id);
+            if (kilo) continue;
+            auto* e = qobject_cast<EisWindow*>(mw.newAnalysis("eis", z->id));
+            e->setCircuitText("R0-p(R1,CPE1)");
+            e->guess();
+            e->runFit();
+            p->rename(p->analyses.back()->id, QString("%1 °C").arg(25 * (k + 1)));
+        }
+        settle();
+        const auto all = impedance::spectra(*p);
+        auto named = [&](const QString& n) {
+            for (const auto& s : all)
+                if (s.name == n) return s;
+            return impedance::Spectrum{};
+        };
+        const auto a = named(QString::fromUtf8("25 °C")), b = named("Cella 3");
+        r.check(a.data.f.size() == 50 && a.fitF.size() == 301 && a.circuit == "R0-p(R1,CPE1)", "dall'analisi, senza il punto escluso");
+        r.check(std::abs(a.fitZ.front() - c.impedance(a.fitF.front(), {10.0, 80.0, 2e-4, 0.88})) < 0.05, "la curva del fit");
+        r.check(b.data.f.size() == 51 && b.data.negated && b.fitF.empty() && std::fabs(b.data.z.back().real() - 152) < 5 && b.data.z[25].imag() < 0, "dal foglio, in ohm");
+        r.check(named("Cella 1").name.isEmpty(), "non due volte");
+        const size_t before = p->graphs.size();
+        QTimer::singleShot(60, &mw, [&] {
+            auto* d = qobject_cast<impedance::SpectraDialog*>(QApplication::activeModalWidget());
+            r.check(d, "finestra");
+            if (!d) return;
+            auto* list = d->findChild<QTreeWidget*>();
+            for (int i = 0; i < list->topLevelItemCount(); ++i) {
+                QTreeWidgetItem* it = list->topLevelItem(i);
+                if (it->text(0) == "Cella 3") {
+                    it->setCheckState(0, Qt::Checked);
+                    it->setText(0, QString::fromUtf8("75 °C"));
+                }
+            }
+            settle();
+            d->grab().save(file("80-spettri.png"));
+            d->accept();
+        });
+        for (QAction* x : mw.findChildren<QAction*>())
+            if (x->text() == tx("Impedenza…")) { x->trigger(); break; }
+        settle();
+        GraphWindow* h = p->graphs.size() > before ? mw.openGraph(p->graphs.back()->id) : nullptr;
+        r.check(h, "grafico");
+        if (h) {
+            const LayerSpec& N = h->graph()->layers[0];
+            QStringList names;
+            for (const SeriesSpec& s : N.series) {
+                PlotWidget::Data d;
+                p->seriesData(s, d);
+                if (s.inLegend) names << d.name;
+            }
+            r.check(N.series.size() == 5 && names == QStringList{QString::fromUtf8("25 °C"), QString::fromUtf8("50 °C"), QString::fromUtf8("75 °C")}, "tre spettri e due fit");
+            h->plot()->grab().save(file("81-nyquist-sovrapposti.png"));
+            // the circuit is dragged, and saved with the graph
+            const QRectF box = h->plot()->circuitRect(0);
+            r.check(!box.isEmpty(), "riquadro");
+            drag(h->plot(), box.center(), box.center() + QPointF(60, 30));
+            const QPointF moved = h->plot()->circuitRect(0).topLeft() - box.topLeft();
+            r.check(std::hypot(moved.x() - 60, moved.y() - 30) < 1, "riquadro trascinato");
+            const LayerSpec back = graphFromJson(toJson(*h->graph())).layers[0];
+            r.check(back.circuit == N.circuit && back.circuitAt == N.circuitAt && back.circuitFrame, "riquadro salvato");
+            p->undoGraph(h->graphId());
+            settle();
+            r.check((h->plot()->circuitRect(0).topLeft() - box.topLeft()).manhattanLength() < 0.5, "riquadro annullato");
+            QTimer::singleShot(60, &mw, [&] {
+                auto* d = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                if (!d) return;
+                d->findChild<QLineEdit*>()->setText("R0-p(C1,R1-Ws1)-L1");
+                d->findChild<QDoubleSpinBox*>()->setValue(50);
+                d->grab().save(file("82-circuito.png"));
+                d->accept();
+            });
+            h->circuit(0);
+            settle();
+            r.check(N.circuit == "R0-p(C1,R1-Ws1)-L1" && N.circuitWidth == 0.5, "circuito cambiato");
+            h->setSize(GraphSize::SingleColumn);
+            settle();
+            h->plot()->grab().save(file("83-nyquist-colonna.png"));
+        }
+        QVector<impedance::Spectrum> three{a, named(QString::fromUtf8("50 °C")), b};
+        GraphWindow* two = impedance::draw(mw, three, impedance::Kind::Bode, true, "R0-p(R1,CPE1)");
+        settle();
+        two->plot()->grab().save(file("84-bode.png"));
+        GraphWindow* both = impedance::draw(mw, three, impedance::Kind::Both, true, "R0-p(R1,CPE1)");
+        settle();
+        both->plot()->grab().save(file("85-nyquist-bode.png"));
+        QString err;
+        r.check(both->graph()->layers.size() == 3 && both->plot()->exportTo(file("85-nyquist-bode.pdf"), both->graph()->pageSize(), 300, &err), "tre riquadri");
     }
 
     {

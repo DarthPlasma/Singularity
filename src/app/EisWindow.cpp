@@ -1,7 +1,7 @@
 #include "app/Lang.h"
 #include "app/EisWindow.h"
+#include "app/ImpedanceGraph.h"
 
-#include <QCryptographicHash>
 #include <QJsonArray>
 #include <QTextStream>
 #include <QApplication>
@@ -340,58 +340,21 @@ void EisWindow::setSource(quint64 sheetId, int fCol, int reCol, int imCol) {
 bool EisWindow::loadData(QString* err) {
     f_.clear();
     z_.clear();
-    Worksheet* w = project_->sheet(sheet_->currentData().toULongLong());
-    auto fail = [&](const QString& m) {
-        dataInfo_->setText(tx("<span style='color:#b00'>") + m + "</span>");
-        if (err) *err = m;
+    const Worksheet* w = project_->sheet(sheet_->currentData().toULongLong());
+    const impedance::Data d = impedance::read(w ? *w : Worksheet(), fCol_->currentIndex(), reCol_->currentIndex(), imCol_->currentIndex(), sign_->currentIndex());
+    if (!d.error.isEmpty()) {
+        dataInfo_->setText(tx("<span style='color:#b00'>") + d.error + "</span>");
+        if (err) *err = d.error;
         return false;
-    };
-    if (!w || w->columns.size() < 3) return fail(tx("Servono tre colonne: frequenza, Z' e Z''."));
-    const Column &cf = w->columns[static_cast<size_t>(std::max(0, fCol_->currentIndex()))],
-                 &cr = w->columns[static_cast<size_t>(std::max(0, reCol_->currentIndex()))],
-                 &ci = w->columns[static_cast<size_t>(std::max(0, imCol_->currentIndex()))];
-    // unit factors to Hz and Ω
-    auto factor = [](const Column& c, const char* to, double& k, QString& note) {
-        k = 1;
-        if (c.unit.empty()) return true;
-        auto from = c.parsedUnit(), t = sing::parseUnit(to);
-        if (!from.ok) return true;
-        if (!from.unit.compatible(t.unit)) return false;
-        k = from.unit.factor / t.unit.factor;
-        if (k != 1) note += QString(" %1 → %2;").arg(qs(from.unit.pretty()), to);
-        return true;
-    };
-    double kf, kr, ki;
-    QString note;
-    if (!factor(cf, "Hz", kf, note)) return fail(tx("La colonna della frequenza non è una frequenza (") + qs(cf.unit) + ").");
-    if (!factor(cr, "Ω", kr, note) || !factor(ci, "Ω", ki, note)) return fail(tx("Z' e Z'' devono essere impedenze (Ω, kΩ…)."));
-    size_t n = std::min({cf.data.size(), cr.data.size(), ci.data.size()});
-    std::vector<double> im;
-    for (size_t i = 0; i < n; ++i) {
-        if (cf.isMasked(i) || cr.isMasked(i) || ci.isMasked(i)) continue;
-        double f = cf.data[i] * kf, a = cr.data[i] * kr, b = ci.data[i] * ki;
-        if (!std::isfinite(f) || !std::isfinite(a) || !std::isfinite(b) || f <= 0) continue;
-        f_.push_back(f);
-        z_.push_back({a, b});
-        im.push_back(b);
     }
-    if (f_.size() < 3) return fail(tx("Troppi pochi punti validi."));
-    bool negate;
-    if (sign_->currentIndex() == 0) {
-        std::vector<double> s = im;
-        std::nth_element(s.begin(), s.begin() + s.size() / 2, s.end());
-        negate = s[s.size() / 2] > 0;  // capacitive data stored as -Z''
-    } else {
-        negate = sign_->currentIndex() == 2;
-    }
-    if (negate)
-        for (cd& z : z_) z = std::conj(z);
+    f_ = d.f;
+    z_ = d.z;
     auto [mn, mx] = std::minmax_element(f_.begin(), f_.end());
     dataInfo_->setText(QString(tx("%1 punti, %2 – %3 Hz%4%5"))
                            .arg(f_.size())
                            .arg(num(*mn, 3), num(*mx, 3))
-                           .arg(negate ? tx("; Z'' letto come −Z''") : "")
-                           .arg(note.isEmpty() ? "" : tx("; convertiti:") + note));
+                           .arg(d.negated ? tx("; Z'' letto come −Z''") : "")
+                           .arg(d.converted.isEmpty() ? "" : tx("; convertiti:") + d.converted));
     return true;
 }
 
@@ -746,10 +709,10 @@ void EisWindow::redraw() {
 }
 
 QString EisWindow::dataKey() const {
-    QCryptographicHash h(QCryptographicHash::Md5);
-    h.addData(QByteArray(reinterpret_cast<const char*>(f_.data()), static_cast<qsizetype>(f_.size() * sizeof(double))));
-    h.addData(QByteArray(reinterpret_cast<const char*>(z_.data()), static_cast<qsizetype>(z_.size() * sizeof(cd))));
-    return QString::fromLatin1(h.result().toHex());
+    impedance::Data d;
+    d.f = f_;
+    d.z = z_;
+    return impedance::key(d);
 }
 
 QJsonObject EisWindow::state() {

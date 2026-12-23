@@ -7,7 +7,13 @@
 #include <vector>
 
 class QComboBox;
+class QPainter;
 class QLabel;
+
+// A circuit as a picture: its natural size, not valid if the text is wrong, and
+// the drawing, as big as it fits in a rectangle.
+QSizeF circuitSize(const QString& text);
+void drawCircuit(QPainter& p, const QString& text, const QRectF& in, const QString& family = {});
 
 class CircuitEditor : public QWidget {
     Q_OBJECT

@@ -49,6 +49,7 @@
 #include "app/Dialogs.h"
 #include "app/Calculator.h"
 #include "app/GraphWindow.h"
+#include "app/ImpedanceGraph.h"
 #include "app/LayoutWindow.h"
 #include "app/NoteWindow.h"
 #include "app/PeriodicTable.h"
@@ -322,6 +323,10 @@ void MainWindow::buildMenus() {
     gr->addAction(tx("Dispersione"), this, [this] { plotSelection(static_cast<int>(SeriesStyle::Scatter)); });
     gr->addAction(tx("Linea + simboli"), this, [this] { plotSelection(static_cast<int>(SeriesStyle::LineSymbol)); });
     gr->addAction(tx("Colonne"), this, [this] { plotSelection(static_cast<int>(SeriesStyle::Columns)); });
+    gr->addAction(tx("Impedenza…"), this, [this] {
+        impedance::SpectraDialog dlg(*project_, this);
+        if (dlg.exec() == QDialog::Accepted) impedance::draw(*this, dlg.chosen(), dlg.kind(), dlg.fits(), dlg.circuit());
+    });
     gr->addSeparator();
     gr->addAction(tx("Aggiungi le colonne selezionate all'ultimo grafico"), this,
                   [this] { plotSelection(static_cast<int>(SeriesStyle::Line), true); });

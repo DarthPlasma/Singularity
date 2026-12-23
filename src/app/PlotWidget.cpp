@@ -2,6 +2,7 @@
 #include "app/Settings.h"
 #include "app/PlotDialogs.h"
 #include "app/PlotWidget.h"
+#include "app/CircuitEditor.h"
 
 #include <QApplication>
 #include <QClipboard>
@@ -833,6 +834,20 @@ void PlotWidget::renderLayer(QPainter& p, const QRectF& page, LayerSpec& L, Geo&
                    s.spec->text);
     }
 
+    // ---- equivalent circuit
+    if (const QSizeF size = L.circuit.isEmpty() ? QSizeF() : circuitSize(L.circuit); size.isValid()) {
+        double w = L.circuitWidth * plot.width(), h = w * size.height() / size.width();
+        if (h > 0.9 * plot.height()) w *= 0.9 * plot.height() / h, h = 0.9 * plot.height();
+        const QRectF box(plot.left() + L.circuitAt.x() * (plot.width() - w), plot.top() + L.circuitAt.y() * (plot.height() - h), w, h);
+        if (L.circuitFrame) {
+            p.setPen(QPen(QColor(160, 160, 160), 0.8));
+            p.setBrush(QColor(255, 255, 255, 225));
+            p.drawRect(box);
+        }
+        drawCircuit(p, L.circuit, box, L.x.numbers.family);
+        g.circuit = box;
+    }
+
     // ---- legend
     if (L.legend) {
         QVector<const S*> items;
@@ -1161,6 +1176,7 @@ void PlotWidget::renderCursors(QPainter& p, const LayerSpec& L, const QVector<Dr
             for (int i : symbolPoints(px, *s.spec, plot.width())) busy.rect({px[i].x() - r, px[i].y() - r, 2 * r, 2 * r});
         }
     }
+    if (!g.circuit.isEmpty()) busy.rect(g.circuit.adjusted(-3, -3, 3, 3));
     if (!g.legend.isEmpty()) busy.rect(g.legend.adjusted(-3, -3, 3, 3));
     for (const CursorGeo& c : g.cursors)
         if (c.shown) busy.rect({c.at.x() - 7, c.at.y() - 7, 14, 14});
@@ -1465,6 +1481,12 @@ void PlotWidget::autoscale(int layer) {
     emit edited();
 }
 
+int PlotWidget::circuitUnder(QPointF px) const {
+    if (!ownGraph() || !graph_) return -1;
+    const int li = layerAt(px);
+    return li >= 0 && li < graph_->layers.size() && !graph_->layers[li].circuit.isEmpty() && circuitRect(li).contains(px) ? li : -1;
+}
+
 int PlotWidget::legendUnder(QPointF px) const {
     if (!ownGraph() || !graph_) return -1;
     const int li = layerAt(px);
@@ -1498,10 +1520,11 @@ void PlotWidget::mousePressEvent(QMouseEvent* e) {
     }
     selectCursor(-1, -1);
     dragLayer_ = li;
-    if (legendUnder(pos) == li && !(e->modifiers() & Qt::ShiftModifier)) {
+    circuitDrag_ = legendUnder(pos) != li && circuitUnder(pos) == li;  // the legend is above
+    if ((circuitDrag_ || legendUnder(pos) == li) && !(e->modifiers() & Qt::ShiftModifier)) {
         drag_ = Drag::Legend;
         dragStart_ = dragNow_ = pos;
-        legendStart_ = legendRect(li);
+        legendStart_ = circuitDrag_ ? circuitRect(li) : legendRect(li);
         showCursor();
         return;
     }
@@ -1524,7 +1547,7 @@ void PlotWidget::mouseMoveEvent(QMouseEvent* e) {
     }
     if (drag_ == Drag::None) {
         int at = -1;
-        if (const bool over = !pick_ && !mask_ && (cursorAt(pos, at) >= 0 || legendUnder(pos) >= 0); over != overCursor_) {
+        if (const bool over = !pick_ && !mask_ && (cursorAt(pos, at) >= 0 || legendUnder(pos) >= 0 || circuitUnder(pos) >= 0); over != overCursor_) {
             overCursor_ = over;
             showCursor();
         }
@@ -1560,8 +1583,9 @@ void PlotWidget::mouseMoveEvent(QMouseEvent* e) {
         const QRectF in = geo_[dragLayer_].plot;
         const QPointF to = legendStart_.topLeft() + pos - dragStart_;
         auto part = [](double at, double room) { return room > 0 ? std::clamp(at / room, 0.0, 1.0) : 0.0; };
-        L.legendAt = QPointF(part(to.x() - in.left(), in.width() - legendStart_.width()),
-                             part(to.y() - in.top(), in.height() - legendStart_.height()));
+        const QPointF place(part(to.x() - in.left(), in.width() - legendStart_.width()), part(to.y() - in.top(), in.height() - legendStart_.height()));
+        if (circuitDrag_) L.circuitAt = place;
+        else L.legendAt = place;
         update();
         emit edited();
         return;
@@ -1634,6 +1658,12 @@ void PlotWidget::mouseDoubleClickEvent(QMouseEvent* e) {
         drag_ = Drag::None;
         showCursor();
         emit legendRequested(at);
+        return;
+    }
+    if (const int at = circuitUnder(e->position()); at >= 0) {
+        drag_ = Drag::None;
+        showCursor();
+        emit circuitRequested(at);
         return;
     }
     int part = partAt(e->position(), li);
@@ -1717,6 +1747,7 @@ void PlotWidget::fillMenu(QMenu& m, QPoint at) {
             });
             m.addSeparator();
         }
+        m.addAction(tx("Circuito equivalente…"), this, [this, li] { emit circuitRequested(li); });
         if (L.legend) {
             m.addAction(tx("Caratteri della legenda…"), this, [this, li] { emit legendRequested(li); });
             QAction* home = m.addAction(tx("Riporta la legenda in alto a destra"), this, [this, li] {

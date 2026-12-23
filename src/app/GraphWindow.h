@@ -22,6 +22,7 @@ public:
     void setSize(GraphSize mode, QSizeF size = {});  // the window follows
     void askSize();
     void axisStyle(int layer, int axis);
+    void circuit(int layer);  // the box with an equivalent circuit
     // Makes the window as big as the size of the graph; the first time takes the window's.
     void applySize();
 

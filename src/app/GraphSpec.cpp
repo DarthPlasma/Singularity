@@ -130,7 +130,11 @@ QJsonObject toJson(const GraphSpec& g) {
             cursors.append(QJsonObject{{"kind", static_cast<int>(c.kind)}, {"series", c.series}, {"x", c.x}, {"y", c.y}});
         QJsonArray legendAt;
         if (l.legendAt) legendAt = {l.legendAt->x(), l.legendAt->y()};
+        QJsonObject circuit;
+        if (!l.circuit.isEmpty())
+            circuit = {{"text", l.circuit}, {"x", l.circuitAt.x()}, {"y", l.circuitAt.y()}, {"width", l.circuitWidth}, {"frame", l.circuitFrame}};
         layers.append(QJsonObject{{"legendAt", legendAt},
+                                  {"circuit", circuit},
                                   {"legendStyle", styleJson(l.legendStyle)},
                                   {"cursors", cursors},
                                   {"cursorDelta", l.cursorDelta},
@@ -172,6 +176,12 @@ GraphSpec graphFromJson(const QJsonObject& o) {
         l.legendStyle = styleFrom(lo["legendStyle"].toObject());
         if (const QJsonArray at = lo["legendAt"].toArray(); at.size() == 2)
             l.legendAt = QPointF(std::clamp(at[0].toDouble(), 0.0, 1.0), std::clamp(at[1].toDouble(), 0.0, 1.0));
+        if (const QJsonObject c = lo["circuit"].toObject(); !c.isEmpty()) {
+            l.circuit = c["text"].toString();
+            l.circuitAt = QPointF(std::clamp(c["x"].toDouble(), 0.0, 1.0), std::clamp(c["y"].toDouble(), 0.0, 1.0));
+            l.circuitWidth = std::clamp(c["width"].toDouble(0.36), 0.1, 1.0);
+            l.circuitFrame = c["frame"].toBool(true);
+        }
         l.grid = lo["grid"].toBool();
         l.unitStyle = static_cast<UnitStyle>(std::clamp(lo["unitStyle"].toInt(), 0, 2));
         for (const auto& sv : lo["series"].toArray()) {

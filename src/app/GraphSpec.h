@@ -83,6 +83,12 @@ struct LayerSpec {
     // and top to bottom, so that it stays inside at every size. Unset: top right.
     std::optional<QPointF> legendAt;
     TextStyle legendStyle;  // empty family: the one of the numbers of X
+    // An equivalent circuit in a box, "R0-p(R1,CPE1)"; empty: none. Its place is
+    // as legendAt, its width a part of the plot's.
+    QString circuit;
+    QPointF circuitAt{0.03, 0.04};
+    double circuitWidth = 0.36;
+    bool circuitFrame = true;
     bool grid = false;
     UnitStyle unitStyle = UnitStyle::Round;
     QVector<SeriesSpec> series;

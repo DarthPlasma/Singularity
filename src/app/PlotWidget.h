@@ -91,6 +91,7 @@ public:
     CursorGeo cursorGeo(int layer, int index) const;
     QRectF legendRect(int layer) const { return layer >= 0 && layer < geo_.size() ? geo_[layer].legend : QRectF(); }
 
+    QRectF circuitRect(int layer) const { return layer >= 0 && layer < geo_.size() ? geo_[layer].circuit : QRectF(); }
     // What a right click there offers; more is added by the window of the graph.
     void fillMenu(QMenu& m, QPoint at);
     void setMenuExtra(std::function<void(QMenu&, int layer)> f) { menuExtra_ = std::move(f); }
@@ -108,6 +109,7 @@ signals:
     void addSeriesRequested(int layer);
     void axisRequested(int layer, int axis);  // 0 X, 1 Y, 2 right Y: a double click on it
     void legendRequested(int layer);  // a double click on it
+    void circuitRequested(int layer);  // a double click on it
     void resized();
 
 protected:
@@ -135,7 +137,7 @@ public:
         QRectF page, plot;
         Axis x, y, y2;
         bool hasY2 = false;
-        QRectF legend;
+        QRectF legend, circuit;
         QVector<CursorGeo> cursors;
     };
 
@@ -156,6 +158,8 @@ private:
     bool overCursor_ = false;  // or over the legend: something to drag
     QPointF cursorStart_;
     QRectF legendStart_;
+    bool circuitDrag_ = false;  // Drag::Legend moves the circuit
+    int circuitUnder(QPointF px) const;
     int legendUnder(QPointF px) const;  // the layer whose legend can be dragged from there, -1: none
     std::function<void(QMenu&, int)> menuExtra_;
 

@@ -11,6 +11,7 @@
 #include <cmath>
 
 #include "app/Dialogs.h"
+#include "app/ImpedanceGraph.h"
 #include "app/PlotDialogs.h"
 #include "app/Presets.h"
 
@@ -54,6 +55,7 @@ GraphWindow::GraphWindow(Project* p, quint64 id, QWidget* parent) : QWidget(pare
     connect(plot_, &PlotWidget::addSeriesRequested, this, [this](int l) { properties(l, true); });
     connect(plot_, &PlotWidget::exportRequested, this, &GraphWindow::exportImage);
     connect(plot_, &PlotWidget::axisRequested, this, &GraphWindow::axisStyle);
+    connect(plot_, &PlotWidget::circuitRequested, this, &GraphWindow::circuit);
     connect(plot_, &PlotWidget::legendRequested, this, [this](int layer) {
         project_->holdGraph(id_);  // shown while choosing: a single step to undo
         LegendStyleDialog(plot_, layer, this).exec();
@@ -137,6 +139,15 @@ void GraphWindow::axisStyle(int layer, int axis) {
     project_->holdGraph(id_);
     AxisStyleDialog(plot_, layer, axis, this).exec();
     project_->releaseGraph(id_);
+}
+
+void GraphWindow::circuit(int layer) {
+    GraphSpec* g = graph();
+    if (!g || layer < 0 || layer >= g->layers.size()) return;
+    impedance::CircuitBoxDialog dlg(g->layers[layer], *project_, this);
+    if (dlg.exec() != QDialog::Accepted) return;
+    dlg.apply(g->layers[layer]);
+    project_->notifyGraph(id_);
 }
 
 void GraphWindow::fillMenu(QMenu& m) {

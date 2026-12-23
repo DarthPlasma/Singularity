@@ -118,12 +118,112 @@ std::unique_ptr<Node> fromCircuit(const sing::eis::Node& n) {
     return out;
 }
 
+// Draws n and its parts, telling each part its rectangle. subscripts: R₁, as
+// in a paper, and not R1, as it is typed.
+void place(QPainter& p, Node* n, double x, double y, const QFont& base, bool subscripts, std::vector<Node*>* nodes) {
+    Size s = measure(*n);
+    n->rect = QRectF(x, y, s.w, s.h);
+    if (nodes) nodes->push_back(n);
+    QPen pen(QColor(30, 30, 30), 1.6);
+    p.setPen(pen);
+    if (n->kind == Node::El) {
+        symbol(p, prefixOf(n->name), x, y + s.mid, x + s.w);
+        QFont f = base;
+        f.setPixelSize(subscripts ? 15 : 12);
+        p.setFont(f);
+        qsizetype cut = n->name.size();
+        while (subscripts && cut > 1 && n->name[cut - 1].isDigit()) --cut;
+        if (cut == n->name.size()) {
+            p.drawText(QRectF(x, y + s.mid + 13, s.w, 18), Qt::AlignHCenter | Qt::AlignTop, n->name);
+            return;
+        }
+        QFont small = f;
+        small.setPixelSize(11);
+        const QString head = n->name.left(cut), tail = n->name.mid(cut);
+        const double w1 = QFontMetricsF(f).horizontalAdvance(head), w2 = QFontMetricsF(small).horizontalAdvance(tail);
+        const QPointF at(x + (s.w - w1 - w2) / 2, y + s.mid + 13 + QFontMetricsF(f).ascent());
+        p.drawText(at, head);
+        p.setFont(small);
+        p.drawText(at + QPointF(w1, 4), tail);
+        return;
+    }
+    if (n->kind == Node::Ser) {
+        double cx = x;
+        for (size_t i = 0; i < n->children.size(); ++i) {
+            Node* c = n->children[i].get();
+            Size cs = measure(*c);
+            place(p, c, cx, y + s.mid - cs.mid, base, subscripts, nodes);
+            cx += cs.w;
+            if (i + 1 < n->children.size()) {
+                p.setPen(pen);
+                p.drawLine(QPointF(cx, y + s.mid), QPointF(cx + kSerGap, y + s.mid));
+                cx += kSerGap;
+            }
+        }
+        return;
+    }
+    double inner = s.w - 2 * kParPad, cy = y, lastMid = y + s.mid;
+    for (auto& cp : n->children) {
+        Node* c = cp.get();
+        Size cs = measure(*c);
+        double bx = x + kParPad + (inner - cs.w) / 2;
+        place(p, c, bx, cy, base, subscripts, nodes);
+        p.setPen(pen);
+        p.drawLine(QPointF(x, cy + cs.mid), QPointF(bx, cy + cs.mid));
+        p.drawLine(QPointF(bx + cs.w, cy + cs.mid), QPointF(x + s.w, cy + cs.mid));
+        lastMid = cy + cs.mid;
+        cy += cs.h + kParVGap;
+    }
+    p.drawLine(QPointF(x, y + s.mid), QPointF(x, lastMid));
+    p.drawLine(QPointF(x + s.w, y + s.mid), QPointF(x + s.w, lastMid));
+    p.setBrush(pen.color());
+    for (double xx : {x, x + s.w}) {
+        p.drawEllipse(QPointF(xx, y + s.mid), 2.5, 2.5);
+        p.drawEllipse(QPointF(xx, lastMid), 2.5, 2.5);
+    }
+}
+
 void walk(Node* n, const std::function<void(Node*)>& f) {
     if (!n) return;
     f(n);
     for (auto& c : n->children) walk(c.get(), f);
 }
 }  // namespace
+
+QSizeF circuitSize(const QString& text) {
+    try {
+        const sing::eis::Circuit c(text.toStdString());
+        const Size s = measure(*fromCircuit(c.root()));
+        return {s.w + 2 * kLead + 12, s.h + 8};
+    } catch (const std::exception&) {
+        return {};
+    }
+}
+
+void drawCircuit(QPainter& p, const QString& text, const QRectF& in, const QString& family) {
+    const QSizeF size = circuitSize(text);
+    if (!size.isValid() || in.isEmpty()) return;
+    const sing::eis::Circuit c(text.toStdString());
+    auto root = fromCircuit(c.root());
+    const Size s = measure(*root);
+    const double k = std::min(in.width() / size.width(), in.height() / size.height());
+    p.save();
+    p.translate(in.center() - QPointF(size.width(), size.height()) * k / 2);
+    p.scale(k, k);
+    p.translate(6, 6);
+    QFont base = p.font();
+    base.setBold(false);
+    base.setItalic(false);
+    if (!family.isEmpty()) base.setFamily(family);
+    place(p, root.get(), kLead, 0, base, true, nullptr);
+    p.setPen(QPen(QColor(30, 30, 30), 1.6));
+    p.drawLine(QPointF(4, s.mid), QPointF(kLead, s.mid));
+    p.drawLine(QPointF(kLead + s.w, s.mid), QPointF(2 * kLead + s.w - 4, s.mid));
+    p.setBrush(Qt::white);
+    p.drawEllipse(QPointF(4, s.mid), 4, 4);
+    p.drawEllipse(QPointF(2 * kLead + s.w - 4, s.mid), 4, 4);
+    p.restore();
+}
 
 QString CircuitEditor::Node::toString() const {
     if (kind == El) return name;
@@ -172,7 +272,7 @@ protected:
         off_ = QPointF((width() - W * scale_) / 2 + 20 * scale_, (height() - H * scale_) / 2 + 20 * scale_);
         p.translate(off_);
         p.scale(scale_, scale_);
-        place(p, ed_->root_.get(), kLead, 0);
+        place(p, ed_->root_.get(), kLead, 0, font(), false, &nodes);
         p.setPen(pen);
         p.drawLine(QPointF(0, s.mid), QPointF(kLead, s.mid));
         p.drawLine(QPointF(kLead + s.w, s.mid), QPointF(2 * kLead + s.w, s.mid));
@@ -183,56 +283,6 @@ protected:
             p.setPen(QPen(QColor(31, 119, 180), 1.5, Qt::DashLine));
             p.setBrush(QColor(31, 119, 180, 35));
             p.drawRect(ed_->selected_->rect.adjusted(-3, -3, 3, 3));
-        }
-    }
-
-    void place(QPainter& p, Node* n, double x, double y) {
-        Size s = measure(*n);
-        n->rect = QRectF(x, y, s.w, s.h);
-        nodes.push_back(n);
-        QPen pen(QColor(30, 30, 30), 1.6);
-        p.setPen(pen);
-        if (n->kind == Node::El) {
-            symbol(p, prefixOf(n->name), x, y + s.mid, x + s.w);
-            QFont f = font();
-            f.setPixelSize(12);
-            p.setFont(f);
-            p.drawText(QRectF(x, y + s.mid + 13, s.w, 18), Qt::AlignHCenter | Qt::AlignTop, n->name);
-            return;
-        }
-        if (n->kind == Node::Ser) {
-            double cx = x;
-            for (size_t i = 0; i < n->children.size(); ++i) {
-                Node* c = n->children[i].get();
-                Size cs = measure(*c);
-                place(p, c, cx, y + s.mid - cs.mid);
-                cx += cs.w;
-                if (i + 1 < n->children.size()) {
-                    p.setPen(pen);
-                    p.drawLine(QPointF(cx, y + s.mid), QPointF(cx + kSerGap, y + s.mid));
-                    cx += kSerGap;
-                }
-            }
-            return;
-        }
-        double inner = s.w - 2 * kParPad, cy = y, lastMid = y + s.mid;
-        for (auto& cp : n->children) {
-            Node* c = cp.get();
-            Size cs = measure(*c);
-            double bx = x + kParPad + (inner - cs.w) / 2;
-            place(p, c, bx, cy);
-            p.setPen(pen);
-            p.drawLine(QPointF(x, cy + cs.mid), QPointF(bx, cy + cs.mid));
-            p.drawLine(QPointF(bx + cs.w, cy + cs.mid), QPointF(x + s.w, cy + cs.mid));
-            lastMid = cy + cs.mid;
-            cy += cs.h + kParVGap;
-        }
-        p.drawLine(QPointF(x, y + s.mid), QPointF(x, lastMid));
-        p.drawLine(QPointF(x + s.w, y + s.mid), QPointF(x + s.w, lastMid));
-        p.setBrush(pen.color());
-        for (double xx : {x, x + s.w}) {
-            p.drawEllipse(QPointF(xx, y + s.mid), 2.5, 2.5);
-            p.drawEllipse(QPointF(xx, lastMid), 2.5, 2.5);
         }
     }
 

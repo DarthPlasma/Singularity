@@ -365,6 +365,20 @@ Il circuito si sceglie dai modelli pronti, si disegna con i pulsanti *+ Serie* e
 - **Kramers-Kronig** controlla se i dati sono coerenti, prima di fidarsi di un fit.
 - **Esporta in un foglio** porta dati e curve in un foglio nuovo.
 
+### Più spettri nello stesso grafico
+
+*Grafico → Impedenza…* sovrappone gli spettri del progetto, come **Nyquist**, **Bode** o entrambi.
+
+- L'elenco contiene le analisi di impedenza e i fogli con una colonna in Hz seguita da due in Ω. Spunta quelli da mettere; un doppio clic cambia il nome nella legenda.
+- **Curve dei fit** aggiunge la linea del fit, dello stesso colore dei suoi punti.
+- **Circuito nel riquadro** disegna nel grafico il circuito equivalente di un'analisi.
+
+![Tre spettri sovrapposti, due con il loro fit, e il circuito nel riquadro.](spettri)
+
+I numeri finiscono nel foglio *Spettri di impedenza*: sono una copia, quindi dopo un nuovo fit il grafico va rifatto.
+
+Il riquadro si **trascina** con il mouse; un doppio clic cambia circuito, larghezza e cornice. Con il tasto destro, *Circuito equivalente…* lo aggiunge a qualsiasi grafico.
+
 ![La verifica di Kramers-Kronig: residui piccoli e senza andamento sono compatibili con il solo rumore.](kk)
 
 ## Voltammetria
