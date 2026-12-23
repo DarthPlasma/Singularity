@@ -25,5 +25,7 @@ bool graphs(MainWindow& mw, const QString& dir);
 
 // Peaks of spectra and diffractograms (--demo-peaks <dir>).
 bool peaks(MainWindow& mw, const QString& dir);
+// Filters, find and replace, joins and pivot tables (--demo-sheets <dir>).
+bool sheets(MainWindow& mw, const QString& dir);
 
 }

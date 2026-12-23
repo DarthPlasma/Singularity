@@ -33,6 +33,19 @@ const char* roleName(ColumnRole r);  // Italian name
 uint64_t newObjectId();
 void reserveObjectId(uint64_t used);  // after loading a project
 
+// Which rows of a sheet stay in sight, from the values of one column. Those
+// filtered out are not drawn nor used by fits, statistics and analyses;
+// formulas still see them. Numbers are in the unit of the column.
+struct Filter {
+    enum Op { Equal, NotEqual, Greater, GreaterEqual, Less, LessEqual, Between, Outside, Empty, NotEmpty, OneOf, Contains, NotContains, StartsWith };
+    Op op = Equal;
+    double a = 0, b = 0;
+    std::vector<double> numbers;     // OneOf, in a column of numbers
+    std::vector<std::string> texts;  // OneOf, or the first one for the others
+    static bool forText(Op op) { return op == Contains || op == NotContains || op == StartsWith; }
+    static bool forNumbers(Op op) { return op >= Greater && op <= Outside; }
+};
+
 struct Column {
     uint64_t id = newObjectId();
     std::string name;      // short name: A, B, ...
@@ -50,6 +63,8 @@ struct Column {
     std::vector<CQuad> cx;   // complex numbers, where data is marked Mark::Complex
     std::vector<std::string> text;
     std::set<size_t> masked;  // rows left out of graphs, fits and statistics; the numbers stay
+    std::optional<Filter> filter;
+    std::shared_ptr<const std::vector<bool>> filtered;  // rows out by the filters of the sheet, the same for its columns; from recalc()
     std::vector<std::string> cellFormulas;  // of single cells; only the constants sheet has them
 
     std::optional<ReferenceState> reference;  // potentials only
@@ -102,7 +117,9 @@ struct Column {
     void copyCell(size_t row, const Column& from, size_t fromRow);  // same format
     bool isMasked(size_t row) const { return masked.count(row) > 0; }
     void setMasked(size_t row, bool on);
-    std::vector<double> kept() const;  // data, NaN where masked
+    bool isFiltered(size_t row) const { return filtered && row < filtered->size() && (*filtered)[row]; }
+    bool isOut(size_t row) const { return isMasked(row) || isFiltered(row); }  // for one reason or the other
+    std::vector<double> kept() const;  // data, NaN where out
     // The masked rows alone follow: for columns whose numbers come from a formula.
     void eraseMaskRow(size_t row);
     void insertMaskRow(size_t row);
@@ -155,8 +172,14 @@ public:
     // X column for a Y column: nearest X on its left, else first X, else -1.
     int xFor(int columnIndex) const;
 
-    // Evaluates every formula column in dependency order.
+    // Evaluates every formula column in dependency order, then the filters.
     void recalc();
+    bool hasFilter() const;
+    size_t filteredRows() const;  // how many are out
+
+private:
+    void calculateFormulas();
+    void applyFilters();
 };
 
 // Reads the three columns of a constants sheet; one item per row, empty rows

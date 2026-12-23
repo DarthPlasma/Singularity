@@ -41,6 +41,7 @@ public:
         QString xLabel, yLabel, zLabel, name;
         QString xUnit, yUnit, zUnit;
         std::set<size_t> masked;  // indices of points left out; collect() takes them away
+        std::shared_ptr<const std::vector<bool>> filtered;  // rows out by a filter: taken away without a trace
     };
     // A point of a curve, as the cells it comes from.
     struct Pick {

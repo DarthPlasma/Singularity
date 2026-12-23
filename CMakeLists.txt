@@ -27,6 +27,7 @@ add_library(singcore STATIC
   src/core/reference.cpp
   src/core/extrema.cpp src/core/field.cpp src/core/richtext.cpp
   src/core/elements.cpp
+  src/core/tables.cpp
   src/core/worksheet.cpp
   src/core/textio.cpp src/core/zip.cpp src/core/cells.cpp
   src/core/linalg.cpp

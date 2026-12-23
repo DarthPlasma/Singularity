@@ -126,6 +126,57 @@ Ogni colonna può contenere numeri in virgola mobile o interi con segno, da 16 a
 
 Un calcolo può dare un numero complesso, una divisione per zero, un infinito o un risultato non definito. Queste celle sono colorate, e i grafici le saltano.
 
+## Filtrare le righe
+
+*Foglio → Filtra…*, anche con il tasto destro sulla colonna, mostra solo le righe che interessano: quelle con un valore maggiore di un numero, compreso tra due, uguale a un testo, vuoto, oppure con i valori spuntati in un elenco. Si possono filtrare più colonne: restano le righe che soddisfano tutte le condizioni.
+
+![Un foglio con due filtri. I numeri di riga restano quelli del foglio, in blu; la barra sotto dice quante righe si vedono.](foglio-filtrato)
+
+- Le righe nascoste restano nel foglio, ma **fuori da grafici, fit, statistiche e analisi**. Tolto il filtro tornano.
+- Le **formule** le usano ancora, e quindi anche derivata, integrale, media mobile e normalizzazione. Per calcolare solo sulle righe che si vedono, usa *Copia in un foglio nuovo* nella barra sotto.
+- Copiare, svuotare, riempire ed eliminare righe agisce solo su quelle che si vedono. *Ordina* e l'esportazione del foglio riguardano invece tutte le righe.
+- Il filtro si aggiorna quando cambiano i dati, si salva con il progetto e si annulla con Ctrl+Z. Se cambi l'unità con una conversione, o l'elettrodo di riferimento, le righe scelte restano le stesse.
+
+Per un'analisi già aperta, ripeti il fit dopo aver cambiato il filtro.
+
+## Trovare e sostituire
+
+*Modifica → Trova e sostituisci…* (Ctrl+F) apre una barra sotto il foglio. Invio passa alla cella successiva, Maiusc+Invio alla precedente, Esc chiude.
+
+- **Cella intera:** la cella deve essere tutta uguale. Per i numeri conta il valore: `0,3` trova anche `0,30`. Con il campo vuoto si trovano le celle vuote, per esempio per riempirle con 0.
+- **Solo nelle colonne selezionate:** seleziona le colonne prima di spuntarla.
+- *Sostituisci tutto* si annulla con un solo Ctrl+Z.
+
+Le colonne con una formula e le righe nascoste da un filtro non cambiano. Un numero che dopo la sostituzione non sarebbe più un numero resta com'era, e la barra lo dice.
+
+## Unire due fogli
+
+*Foglio → Unisci due fogli…* affianca le righe di due fogli dove una colonna in comune ha lo stesso valore: per esempio i cicli di più celle, e un foglio con la massa di ogni cella.
+
+![I due fogli, la colonna in comune e le colonne da copiare.](unisci-fogli)
+
+- **Righe:** solo quelle presenti in tutti e due, tutte quelle del primo, oppure tutte. Dove manca il valore la cella è vuota.
+- **Unità:** se la colonna in comune è in s da una parte e in min dall'altra, i valori si convertono. Unità non compatibili si segnalano.
+- **Tolleranza:** serve quando due strumenti non hanno misurato negli stessi istanti. A ogni riga del primo foglio va la riga più vicina del secondo, se è entro la distanza scritta.
+- Senza tolleranza, un valore ripetuto in entrambi i fogli dà tutte le coppie.
+
+Nei testi le maiuscole contano: `C1` e `c1` sono diversi.
+
+## Tabelle pivot
+
+*Foglio → Tabella pivot…* raggruppa le righe con lo stesso valore e ne calcola numero, somma, media, deviazione standard, errore standard, minimo, massimo e mediana.
+
+![Una riga per materiale, una colonna per corrente, media e deviazione standard della capacità.](pivot)
+
+- **Una riga per ogni** valore di una colonna, o di ogni combinazione di due.
+- **Una colonna per ogni** valore di un'altra: il valore è scritto nel commento, e quindi nella legenda del grafico.
+- La deviazione o l'errore standard accanto alla media diventa la sua **barra d'errore** nel grafico.
+- Le unità restano. Punti esclusi e righe filtrate non contano; le righe senza un gruppo si segnalano.
+
+![Il risultato.](pivot-foglio)
+
+> Fogli uniti, tabelle pivot e copie filtrate sono **fogli nuovi con i valori**: non seguono le modifiche dei fogli di partenza. Se i dati cambiano, ripeti il comando.
+
 # Unità di misura
 
 ## Scrivere un'unità
@@ -797,6 +848,7 @@ Si scrivono senza `$`, in ogni formula e nella calcolatrice.
 | Ctrl+I | importa dati |
 | Ctrl+E | esporta il grafico o il layout |
 | Ctrl+Z | annulla, nel foglio, nel grafico o nella nota in primo piano |
+| Ctrl+F | trova e sostituisci nel foglio |
 | Ctrl+T | nuovo foglio |
 | Ctrl+D | aggiungi colonna |
 | Ctrl+Q | formula della colonna |

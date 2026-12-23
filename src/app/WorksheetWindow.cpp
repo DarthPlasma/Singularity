@@ -9,17 +9,23 @@
 #include <QPainter>
 #include <QInputDialog>
 #include <QKeyEvent>
+#include <QHBoxLayout>
+#include <QLabel>
 #include <QMenu>
 #include <QMessageBox>
+#include <QPushButton>
 #include <QRegularExpression>
 #include <QTextStream>
 #include <QVBoxLayout>
 #include <algorithm>
 #include <cmath>
+#include <numeric>
 #include <set>
 
 #include "app/Dialogs.h"
 #include "app/ElectrodeDialog.h"
+#include "app/FindBar.h"
+#include "app/TableDialogs.h"
 #include "core/expr.h"
 #include "core/textio.h"
 
@@ -83,7 +89,20 @@ WorksheetModel::WorksheetModel(Project* p, quint64 id, QObject* parent)
 
 int WorksheetModel::rowCount(const QModelIndex& parent) const {
     if (parent.isValid() || !sheet()) return 0;
-    return kMeta + std::max<int>(static_cast<int>(sheet()->rowCount()) + 30, 60);
+    return kMeta + std::max<int>(static_cast<int>(sheet()->rowCount() - sheet()->filteredRows()) + 30, 60);
+}
+
+size_t WorksheetModel::dataRow(int modelRow) const {
+    const size_t k = static_cast<size_t>(modelRow - kMeta);
+    if (!filtered_) return k;
+    return k < visible_.size() ? visible_[k] : total_ + (k - visible_.size());
+}
+
+std::vector<size_t> WorksheetModel::visibleRows() const {
+    if (filtered_) return visible_;
+    std::vector<size_t> all(sheet() ? sheet()->rowCount() : 0);
+    std::iota(all.begin(), all.end(), size_t{0});
+    return all;
 }
 
 int WorksheetModel::columnCount(const QModelIndex& parent) const {
@@ -146,7 +165,7 @@ QVariant WorksheetModel::data(const QModelIndex& idx, int role) const {
         if (role == Qt::ForegroundRole && r == 3 && !c.formulaWarnings.empty()) return QColor(170, 90, 0);
         return {};
     }
-    size_t row = static_cast<size_t>(r - kMeta);
+    size_t row = dataRow(r);
     if (project_->isConstants(id_) && row < project_->constants().size()) {
         const sing::UserConstant& k = project_->constants()[row];
         if (idx.column() == 1 && !k.formula.empty()) {
@@ -230,11 +249,12 @@ QVariant WorksheetModel::headerData(int section, Qt::Orientation o, int role) co
             return role == Qt::DisplayRole && section < 3 ? QVariant(kHeads[section]) : QVariant();
         }
         const Column& c = w->columns[static_cast<size_t>(section)];
-        if (role == Qt::DisplayRole) return QString("%1(%2)").arg(qs(c.name), sing::roleTag(c.role));
+        if (role == Qt::DisplayRole) return QString("%1(%2)").arg(qs(c.name), sing::roleTag(c.role)) + (c.filter ? " ▼" : "");
         if (role == Qt::ToolTipRole) {
             QString t = qs(c.displayName()) + " — " + tx(sing::roleName(c.role));
             if (c.kind == ColumnKind::Text) t += " (testo)";
             else t += "\n" + qs(sing::formatName(c.type, c.bits));
+            if (c.filter) t += "\n" + tx("Filtro: ") + prefs::inSheet(qs(sing::filterText(c)));
             return t;
         }
         return {};
@@ -242,8 +262,9 @@ QVariant WorksheetModel::headerData(int section, Qt::Orientation o, int role) co
     if (role == Qt::DisplayRole) {
         const QString kNames[] = {tx("Nome lungo"), tx("Unità"), tx("Commento"), "F(x)="};
         if (section < kMeta) return kNames[section];
-        return section - kMeta + 1;
+        return static_cast<int>(dataRow(section)) + 1;
     }
+    if (role == Qt::ForegroundRole && section >= kMeta && filtered_) return QColor(20, 90, 180);  // some are missing
     if (role == Qt::BackgroundRole && section < kMeta) return kMetaBg;
     return {};
 }
@@ -280,7 +301,7 @@ bool WorksheetModel::setData(const QModelIndex& idx, const QVariant& v, int role
             break;
         }
     } else {
-        size_t row = static_cast<size_t>(r - kMeta);
+        size_t row = dataRow(r);
         if (c.kind == ColumnKind::Text) {
             c.setText(row, ss(text));
         } else {
@@ -305,6 +326,13 @@ bool WorksheetModel::setData(const QModelIndex& idx, const QVariant& v, int role
 
 void WorksheetModel::refresh() {
     beginResetModel();
+    const Worksheet* w = sheet();
+    filtered_ = w && !w->columns.empty() ? w->columns[0].filtered : nullptr;
+    visible_.clear();
+    total_ = w ? w->rowCount() : 0;
+    if (filtered_)
+        for (size_t r = 0; r < total_; ++r)
+            if (r >= filtered_->size() || !(*filtered_)[r]) visible_.push_back(r);
     endResetModel();
 }
 
@@ -313,6 +341,7 @@ void WorksheetModel::refresh() {
 WorksheetWindow::WorksheetWindow(Project* p, quint64 id, QWidget* parent)
     : QWidget(parent), project_(p), id_(id) {
     model_ = new WorksheetModel(p, id, this);
+    model_->refresh();
     view_ = new QTableView(this);
     view_->setModel(model_);
     view_->setSelectionMode(QAbstractItemView::ExtendedSelection);
@@ -350,12 +379,31 @@ WorksheetWindow::WorksheetWindow(Project* p, quint64 id, QWidget* parent)
         QModelIndex cur = view_->currentIndex();
         model_->refresh();
         hideMeta();
+        showFilters();
         if (cur.isValid()) view_->setCurrentIndex(model_->index(cur.row(), cur.column()));
     });
 
     auto* lay = new QVBoxLayout(this);
     lay->setContentsMargins(0, 0, 0, 0);
+    lay->setSpacing(0);
     lay->addWidget(view_);
+    filters_ = new QWidget;
+    filters_->setStyleSheet("background:#e6effb");
+    filterText_ = new QLabel;
+    filterText_->setWordWrap(true);
+    auto* copyRows = new QPushButton(tx("Copia in un foglio nuovo"));
+    auto* noFilter = new QPushButton(tx("Togli i filtri"));
+    connect(copyRows, &QPushButton::clicked, this, &WorksheetWindow::copyFiltered);
+    connect(noFilter, &QPushButton::clicked, this, &WorksheetWindow::clearFilters);
+    auto* fl = new QHBoxLayout(filters_);
+    fl->setContentsMargins(8, 3, 8, 3);
+    fl->addWidget(filterText_, 1);
+    fl->addWidget(copyRows);
+    fl->addWidget(noFilter);
+    lay->addWidget(filters_);
+    find_ = new FindBar(this);
+    lay->addWidget(find_);
+    showFilters();
 
     if (project_->isConstants(id_)) {
         hideMeta();
@@ -417,7 +465,7 @@ void WorksheetWindow::copy() {
         c0 = std::min(c0, i.column()); c1 = std::max(c1, i.column());
     }
     Worksheet* w = sheet();
-    if (w) r1 = std::min(r1, WorksheetModel::kMeta + static_cast<int>(w->rowCount()) - 1);
+    if (w) r1 = std::min(r1, WorksheetModel::kMeta + static_cast<int>(model_->visibleRows().size()) - 1);
     QString out;
     for (int r = r0; r <= r1; ++r) {
         QStringList cells;
@@ -475,7 +523,7 @@ void WorksheetWindow::paste() {
                     continue;
                 }
                 if (!c.formula.empty()) continue;
-                size_t row = static_cast<size_t>(r - WorksheetModel::kMeta);
+                size_t row = model_->dataRow(r);
                 if (c.kind == ColumnKind::Text) { c.setText(row, ss(cell)); continue; }
                 if (project_->isConstants(id_) ? writeConstant(c, row, cell) : writeNumber(c, row, cell)) continue;
                 if (cell.trimmed().isEmpty()) c.setValue(row, sing::kNaN), c.clearCell(row);
@@ -506,7 +554,7 @@ void WorksheetWindow::clearSelection() {
                 continue;
             }
             if (!c.formula.empty()) continue;
-            size_t row = static_cast<size_t>(r - WorksheetModel::kMeta);
+            size_t row = model_->dataRow(r);
             c.clearCell(row);
         }
     });
@@ -520,7 +568,7 @@ std::vector<std::pair<int, size_t>> WorksheetWindow::maskTargets(bool on) const 
     for (const QModelIndex& i : view_->selectionModel()->selectedIndexes()) {
         if (i.row() < WorksheetModel::kMeta || i.column() >= static_cast<int>(w->columns.size())) continue;
         const Column& c = w->columns[static_cast<size_t>(i.column())];
-        const size_t row = static_cast<size_t>(i.row() - WorksheetModel::kMeta);
+        const size_t row = model_->dataRow(i.row());
         if (c.kind == ColumnKind::Number && c.isMasked(row) != on && (!on || std::isfinite(c.value(row)))) out.push_back({i.column(), row});
     }
     return out;
@@ -546,7 +594,7 @@ std::vector<std::pair<int, size_t>> WorksheetWindow::fillTargets(const QModelInd
     const size_t rows = w->rowCount();
     auto add = [&](int c, size_t r) {
         if (c >= static_cast<int>(w->columns.size()) || !w->columns[static_cast<size_t>(c)].formula.empty()) return;
-        if (c != from.column() || r != static_cast<size_t>(from.row() - WorksheetModel::kMeta)) out.push_back({c, r});
+        if (c != from.column() || r != model_->dataRow(from.row())) out.push_back({c, r});
     };
     const QItemSelectionModel* s = view_->selectionModel();
     const QModelIndexList sel = s->selectedIndexes();
@@ -555,11 +603,12 @@ std::vector<std::pair<int, size_t>> WorksheetWindow::fillTargets(const QModelInd
         for (const QModelIndex& i : s->selectedColumns()) whole.insert(i.column());
         for (const QModelIndex& i : sel) {
             if (i.row() < WorksheetModel::kMeta) continue;
-            const size_t r = static_cast<size_t>(i.row() - WorksheetModel::kMeta);
+            const size_t r = model_->dataRow(i.row());
             if (r < rows || !whole.count(i.column())) add(i.column(), r);
         }
     } else {
-        for (size_t r = static_cast<size_t>(from.row() - WorksheetModel::kMeta) + 1; r < rows; ++r) add(from.column(), r);
+        for (size_t r = model_->dataRow(from.row()) + 1; r < rows; ++r)
+            if (!w->columns[0].isFiltered(r)) add(from.column(), r);
     }
     return out;
 }
@@ -571,7 +620,7 @@ bool WorksheetWindow::canFillWith(const QModelIndex& from) const {
 void WorksheetWindow::fillWith(const QModelIndex& from) {
     if (!canFillWith(from)) return;
     const auto cells = fillTargets(from);
-    const size_t row = static_cast<size_t>(from.row() - WorksheetModel::kMeta);
+    const size_t row = model_->dataRow(from.row());
     size_t written = 0;
     edit([&](Worksheet& w) {
         const Column src = w.columns[static_cast<size_t>(from.column())];
@@ -740,7 +789,7 @@ void WorksheetWindow::fillRowNumbers() {
 void WorksheetWindow::deleteRows() {
     std::set<int> rows;
     for (const QModelIndex& i : view_->selectionModel()->selectedIndexes())
-        if (i.row() >= WorksheetModel::kMeta) rows.insert(i.row() - WorksheetModel::kMeta);
+        if (i.row() >= WorksheetModel::kMeta) rows.insert(static_cast<int>(model_->dataRow(i.row())));
     if (rows.empty()) return;
     edit([&](Worksheet& w) {
         for (Column& c : w.columns) {
@@ -755,7 +804,7 @@ void WorksheetWindow::deleteRows() {
 void WorksheetWindow::insertRow() {
     QModelIndex cur = view_->currentIndex();
     if (!cur.isValid() || cur.row() < WorksheetModel::kMeta) return;
-    size_t r = static_cast<size_t>(cur.row() - WorksheetModel::kMeta);
+    size_t r = model_->dataRow(cur.row());
     edit([&](Worksheet& w) {
         for (Column& c : w.columns) {
             if (c.formula.empty()) c.insertRow(r);
@@ -807,6 +856,44 @@ void WorksheetWindow::sortBy(bool ascending) {
             }
         }
     });
+}
+
+void WorksheetWindow::find() { find_->open(); }
+
+void WorksheetWindow::filterColumn(int col) {
+    if (isConstants()) return;
+    if (col < 0) col = currentColumn();
+    const Worksheet* w = sheet();
+    if (!w || col < 0 || col >= static_cast<int>(w->columns.size())) return emit statusMessage(tx("Seleziona prima una colonna."));
+    FilterDialog d(*w, col, this);
+    if (d.exec() == QDialog::Accepted) setFilter(col, d.filter());
+}
+
+void WorksheetWindow::setFilter(int col, const std::optional<sing::Filter>& f) {
+    edit([&](Worksheet& w) { w.columns[static_cast<size_t>(col)].filter = f; });
+}
+
+void WorksheetWindow::clearFilters() {
+    if (!sheet() || !sheet()->hasFilter()) return;
+    edit([](Worksheet& w) {
+        for (Column& c : w.columns) c.filter.reset();
+    });
+}
+
+void WorksheetWindow::copyFiltered() {
+    if (!sheet() || !sheet()->hasFilter()) return emit statusMessage(tx("Il foglio non ha filtri."));
+    emit sheetRequested(tables::copyVisible(project_, id_));
+}
+
+void WorksheetWindow::showFilters() {
+    const Worksheet* w = sheet();
+    filters_->setVisible(w && w->hasFilter());
+    if (!w || !w->hasFilter()) return;
+    QStringList all;
+    for (const Column& c : w->columns)
+        if (c.filter) all << qs(c.displayName()) + " " + prefs::inSheet(qs(sing::filterText(c)));
+    const size_t n = w->rowCount();
+    filterText_->setText(QString(tx("Righe mostrate: %1 di %2")).arg(n - w->filteredRows()).arg(n) + " · " + all.join("; ").toHtmlEscaped());
 }
 
 void WorksheetWindow::exportText() {
@@ -867,6 +954,7 @@ void WorksheetWindow::headerMenu(const QPoint& pos) {
     referenceActions(m);
     m.addAction(tx("Riempi con numeri di riga"), this, &WorksheetWindow::fillRowNumbers);
     m.addSeparator();
+    m.addAction(tx("Filtra…"), this, [this] { filterColumn(); });
     m.addAction(tx("Ordina il foglio (crescente)"), this, [this] { sortBy(true); });
     m.addAction(tx("Ordina il foglio (decrescente)"), this, [this] { sortBy(false); });
     m.addSeparator();

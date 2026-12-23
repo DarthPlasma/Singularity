@@ -24,6 +24,7 @@
 #include "core/zip.h"
 #include <fstream>
 #include <iterator>
+#include "core/tables.h"
 #include "core/worksheet.h"
 #include "eis/eisfit.h"
 #include "stats/stats.h"
@@ -1248,6 +1249,159 @@ static void testChromatography() {
     CHECK(std::isnan(ch::moleFractions(z, l, ch::Technique::Liquid)[0]));
 }
 
+static void testTables() {
+    using namespace sing;
+    auto put = [](Worksheet& w, const char* name, const char* unit, std::vector<double> v) -> Column& {
+        Column& c = w.addColumn(ColumnRole::Y, name, unit);
+        c.unitAuto = false;
+        c.data = std::move(v);
+        return c;
+    };
+    auto words = [](Worksheet& w, const char* name, std::vector<std::string> v) -> Column& {
+        Column& c = w.addColumn(ColumnRole::Label, name);
+        c.kind = ColumnKind::Text;
+        c.text = std::move(v);
+        return c;
+    };
+    // filters
+    Worksheet w;
+    put(w, "I", "A", {1, 2, 3, kNaN, 5});
+    words(w, "Cella", {"C10", "c2", "Vuota", "C2", ""});
+    w.addColumn().formula = "A*2";
+    auto out = [&](Filter::Op op, double a, double b = 0) {
+        w.columns[0].filter = Filter{op, a, b, {}, {}};
+        w.recalc();
+        std::string s;
+        for (size_t r = 0; r < 5; ++r) s += w.columns[2].isOut(r) ? '-' : 'o';
+        return s;
+    };
+    EQ(out(Filter::Greater, 2), "--o-o");
+    EQ(out(Filter::Between, 3, 2), "-oo--");
+    EQ(out(Filter::Outside, 2, 3), "o---o");
+    EQ(out(Filter::Equal, 2 + 1e-12), "-o---");
+    EQ(out(Filter::Empty, 0), "---o-");
+    CHECK(w.hasFilter() && w.filteredRows() == 4 && std::isnan(w.columns[2].kept()[0]) && w.columns[2].data[0] == 2);
+    out(Filter::GreaterEqual, 2);
+    w.columns[0].convert(parseUnit("A").unit, parseUnit("mA").unit);
+    w.columns[0].unit = "mA";
+    w.recalc();
+    CHECK(w.filteredRows() == 2 && w.columns[0].filter->a == 2000);
+    EQ(filterText(w.columns[0]), "≥ 2000 mA");
+    w.columns[0].filter.reset();
+    w.columns[1].filter = Filter{Filter::Equal, 0, 0, {}, {"C2"}};
+    w.recalc();
+    CHECK(w.filteredRows() == 3 && !w.columns[0].isOut(1) && !w.columns[0].isOut(3));
+    Worksheet visible;
+    copyVisible(w, visible);
+    CHECK(visible.rowCount() == 2 && visible.columns[0].data[0] == 2000 && visible.columns[1].text[1] == "C2" && visible.columns[2].formula.empty() &&
+          visible.columns[2].data[0] == 4000 && !visible.hasFilter());
+    w.columns[1].filter->op = Filter::NotContains;
+    w.columns[1].filter->texts = {"vuo"};
+    w.recalc();
+    CHECK(w.filteredRows() == 2);
+    w.columns[1].filter.reset();
+    w.recalc();
+    CHECK(w.filteredRows() == 0 && !w.columns[0].filtered);
+    const auto d = distinctRows(w.columns[1], 5);
+    CHECK(d.size() == 4 && w.columns[1].text[d.back()] == "Vuota" && w.columns[1].text[d[2]] == "C10");
+    EQ(folded("ÈÀ Ωμ ΑΠ×C"), "èà ωμ απ×c");
+    {   // a filter on potentials follows the electrode
+        Worksheet e;
+        put(e, "E", "V", {0, 0.1, 0.2});
+        e.columns[0].chooseReference(electrodes()[0], 0, 298.15);
+        e.columns[0].filter = Filter{Filter::Greater, 0.05, 0, {}, {}};
+        for (const auto& x : electrodes()) {
+            e.columns[0].changeReference(x, 7, 298.15);
+            e.recalc();
+            CHECK(e.filteredRows() == 1);
+        }
+    }
+
+    // find and replace
+    Column t;
+    t.kind = ColumnKind::Text;
+    t.text = {"Campione A", "campione b", "", "x"};
+    Search s;
+    s.what = "CAMPIONE";
+    CHECK(matches(t, 0, s) && matches(t, 1, s) && !matches(t, 3, s) && replaceIn(t, 1, s, "C") && t.text[1] == "C b");
+    s.matchCase = true;
+    CHECK(!matches(t, 0, s));
+    s = {"", false, true, '.'};
+    CHECK(matches(t, 2, s) && !matches(t, 3, s) && replaceIn(t, 2, s, "vuota") && t.text[2] == "vuota");
+    Column n;
+    n.data = {1.5, 15, kNaN, 0.1 + 0.2, 1e-7};
+    s = {"1,5", false, true, ','};
+    CHECK(matches(n, 0, s) && !matches(n, 1, s) && replaceIn(n, 0, s, "2,5") && n.data[0] == 2.5);
+    s.what = "0,3";
+    CHECK(matches(n, 3, s));
+    s = {"5", false, false, ','};
+    CHECK(matches(n, 0, s) && replaceIn(n, 1, s, "0") && n.data[1] == 10);
+    CHECK(!replaceIn(n, 0, s, "x") && n.data[0] == 2.5);
+    s = {"", false, true, ','};
+    CHECK(replaceIn(n, 2, s, "0") && n.data[2] == 0);
+    n.formula = "1";
+    CHECK(!replaceIn(n, 2, {"0", false, true, '.'}, "1"));
+
+    // two sheets on a column, with other units
+    Worksheet a, b;
+    a.name = "Uno";
+    b.name = "Due";
+    put(a, "t", "s", {0, 60, 120, 60});
+    put(a, "E", "V", {1, 2, 3, 4});
+    put(b, "t", "min", {2, 1, 5, kNaN});
+    put(b, "E", "V", {20, 10, 50, 99});
+    words(b, "Nota", {"due", "uno", "cinque", "-"});
+    auto joined = [&](Join::Keep keep, double tolerance = 0) {
+        Worksheet r;
+        join(a, 0, b, 0, {keep, tolerance, {0, 1}, {0, 1, 2}}, r);
+        return r;
+    };
+    Worksheet r = joined(Join::Common);
+    CHECK(r.rowCount() == 3 && r.columns.size() == 4 && r.columns[2].data == std::vector<double>({10, 20, 10}) && r.columns[3].text[1] == "due");
+    EQ(r.columns[1].longName, "E (Uno)");
+    EQ(r.columns[2].longName, "E (Due)");
+    r = joined(Join::Left);
+    CHECK(r.rowCount() == 4 && std::isnan(r.columns[2].data[0]) && r.columns[0].data[0] == 0);
+    r = joined(Join::All);
+    CHECK(r.rowCount() == 6 && r.columns[0].data[4] == 300 && r.columns[2].data[4] == 50 && std::isnan(r.columns[1].data[4]) && r.columns[2].data[5] == 99);
+    a.columns[0].data[0] = 55;
+    r = joined(Join::Common, 10);  // the nearest within ten seconds
+    CHECK(r.rowCount() == 4 && r.columns[2].data[0] == 10 && r.columns[0].data[0] == 55);
+    b.columns[1].filter = Filter{Filter::Greater, 15, 0, {}, {}};
+    b.recalc();
+    CHECK(joined(Join::Common).rowCount() == 1);
+    b.columns[1].filter.reset();
+    b.recalc();
+    auto refused = [&](auto f) { try { f(); } catch (const std::invalid_argument&) { return true; } return false; };
+    Worksheet none;
+    CHECK(refused([&] { join(a, 0, b, 1, {}, none); }) && refused([&] { join(a, 0, b, 2, {}, none); }));
+    b.columns[0].data = {100, 200};
+    CHECK(refused([&] { joined(Join::Common); }));
+
+    // pivot
+    Worksheet p, q;
+    words(p, "Materiale", {"NMC", "LFP", "NMC", "LFP", "NMC", "", "LFP"});
+    put(p, "C-rate", "A", {1, 1, 2, 2, 1, 1, 1});
+    put(p, "Q", "mAh", {10, 20, 30, 40, 14, 99, 22});
+    CHECK(pivot(p, {{0}, 1, {2}, {Stat::Mean, Stat::Sd, Stat::Count}}, q) == 1);
+    CHECK(q.columns.size() == 7 && q.columns[0].text == std::vector<std::string>({"LFP", "NMC"}));
+    CHECK(q.columns[1].data == std::vector<double>({21, 12}) && std::fabs(q.columns[2].data[1] - std::sqrt(8.0)) < 1e-12 && q.columns[3].data == std::vector<double>({2, 2}) &&
+          q.columns[4].data == std::vector<double>({40, 30}) && std::isnan(q.columns[5].data[0]));
+    CHECK(q.columns[1].unit == "mAh" && q.columns[3].unit.empty() && q.columns[2].role == ColumnRole::YErr && q.columns[4].comment == "2 A");
+    p.columns[2].masked.insert(0);
+    Worksheet q2;
+    pivot(p, {{1, 0}, -1, {2}, {Stat::Sum}}, q2);
+    CHECK(q2.columns.size() == 3 && q2.columns[0].data == std::vector<double>({1, 1, 2, 2}) && q2.columns[2].data == std::vector<double>({42, 14, 40, 30}));
+    Worksheet q3;
+    pivot(p, {{0}, -1, {}, {Stat::Count}}, q3);
+    CHECK(q3.columns[1].data == std::vector<double>({3, 3}));
+    p.columns[2].unit = "°C";
+    Worksheet q4;
+    pivot(p, {{0}, -1, {2}, {Stat::Mean, Stat::Sem}}, q4);
+    CHECK(q4.columns[1].unit == "°C" && q4.columns[2].unit == "K");
+    CHECK(refused([&] { Worksheet x; pivot(p, {{0}, -1, {0}, {Stat::Mean}}, x); }) && refused([&] { Worksheet x; pivot(p, {{}, -1, {2}, {Stat::Mean}}, x); }));
+}
+
 static void testHertzFormula() {
     sing::Worksheet w;
     w.addColumn(sing::ColumnRole::X, "t", "s").data = {2, 4};
@@ -1838,6 +1992,7 @@ int main() {
     testChromatography();
     testReference();
     testHertzFormula();
+    testTables();
     testExtrema();
     testRichText();
     testElements();

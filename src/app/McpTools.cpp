@@ -21,6 +21,7 @@
 #include "app/LayoutWindow.h"
 #include "app/MainWindow.h"
 #include "app/Mcp.h"
+#include "app/TableDialogs.h"
 #include "app/WorksheetWindow.h"
 #include "core/expr.h"
 #include "core/textio.h"
@@ -100,6 +101,15 @@ const QList<Tool>& tools() {
          R"J({"properties":{"analisi":{"type":"array","items":{"type":"string"}}},"required":["analisi"]})J"},
         {"grafico_impedenza", Effect::Change, "Sovrappone gli spettri delle analisi di impedenza (e dei fogli con Hz e Ω) in un Nyquist, un Bode o entrambi.",
          R"J({"properties":{"spettri":{"type":"array","items":{"type":"string"},"description":"nomi di analisi o fogli; senza: tutte le analisi"},"tipo":{"type":"string","enum":["nyquist","bode","entrambi"]},"curve_dei_fit":{"type":"boolean"},"circuito":{"type":"string"}}})J"},
+        {"filtra_foglio", Effect::Change,
+         "Mostra solo le righe di un foglio con un certo valore in una colonna; le altre restano nel foglio ma fuori da grafici, fit e statistiche (le formule le usano ancora). Più colonne filtrate si sommano. Senza condizione toglie il filtro della colonna, senza colonna tutti.",
+         R"J({"properties":{"foglio":{"type":"string"},"colonna":{"type":"string"},"condizione":{"type":"string","enum":["=","≠",">","≥","<","≤","tra","fuori","vuota","non vuota","uno di","contiene","non contiene","inizia con"]},"valori":{"type":"array","items":{},"description":"uno; due per tra e fuori; quanti si vuole per uno di. I numeri nell'unità della colonna"}},"required":["foglio"]})J"},
+        {"trova_sostituisci", Effect::Change, "Sostituisce un testo o un numero nelle celle di un foglio. Le colonne con una formula e le righe filtrate non si toccano.",
+         R"J({"properties":{"foglio":{"type":"string"},"colonne":{"type":"array","items":{"type":"string"},"description":"senza: tutte"},"cerca":{"type":"string","description":"vuoto con cella_intera: le celle vuote"},"sostituisci":{"type":"string"},"cella_intera":{"type":"boolean","description":"per i numeri confronta il valore"},"maiuscole":{"type":"boolean","description":"distingue maiuscole e minuscole"}},"required":["foglio","cerca","sostituisci"]})J"},
+        {"unisci_fogli", Effect::Change, "Affianca due fogli in uno nuovo, dove le colonne in comune hanno lo stesso valore. Le unità compatibili si convertono.",
+         R"J({"properties":{"primo":{"type":"string"},"colonna_primo":{"type":"string"},"secondo":{"type":"string"},"colonna_secondo":{"type":"string"},"righe":{"type":"string","enum":["comuni","tutte_del_primo","tutte"]},"tolleranza":{"type":"number","description":"per i numeri, nell'unità del primo: prende la riga più vicina del secondo"}},"required":["primo","colonna_primo","secondo","colonna_secondo"]})J"},
+        {"tabella_pivot", Effect::Change, "Raggruppa le righe di un foglio con lo stesso valore e ne calcola medie, somme e altro, in un foglio nuovo.",
+         R"J({"properties":{"foglio":{"type":"string"},"righe":{"type":"array","items":{"type":"string"},"description":"una o due colonne: una riga per ogni loro valore"},"colonne":{"type":"string","description":"una colonna del risultato per ogni valore di questa"},"valori":{"type":"array","items":{"type":"string"}},"calcoli":{"type":"array","items":{"type":"string","enum":["n","somma","media","dev_standard","errore_standard","minimo","massimo","mediana"]}}},"required":["foglio","righe","calcoli"]})J"},
         {"costante", Effect::Change, "Aggiunge una costante al foglio Costanti; nelle formule si usa come $nome.",
          R"J({"properties":{"nome":{"type":"string"},"valore":{"type":"number"},"unita":{"type":"string"}},"required":["nome","valore"]})J"},
         {"scrivi_nota", Effect::Change, "Crea una nota di testo o sostituisce il testo di una che c'è già.",
@@ -139,6 +149,10 @@ QString title(const QString& name) {
         {"aggiungi_colonne", tx("Aggiungere colonne")},
         {"modifica_colonna", tx("Modificare una colonna")},
         {"elimina_colonne", tx("Eliminare colonne")},
+        {"filtra_foglio", tx("Filtrare un foglio")},
+        {"trova_sostituisci", tx("Trovare e sostituire")},
+        {"unisci_fogli", tx("Unire due fogli")},
+        {"tabella_pivot", tx("Creare una tabella pivot")},
         {"crea_grafico", tx("Creare un grafico")},
         {"modifica_grafico", tx("Modificare un grafico")},
         {"analisi_impedenza", tx("Analisi di impedenza")},
@@ -316,13 +330,16 @@ private:
         if (!c.formula.empty()) o["formula"] = qs(c.formula);
         if (!c.formulaError.empty()) o["errore_formula"] = qs(c.formulaError);
         if (!c.masked.empty()) o["punti_esclusi"] = static_cast<int>(c.masked.size());
+        if (c.filter) o["filtro"] = qs(sing::filterText(c));
         if (c.kind == ColumnKind::Text) o["testo"] = true;
         return o;
     }
     static QJsonObject described(const Worksheet& w) {
         QJsonArray cols;
         for (const Column& c : w.columns) cols.append(described(c));
-        return {{"foglio", qs(w.name)}, {"righe", static_cast<int>(w.rowCount())}, {"colonne", cols}};
+        QJsonObject o{{"foglio", qs(w.name)}, {"righe", static_cast<int>(w.rowCount())}, {"colonne", cols}};
+        if (w.hasFilter()) o["righe_filtrate"] = static_cast<int>(w.filteredRows());
+        return o;
     }
 
     // ---- graphs
@@ -750,7 +767,14 @@ Reply Runner::readSheet() const {
         }
         out.append(o);
     }
-    return json({{"foglio", qs(w.name)}, {"righe_totali", rows}, {"da_riga", from}, {"a_riga", to}, {"colonne", out}});
+    QJsonObject all{{"foglio", qs(w.name)}, {"righe_totali", rows}, {"da_riga", from}, {"a_riga", to}, {"colonne", out}};
+    if (w.hasFilter()) {
+        QJsonArray hidden;
+        for (int r = from - 1; r < to; ++r)
+            if (w.columns[0].isFiltered(static_cast<size_t>(r))) hidden.append(r + 1);
+        all["righe_filtrate"] = hidden;
+    }
+    return json(all);
 }
 
 Reply Runner::picture() const {
@@ -904,6 +928,104 @@ Reply Runner::run(const QString& name) {
         w->columns = copy.columns;
         p_->endEdit(w->id);
         return json(described(*w));
+    }
+    if (name == "filtra_foglio") {
+        Worksheet* w = sheet(text("foglio"), true);
+        if (p_->isConstants(w->id)) refuse("Il foglio delle costanti non si filtra.");
+        const int c = optional(*w, "colonna");
+        std::optional<sing::Filter> f;
+        if (const QString how = text("condizione"); !how.isEmpty()) {
+            if (c < 0) refuse("Serve la colonna da filtrare.");
+            using F = sing::Filter;
+            static const std::map<QString, F::Op> ops{{"=", F::Equal}, {"≠", F::NotEqual}, {">", F::Greater}, {"≥", F::GreaterEqual}, {"<", F::Less},
+                                                      {"≤", F::LessEqual}, {"tra", F::Between}, {"fuori", F::Outside}, {"vuota", F::Empty}, {"non vuota", F::NotEmpty},
+                                                      {"uno di", F::OneOf}, {"contiene", F::Contains}, {"non contiene", F::NotContains}, {"inizia con", F::StartsWith}};
+            const auto op = ops.find(how);
+            if (op == ops.end()) refuse("Condizione sconosciuta: " + how + ".");
+            const Column& k = w->columns[static_cast<size_t>(c)];
+            const bool words = k.kind == ColumnKind::Text;
+            if (words ? F::forNumbers(op->second) : F::forText(op->second)) refuse(words ? "Questa condizione è per i numeri, e la colonna ha testi." : "Questa condizione è per i testi, e la colonna ha numeri.");
+            f = F{op->second, 0, 0, {}, {}};
+            const QJsonArray v = a_["valori"].toArray();
+            const bool two = op->second == F::Between || op->second == F::Outside, none = op->second == F::Empty || op->second == F::NotEmpty;
+            if (!none && (two ? v.size() != 2 : op->second == F::OneOf ? v.isEmpty() : v.size() != 1)) refuse(two ? "Servono due valori." : "Serve un valore.");
+            for (const auto& x : v) {
+                if (words) {
+                    f->texts.push_back(ss(x.isDouble() ? QString::number(x.toDouble(), 'g', 12) : x.toString()));
+                    continue;
+                }
+                double d = x.toDouble(NAN);
+                if (x.isString() && !sing::parseNumber(ss(x.toString()), '.', d)) d = NAN;
+                if (!std::isfinite(d)) refuse("La colonna ha numeri: i valori devono essere numeri.");
+                f->numbers.push_back(d);
+            }
+            if (!words && !none) {
+                f->a = f->numbers.front();
+                f->b = f->numbers.back();
+            }
+            if (op->second != F::OneOf) f->numbers.clear();
+        }
+        p_->beginEdit(w->id);
+        if (c >= 0) w->columns[static_cast<size_t>(c)].filter = f;
+        else
+            for (Column& k : w->columns) k.filter.reset();
+        p_->endEdit(w->id);
+        return json(described(*w));
+    }
+    if (name == "trova_sostituisci") {
+        Worksheet* w = sheet(text("foglio"), true);
+        if (p_->isConstants(w->id)) refuse("Il foglio delle costanti si cambia con lo strumento costante.");
+        const sing::Search s{ss(a_["cerca"].toString()), a_["maiuscole"].toBool(), a_["cella_intera"].toBool(), '.'};
+        if (s.what.empty() && !s.whole) refuse("Serve il testo da cercare.");
+        std::set<int> cols;
+        for (const QString& n : list("colonne")) cols.insert(column(*w, n));
+        if (cols.empty())
+            for (size_t k = 0; k < w->columns.size(); ++k) cols.insert(static_cast<int>(k));
+        const std::string with = ss(a_["sostituisci"].toString());
+        const size_t rows = w->rowCount();
+        int done = 0, left = 0;
+        p_->beginEdit(w->id);
+        for (int k : cols) {
+            Column& c = w->columns[static_cast<size_t>(k)];
+            for (size_t r = 0; r < rows; ++r)
+                if (!c.isFiltered(r) && sing::matches(c, r, s)) (sing::replaceIn(c, r, s, with) ? done : left)++;
+        }
+        p_->endEdit(w->id);
+        return json({{"celle_sostituite", done}, {"celle_lasciate", left}});
+    }
+    if (name == "unisci_fogli" || name == "tabella_pivot") {
+        quint64 made = 0;
+        size_t skipped = 0;
+        try {
+            if (name == "unisci_fogli") {
+                const Worksheet *a = sheet(text("primo")), *b = sheet(text("secondo"));
+                sing::Join how;
+                const QString keep = text("righe");
+                how.keep = keep == "tutte" ? sing::Join::All : keep == "tutte_del_primo" ? sing::Join::Left : sing::Join::Common;
+                how.tolerance = std::max(0.0, real("tolleranza", 0));
+                for (size_t k = 0; k < a->columns.size(); ++k) how.left.push_back(static_cast<int>(k));
+                for (size_t k = 0; k < b->columns.size(); ++k) how.right.push_back(static_cast<int>(k));
+                made = tables::join(p_, a->id, column(*a, text("colonna_primo")), b->id, column(*b, text("colonna_secondo")), how);
+            } else {
+                const Worksheet* w = sheet(text("foglio"));
+                static const QStringList names{"n", "somma", "media", "dev_standard", "errore_standard", "minimo", "massimo", "mediana"};  // as sing::Stat
+                sing::Pivot how;
+                for (const QString& n : list("righe")) how.rows.push_back(column(*w, n));
+                how.column = optional(*w, "colonne");
+                for (const QString& n : list("valori")) how.values.push_back(column(*w, n));
+                for (const QString& n : list("calcoli")) {
+                    if (!names.contains(n)) refuse("Calcolo sconosciuto: " + n + ".");
+                    how.stats.push_back(static_cast<sing::Stat>(names.indexOf(n)));
+                }
+                made = tables::pivot(p_, w->id, how, &skipped);
+            }
+        } catch (const std::invalid_argument& e) {
+            refuse(qs(e.what()));
+        }
+        mw_.openSheet(made);
+        QJsonObject o = described(*p_->sheet(made));
+        if (skipped) o["righe_senza_gruppo"] = static_cast<int>(skipped);
+        return json(o);
     }
     if (name == "costante") {
         switch (p_->addConstant(text("nome"), a_["valore"].toDouble(), text("unita"))) {

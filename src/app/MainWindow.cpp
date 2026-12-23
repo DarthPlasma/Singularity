@@ -61,6 +61,7 @@
 #include "app/PeriodicTable.h"
 #include "app/Presets.h"
 #include "app/PlotDialogs.h"
+#include "app/TableDialogs.h"
 #include "app/WorksheetWindow.h"
 
 using sing::Column;
@@ -300,6 +301,12 @@ void MainWindow::buildMenus() {
         else if (auto* g = activeGraphWindow()) g->plot()->removeSelectedCursor();
     });
 
+    ed->addSeparator();
+    ed->addAction(tx("Trova e sostituisci…"), QKeySequence::Find, this, [this] {
+        if (auto* s = activeSheetWindow()) s->find();
+        else status(tx("Apri prima un foglio."));
+    });
+
     QMenu* sh = menuBar()->addMenu(tx("&Foglio"));
     sh->addAction(tx("Nuovo foglio"), QKeySequence(Qt::CTRL | Qt::Key_T), this, [this] {
         Worksheet* w = project_->addSheet();
@@ -330,6 +337,12 @@ void MainWindow::buildMenus() {
     sh->addSeparator();
     sh->addAction(tx("Ordina (crescente)"), this, onSheet([](WorksheetWindow* s) { s->sortBy(true); }));
     sh->addAction(tx("Ordina (decrescente)"), this, onSheet([](WorksheetWindow* s) { s->sortBy(false); }));
+    sh->addSeparator();
+    sh->addAction(tx("Filtra…"), this, onSheet([](WorksheetWindow* s) { s->filterColumn(); }));
+    sh->addAction(tx("Togli i filtri"), this, onSheet([](WorksheetWindow* s) { s->clearFilters(); }));
+    sh->addAction(tx("Copia le righe filtrate in un foglio nuovo"), this, onSheet([](WorksheetWindow* s) { s->copyFiltered(); }));
+    sh->addAction(tx("Unisci due fogli…"), this, [this] { tables::joinAsking(*this); });
+    sh->addAction(tx("Tabella pivot…"), this, [this] { tables::pivotAsking(*this); });
 
     QMenu* gr = menuBar()->addMenu(tx("&Grafico"));
     gr->addAction(tx("Linea"), this, [this] { plotSelection(static_cast<int>(SeriesStyle::Line)); });
@@ -439,6 +452,7 @@ WorksheetWindow* MainWindow::openSheet(quint64 id) {
     auto* sw = new WorksheetWindow(project_, id);
     connect(sw, &WorksheetWindow::plotRequested, this, [this](int style) { plotSelection(style); });
     connect(sw, &WorksheetWindow::statusMessage, this, &MainWindow::status);
+    connect(sw, &WorksheetWindow::sheetRequested, this, &MainWindow::openSheet);
     QMdiSubWindow* sub = mdi_->addSubWindow(sw);
     sub->setAttribute(Qt::WA_DeleteOnClose);
     sub->setWindowTitle(qs(ws->name));

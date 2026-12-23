@@ -521,7 +521,7 @@ QVector<PlotWidget::Drawn> PlotWidget::collect(const LayerSpec& L) const {
         }
         if (s.negateY)
             for (double& v : item.d.y) v = -v;
-        if (!item.d.masked.empty()) {
+        if (!item.d.masked.empty() || item.d.filtered) {
             // taken away, not made empty: a line goes on from the point before to the one after
             Data& d = item.d;
             const int n = static_cast<int>(std::min(d.x.size(), d.y.size()));
@@ -531,6 +531,7 @@ QVector<PlotWidget::Drawn> PlotWidget::collect(const LayerSpec& L) const {
             int to = 0;
             for (int i = 0; i < n; ++i) {
                 const int row = item.firstRow + i;
+                if (d.filtered && static_cast<size_t>(row) < d.filtered->size() && (*d.filtered)[static_cast<size_t>(row)]) continue;
                 if (d.masked.count(static_cast<size_t>(row))) {
                     item.outX << d.x[i];
                     item.outY << d.y[i];

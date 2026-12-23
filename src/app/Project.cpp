@@ -760,7 +760,7 @@ bool Project::seriesData(const SeriesSpec& s, PlotWidget::Data& d) const {
             const int n = static_cast<int>(xc ? std::min(c->data.size(), xc->data.size()) : c->data.size());
             for (int i = std::max(0, s.firstRow - 1); i < (s.lastRow > 0 ? std::min(n, s.lastRow) : n); ++i) {
                 const size_t row = static_cast<size_t>(i);
-                const bool out = c->masked.count(row) || (xc && xc->masked.count(row));
+                const bool out = c->isOut(row) || (xc && xc->isMasked(row));
                 d.x << (xc ? xc->data[row] : i + 1);
                 d.y << s.zAt[k];
                 d.z << (out ? std::nan("") : c->data[row]);
@@ -794,6 +794,7 @@ bool Project::seriesData(const SeriesSpec& s, PlotWidget::Data& d) const {
         d.zUnit = unitOf(*zc, d.zLabel);
     }
     d.masked = yc->masked;
+    d.filtered = yc->filtered;
     if (xc && xc->kind == ColumnKind::Number) d.masked.insert(xc->masked.begin(), xc->masked.end());
     int n = std::min(d.x.size(), d.y.size());
     d.x.resize(n);
@@ -823,6 +824,12 @@ QJsonObject sheetJson(const Worksheet& w) {
                       {"role", static_cast<int>(c.role)},
                       {"kind", static_cast<int>(c.kind)},
                       {"unitAuto", c.unitAuto}};
+        if (c.filter) {
+            QJsonArray n, t;
+            for (double v : c.filter->numbers) n.append(v);
+            for (const auto& s : c.filter->texts) t.append(qs(s));
+            o["filter"] = QJsonObject{{"op", static_cast<int>(c.filter->op)}, {"a", c.filter->a}, {"b", c.filter->b}, {"numbers", n}, {"texts", t}};
+        }
         if (c.kind == ColumnKind::Text) {
             QJsonArray t;
             for (const auto& s : c.text) t.append(qs(s));
@@ -923,6 +930,14 @@ Worksheet sheetFrom(const QJsonObject& o) {
             for (int i = 0; i < hi.size(); ++i)
                 r.original.push_back(hi[i].isNull() ? sing::Quad(std::nan("")) : sing::Quad(hi[i].toDouble(), i < lo.size() ? lo[i].toDouble() : 0.0));
             c.reference = std::move(r);
+        }
+        if (const QJsonObject f = co["filter"].toObject(); !f.isEmpty() && f["op"].toInt(-1) >= 0 && f["op"].toInt() <= sing::Filter::StartsWith) {
+            sing::Filter& x = c.filter.emplace();
+            x.op = static_cast<sing::Filter::Op>(f["op"].toInt());
+            x.a = f["a"].toDouble();
+            x.b = f["b"].toDouble();
+            for (const auto& v : f["numbers"].toArray()) x.numbers.push_back(v.toDouble());
+            for (const auto& v : f["texts"].toArray()) x.texts.push_back(ss(v.toString()));
         }
         for (const auto& m : co["masked"].toArray()) c.masked.insert(static_cast<size_t>(m.toInteger()));
         w.columns.push_back(std::move(c));

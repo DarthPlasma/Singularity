@@ -79,7 +79,7 @@ bool xyOf(const Worksheet& w, int yc, std::vector<double>& x, std::vector<double
     y.clear();
     for (size_t i = 0; i < Y.data.size(); ++i) {
         double xv = xc >= 0 ? w.columns[static_cast<size_t>(xc)].value(i) : static_cast<double>(i + 1);
-        if (Y.isMasked(i) || (xc >= 0 && w.columns[static_cast<size_t>(xc)].isMasked(i))) continue;
+        if (Y.isOut(i) || (xc >= 0 && w.columns[static_cast<size_t>(xc)].isOut(i))) continue;
         if (std::isfinite(xv) && std::isfinite(Y.data[i])) {
             x.push_back(xv);
             y.push_back(Y.data[i]);
@@ -262,6 +262,8 @@ void fitResult(MainWindow& mw, const Sel& s, int yc, const QString& title, const
     }
     std::set<size_t> left = Y.masked;
     if (xc >= 0) left.insert(s.w->columns[static_cast<size_t>(xc)].masked.begin(), s.w->columns[static_cast<size_t>(xc)].masked.end());
+    for (size_t r = 0; r < Y.data.size(); ++r)
+        if (Y.isFiltered(r)) left.insert(r);
     mw.log(title + " — " + qs(Y.displayName()),
            htmlParams + (left.empty() ? QString() : "<br>" + QString(tx("Punti esclusi: %1")).arg(left.size())));
 }

@@ -212,6 +212,25 @@ bool mcp(MainWindow& mw, const QString& dir) {
     for (const char* k : {"funzioni", "costanti", "fit", "circuiti"})
         if (c.call("riferimento", {{"argomento", k}}).text.size() < 100) check(false, k);
 
+    // ---- whole sheets
+    c.call("crea_foglio", {{"nome", "Prove"}, {"colonne", QJsonArray{QJsonObject{{"nome", "Cella"}, {"valori", QJsonArray{"A", "B", "A", "B"}}},
+                                                                     QJsonObject{{"nome", "Q"}, {"unita", "mAh"}, {"valori", QJsonArray{1, 2, 3, 40}}}}}});
+    g = c.call("filtra_foglio", {{"foglio", "Prove"}, {"colonna", "Q"}, {"condizione", "<"}, {"valori", QJsonArray{10}}});
+    check(g.ok && g.json["righe_filtrate"].toInt() == 1 && c.call("statistica", {{"foglio", "Prove"}, {"colonna", "Q"}}).json["n"].toInt() == 3, "filtro");
+    check(!c.call("filtra_foglio", {{"foglio", "Prove"}, {"colonna", "Q"}, {"condizione", "contiene"}, {"valori", QJsonArray{"x"}}}).ok &&
+              !c.call("filtra_foglio", {{"foglio", "Prove"}, {"colonna", "Q"}, {"condizione", "tra"}, {"valori", QJsonArray{1}}}).ok,
+          "filtro sbagliato: detto");
+    g = c.call("trova_sostituisci", {{"foglio", "Prove"}, {"cerca", "B"}, {"sostituisci", "C"}, {"cella_intera", true}});
+    check(g.json["celle_sostituite"].toInt() == 1 && p->sheets.back()->columns[0].text[3] == "B", "sostituzione, non nelle righe filtrate");
+    c.call("filtra_foglio", {{"foglio", "Prove"}});
+    check(!p->sheets.back()->hasFilter(), "filtri tolti");
+    g = c.call("tabella_pivot", {{"foglio", "Prove"}, {"righe", QJsonArray{"Cella"}}, {"valori", QJsonArray{"Q"}}, {"calcoli", QJsonArray{"media", "n"}}});
+    check(g.ok && g.json["righe"].toInt() == 3 && p->sheets.back()->columns[1].data[0] == 2, "tabella pivot");
+    const QString pivot = g.json["foglio"].toString();
+    g = c.call("unisci_fogli", {{"primo", "Prove"}, {"colonna_primo", "Cella"}, {"secondo", pivot}, {"colonna_secondo", "Cella"}});
+    check(g.ok && g.json["righe"].toInt() == 4 && g.json["colonne"].toArray().size() == 4, "fogli uniti");
+    for (const QString& n : {g.json["foglio"].toString(), pivot, QString("Prove")}) c.call("elimina", {{"nome", n}});
+
     // ---- graphs
     g = c.call("crea_grafico", {{"nome", "Corrente"},
                                 {"serie", QJsonArray{QJsonObject{{"foglio", "Scarica"}, {"y", "B"}, {"stile", "linea_simboli"}, {"colore", "#d62728"}, {"simbolo", "cerchio_vuoto"}},
@@ -348,9 +367,9 @@ bool mcp(MainWindow& mw, const QString& dir) {
         check(!c.call("randles_sevcik", {{"curve", QJsonArray{QJsonObject{{"foglio", "V10"}, {"y", "Picco"}}}}, {"concentrazione_mM", 1}}).ok, "manca la velocita': detto");
         for (size_t k = p->sheets.size(); k-- > 0;) {  // the picture of the end stays simple
             const QString n = qs(p->sheets[k]->name);
-            if (n != "Scarica" && n != "CV" && !kept.contains(n)) p->removeSheet(p->sheets[k]->id);
+            if (n != "Scarica" && n != "CV" && !kept.contains(n)) mw.remove(1, p->sheets[k]->id);
         }
-        while (p->graphs.size() > graphs) p->removeGraph(p->graphs.back()->id);
+        while (p->graphs.size() > graphs) mw.remove(2, p->graphs.back()->id);  // its window too
     }
 
     // ---- the rest

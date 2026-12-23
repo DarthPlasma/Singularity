@@ -415,7 +415,7 @@ void ChromWindow::loadData() {
         yUnit_->setText(qs(cy.unit));
         std::vector<std::pair<double, double>> p;
         for (size_t i = 0; i < std::min(cx.data.size(), cy.data.size()); ++i)
-            if (!cx.isMasked(i) && !cy.isMasked(i) && std::isfinite(cx.data[i]) && std::isfinite(cy.data[i])) p.push_back({cx.data[i], cy.data[i]});
+            if (!cx.isOut(i) && !cy.isOut(i) && std::isfinite(cx.data[i]) && std::isfinite(cy.data[i])) p.push_back({cx.data[i], cy.data[i]});
         std::stable_sort(p.begin(), p.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
         for (const auto& [a, b] : p) {
             x_.push_back(a);

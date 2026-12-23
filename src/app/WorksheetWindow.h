@@ -28,12 +28,21 @@ public:
     bool setData(const QModelIndex& idx, const QVariant& v, int role) override;
 
     void refresh();
+    // The rows hidden by a filter are not in the model: the row of the sheet
+    // of a row of the model.
+    size_t dataRow(int modelRow) const;
+    std::vector<size_t> visibleRows() const;  // those of the sheet, in order
 
 private:
     Project* project_;
     quint64 id_;
+    std::shared_ptr<const std::vector<bool>> filtered_;  // as when visible_ was made
+    std::vector<size_t> visible_;
+    size_t total_ = 0;
 };
 
+class FindBar;
+class QLabel;
 class QMenu;
 
 class WorksheetWindow : public QWidget {
@@ -47,6 +56,9 @@ public:
     // selected columns (indices), whole columns or the columns of the selected cells
     QList<int> selectedColumns() const;
     int currentColumn() const;
+    bool isConstants() const { return project_->isConstants(id_); }
+    std::vector<size_t> visibleRows() const { return model_->visibleRows(); }
+    void edit(const std::function<void(sing::Worksheet&)>& f);  // a step to undo
     void selectColumn(int c);
 
     void copy();
@@ -70,18 +82,28 @@ public:
     void deleteRows();
     void insertRow();
     void sortBy(bool ascending);
+    void find();
+    FindBar* findBar() const { return find_; }
+    void filterColumn(int col = -1);
+    void setFilter(int col, const std::optional<sing::Filter>& f);
+    void clearFilters();
+    void copyFiltered();
     void exportText();
     static bool writeText(const sing::Worksheet& w, const QString& path, QString* err);  // .csv: semicolons, else tabs
 
 signals:
     void plotRequested(int style);  // SeriesStyle
     void statusMessage(const QString& text);
+    void sheetRequested(quint64 id);
 
 private:
     Project* project_;
     quint64 id_;
     WorksheetModel* model_;
     QTableView* view_;
+    FindBar* find_;
+    QWidget* filters_;  // which filters there are, under the table
+    QLabel* filterText_;
 
     void headerMenu(const QPoint& pos);
     void referenceActions(QMenu& m);
@@ -90,5 +112,5 @@ private:
     std::vector<std::pair<int, size_t>> fillTargets(const QModelIndex& from) const;
     std::vector<std::pair<int, size_t>> maskTargets(bool on) const;
     void cellMenu(const QPoint& pos);
-    void edit(const std::function<void(sing::Worksheet&)>& f);
+    void showFilters();
 };

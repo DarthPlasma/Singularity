@@ -133,6 +133,10 @@ def convert(lines):
 # name: file of raw/, and the part of it to keep
 FULL = (0, 0, 1, 0.78)
 FIGURES = {
+    "foglio-filtrato": ("filtrato",),
+    "unisci-fogli": ("unisci",),
+    "pivot": ("pivot",),
+    "pivot-foglio": ("pivot_foglio",),
     "finestra": ("1-foglio-unita", FULL), "importa": ("0-importazione",), "colonna": ("15-costanti-nella-colonna",),
     "costanti": ("14-costanti", (0, 0, 0.62, 0.45)), "precisione": ("18-precisione",),
     "cursori": ("32-cursori",), "menu": ("33-menu-grafico",), "caratteri": ("34-caratteri",),
@@ -145,7 +149,7 @@ FIGURES = {
     "esempio": ("../../esempi/cella-a-combustibile",),
 }
 # The pictures of small windows: not stretched across the page.
-SMALL = {"caratteri", "menu", "singola", "intervallo", "elettrodo", "calcolatrice", "finestra-layout", "precisione", "colonna", "proprieta", "importa", "cursori", "interrotto", "mappa", "banda", "confronto", "globale", "batteria", "dqdv", "finestra-randles", "koutecky"}
+SMALL = {"caratteri", "menu", "singola", "intervallo", "elettrodo", "calcolatrice", "finestra-layout", "precisione", "colonna", "proprieta", "importa", "cursori", "interrotto", "mappa", "banda", "confronto", "globale", "batteria", "dqdv", "finestra-randles", "koutecky", "unisci-fogli", "pivot"}
 
 
 def table_of(kind):

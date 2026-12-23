@@ -419,7 +419,7 @@ void PeaksWindow::loadData() {
         xTitle_ = qs(cx.axisLabel());
         yTitle_ = qs(cy.axisLabel());
         for (size_t i = 0; i < std::min(cx.data.size(), cy.data.size()); ++i)
-            if (!cx.isMasked(i) && !cy.isMasked(i) && std::isfinite(cx.data[i]) && std::isfinite(cy.data[i])) {
+            if (!cx.isOut(i) && !cy.isOut(i) && std::isfinite(cx.data[i]) && std::isfinite(cy.data[i])) {
                 x_.push_back(cx.data[i]);
                 y_.push_back(cy.data[i]);
             }

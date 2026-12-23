@@ -278,7 +278,7 @@ void VoltWindow::loadData() {
         yUnit_->setText(qs(cy.unit));
         size_t n = std::min(cx.data.size(), cy.data.size());
         for (size_t i = 0; i < n; ++i)
-            if (!cx.isMasked(i) && !cy.isMasked(i) && std::isfinite(cx.data[i]) && std::isfinite(cy.data[i])) {
+            if (!cx.isOut(i) && !cy.isOut(i) && std::isfinite(cx.data[i]) && std::isfinite(cy.data[i])) {
                 x_.push_back(cx.data[i]);
                 y_.push_back(cy.data[i]);
             }

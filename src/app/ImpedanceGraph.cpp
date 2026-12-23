@@ -69,7 +69,7 @@ Data read(const Worksheet& w, int fCol, int reCol, int imCol, int sign) {
     if (!factor(cr, "Ω", kr) || !factor(ci, "Ω", ki)) return fail(tx("Z' e Z'' devono essere impedenze (Ω, kΩ…)."));
     std::vector<double> im;
     for (size_t i = 0; i < std::min({cf.data.size(), cr.data.size(), ci.data.size()}); ++i) {
-        if (cf.isMasked(i) || cr.isMasked(i) || ci.isMasked(i)) continue;
+        if (cf.isOut(i) || cr.isOut(i) || ci.isOut(i)) continue;
         const double f = cf.data[i] * kf, a = cr.data[i] * kr, b = ci.data[i] * ki;
         if (!std::isfinite(f) || !std::isfinite(a) || !std::isfinite(b) || f <= 0) continue;
         d.f.push_back(f);

@@ -1,4 +1,6 @@
 #include "core/worksheet.h"
+
+#include "core/tables.h"
 #include "core/i18n.h"
 #include "core/ascii.h"
 
@@ -191,11 +193,21 @@ void Column::syncReference() {
     }
 }
 
+// The filter follows the potentials: the same rows as before.
+static void moveFilter(Column& c, double by) {
+    if (!c.filter) return;
+    c.filter->a += by;
+    c.filter->b += by;
+    for (double& v : c.filter->numbers) v += by;
+}
+
 void Column::dropReference() {
     if (!reference) return;
     if (kind == ColumnKind::Number) {
+        const double before = (reference->shift() / quadFactor(reference->factor)).hi;
         reference->shown = reference->measured;
         applyReference();
+        moveFilter(*this, (reference->shift() / quadFactor(reference->factor)).hi - before);
     }
     reference.reset();
 }
@@ -209,10 +221,12 @@ void Column::chooseReference(const Electrode& e, double pH, double kelvin) {
 
 void Column::changeReference(const Electrode& e, double pH, double kelvin) {
     if (!reference) return;
+    const double before = (reference->shift() / quadFactor(reference->factor)).hi;
     reference->shown = e;
     reference->pH = pH;
     reference->kelvin = kelvin;
     applyReference();
+    moveFilter(*this, (reference->shift() / quadFactor(reference->factor)).hi - before);
 }
 
 double Column::value(size_t row) const { return row < data.size() ? data[row] : kNaN; }
@@ -353,6 +367,9 @@ std::vector<double> Column::kept() const {
     std::vector<double> v = data;
     for (size_t r : masked)
         if (r < v.size()) v[r] = kNaN;
+    if (filtered)
+        for (size_t r = 0; r < std::min(v.size(), filtered->size()); ++r)
+            if ((*filtered)[r]) v[r] = kNaN;
     return v;
 }
 
@@ -421,6 +438,11 @@ void Column::copyCell(size_t row, const Column& from, size_t fromRow) {
 }
 
 void Column::convert(const Unit& from, const Unit& to) {
+    if (filter) {  // the same rows as before
+        filter->a = convertValue(filter->a, from, to);
+        filter->b = convertValue(filter->b, from, to);
+        for (double& v : filter->numbers) v = convertValue(v, from, to);
+    }
     if (reference) {
         for (Quad& q : reference->original) q = convertQuad(q, from, to);
         reference->factor = to.factor;
@@ -607,6 +629,32 @@ void store(Column& c, const BasicValue<T>& v, size_t rows) {
 }  // namespace
 
 void Worksheet::recalc() {
+    calculateFormulas();
+    applyFilters();
+}
+
+bool Worksheet::hasFilter() const {
+    return std::any_of(columns.begin(), columns.end(), [](const Column& c) { return c.filter.has_value(); });
+}
+
+size_t Worksheet::filteredRows() const {
+    if (columns.empty() || !columns[0].filtered) return 0;
+    return static_cast<size_t>(std::count(columns[0].filtered->begin(), columns[0].filtered->end(), true));
+}
+
+void Worksheet::applyFilters() {
+    std::shared_ptr<std::vector<bool>> out;
+    if (hasFilter()) {
+        out = std::make_shared<std::vector<bool>>(rowCount(), false);
+        for (const Column& c : columns)
+            if (c.filter)
+                for (size_t r = 0; r < out->size(); ++r)
+                    if (!passes(c, r)) (*out)[r] = true;
+    }
+    for (Column& c : columns) c.filtered = out;
+}
+
+void Worksheet::calculateFormulas() {
     for (Column& c : columns)
         if (c.formula.empty()) {
             c.fit();
