@@ -825,7 +825,8 @@ Reply Runner::readSheet() const {
     if (cols.isEmpty())
         for (int k = 0; k < static_cast<int>(w.columns.size()); ++k) cols << k;
     const int rows = static_cast<int>(w.rowCount()), from = std::max(1, a_["da_riga"].toInt(1));
-    const int to = std::min({rows, a_["a_riga"].toInt(rows), from + 1999});
+    // tutte: of the scripts, which have no use for a limit
+    const int to = std::min({rows, a_["a_riga"].toInt(rows), a_["tutte"].toBool() ? rows : from + 1999});
     QJsonArray out;
     for (int k : cols) {
         const Column& c = w.columns[static_cast<size_t>(k)];
@@ -1550,7 +1551,17 @@ Reply Runner::run(const QString& name) {
 
 }  // namespace
 
+namespace {
+int running = 0;
+struct Running {
+    Running() { ++running; }
+    ~Running() { --running; }
+};
+}  // namespace
+bool busy() { return running > 0; }
+
 Reply run(MainWindow& mw, const QString& name, const QJsonObject& args) {
+    const Running now;
     // the arguments that a tool cannot do without
     const Tool* t = tool(name);
     if (!t) return {"Strumento sconosciuto: " + name, {}, true};

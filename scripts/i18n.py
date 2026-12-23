@@ -16,7 +16,7 @@ import json, os, re, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LANGUAGES = ['en', 'fr', 'de', 'es', 'pl']
-EXTRA = ['Foglio', 'Grafico', 'Layout', 'Nota']
+EXTRA = ['Foglio', 'Grafico', 'Layout', 'Nota', 'Script']
 LIT = r'"((?:[^"\\]|\\.)*)"'
 
 

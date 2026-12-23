@@ -60,6 +60,7 @@
 #include "app/LayoutWindow.h"
 #include "app/MapDialog.h"
 #include "app/NoteWindow.h"
+#include "app/Script.h"
 #include "app/PdfReportDialog.h"
 #include "app/PeriodicTable.h"
 #include "app/Presets.h"
@@ -100,6 +101,7 @@ MainWindow::MainWindow() {
         else if (kind == 3) openAnalysis(id);
         else if (kind == 4) openLayout(id);
         else if (kind == 5) openNote(id);
+        else if (kind == 7) openScript(id);
         else if (kind == 6) status(tx("Un preset si applica con il tasto destro su un grafico o su un layout › Applica preset."));
     });
     connect(tree_, &QWidget::customContextMenuRequested, this, &MainWindow::treeMenu);
@@ -311,6 +313,7 @@ void MainWindow::buildMenus() {
             if (!l->step(true)) status(tx("Niente da annullare nei grafici di questo layout."));
         }
         else if (auto* n = activeNoteWindow()) n->undo();
+        else if (auto* c = activeScriptWindow()) c->editor()->undo();
     });
     ed->addAction(tx("Ripeti"), QKeySequence::Redo, this, [this] {
         if (auto* s = activeSheetWindow()) project_->redo(s->sheetId());
@@ -321,19 +324,23 @@ void MainWindow::buildMenus() {
             if (!l->step(false)) status(tx("Niente da ripetere nei grafici di questo layout."));
         }
         else if (auto* n = activeNoteWindow()) n->redo();
+        else if (auto* c = activeScriptWindow()) c->editor()->redo();
     });
     ed->addSeparator();
     ed->addAction(tx("Copia"), this, [this] {
         if (auto* s = activeSheetWindow()) s->copy();
         else if (auto* n = activeNoteWindow()) n->copy();
+        else if (auto* c = activeScriptWindow()) (c->output()->hasFocus() ? c->output() : c->editor())->copy();
     });
     ed->addAction(tx("Incolla"), this, [this] {
         if (auto* s = activeSheetWindow()) s->paste();
         else if (auto* n = activeNoteWindow()) n->paste();
+        else if (auto* c = activeScriptWindow()) c->editor()->paste();
     });
     ed->addAction(tx("Cancella"), this, [this] {
         if (auto* s = activeSheetWindow()) s->clearSelection();
         else if (auto* n = activeNoteWindow()) n->textCursor().removeSelectedText();
+        else if (auto* c = activeScriptWindow()) c->editor()->textCursor().removeSelectedText();
         else if (auto* g = activeGraphWindow()) g->plot()->removeSelectedCursor();
     });
 
@@ -426,6 +433,7 @@ void MainWindow::buildMenus() {
     });
 
     analysis::buildMenus(*this, menuBar());
+    script::buildMenu(*this, menuBar()->addMenu(tx("Script")));
 
     updates_ = new Updates(this);
     buildSettingsMenu();
@@ -579,6 +587,25 @@ NoteWindow* MainWindow::openNote(quint64 id) {
     auto* nw = new NoteWindow(project_, id);
     addWindow(id, nw, n->name, QStyle::SP_FileIcon, {460, 360});
     return nw;
+}
+
+ScriptWindow* MainWindow::activeScriptWindow() const {
+    QMdiSubWindow* w = mdi_->activeSubWindow();
+    return w ? qobject_cast<ScriptWindow*>(w->widget()) : nullptr;
+}
+
+ScriptWindow* MainWindow::openScript(quint64 id) {
+    if (QMdiSubWindow* w = windows_.value(id)) {
+        mdi_->setActiveSubWindow(w);
+        w->showNormal();
+        return qobject_cast<ScriptWindow*>(w->widget());
+    }
+    const ScriptSpec* s = project_->script(id);
+    if (!s) return nullptr;
+    auto* sw = new ScriptWindow(this, id);
+    addWindow(id, sw, s->name, QStyle::SP_FileIcon, {680, 560});
+    windows_.value(id)->setWindowIcon(script::icon());
+    return sw;
 }
 
 void MainWindow::newLayout(quint64 graph, bool ask) {
@@ -860,23 +887,26 @@ void MainWindow::refreshTree() {
     }
     auto* layouts = new QTreeWidgetItem(tree_, {tx("Layout")});
     auto* notes = new QTreeWidgetItem(tree_, {tx("Note")});
+    auto* scripts = new QTreeWidgetItem(tree_, {tx("Script")});
     auto* presetItems = new QTreeWidgetItem(tree_, {tx("Preset")});
     auto add = [this](QTreeWidgetItem* group, quint64 id, const QString& name, int kind, QStyle::StandardPixmap icon) {
         auto* it = new QTreeWidgetItem(group, {name});
         it->setData(0, kIdRole, QVariant::fromValue<quint64>(id));
         it->setData(0, kKindRole, kind);
-        it->setIcon(0, style()->standardIcon(icon));
+        it->setIcon(0, kind == 7 ? script::icon() : style()->standardIcon(icon));
         if (QMdiSubWindow* w = windows_.value(id)) w->setWindowTitle(name);
         return it;
     };
     for (const auto& l : project_->layouts) add(layouts, l->id, l->name, 4, QStyle::SP_FileDialogListView);
     for (const auto& n : project_->notes) add(notes, n->id, n->name, 5, QStyle::SP_FileIcon);
+    for (const auto& s : project_->scripts) add(scripts, s->id, s->name, 7, QStyle::SP_FileIcon);
     for (const auto& s : project_->presets)
         add(presetItems, s->id, s->name, 6, s->kind == "graph" ? QStyle::SP_DesktopIcon : QStyle::SP_FileDialogListView)
             ->setToolTip(0, s->kind == "graph" ? tx("Preset per i grafici") : tx("Preset per i layout"));
     layouts->setData(0, kKindRole, -4);
     notes->setData(0, kKindRole, -5);
     presetItems->setData(0, kKindRole, -6);
+    scripts->setData(0, kKindRole, -7);
     tree_->expandAll();
 }
 
@@ -889,6 +919,7 @@ void MainWindow::treeMenu(const QPoint& pos) {
     if (kind < 0) {
         if (kind == -4) m.addAction(tx("Nuovo layout…"), this, [this] { newLayout(); });
         else if (kind == -5) m.addAction(tx("Nuova nota di testo"), this, &MainWindow::newNote);
+        else if (kind == -7) m.addAction(tx("Nuovo script"), this, [this] { openScript(project_->addScript({}, script::example(0))->id); });
         else m.addAction(tx("Importa preset (.gsd)…"), this, [this] { presets::importFiles(project_, this); });
         m.exec(tree_->viewport()->mapToGlobal(pos));
         return;
@@ -903,6 +934,7 @@ void MainWindow::treeMenu(const QPoint& pos) {
             else if (kind == 2) openGraph(id);
             else if (kind == 3) openAnalysis(id);
             else if (kind == 4) openLayout(id);
+            else if (kind == 7) openScript(id);
             else openNote(id);
         });
     if (kind == 3 && project_->analysis(id) && project_->analysis(id)->kind != "chromtable")
@@ -930,6 +962,7 @@ void MainWindow::remove(int kind, quint64 id) {
     else if (kind == 3) project_->removeAnalysis(id);
     else if (kind == 4) project_->removeLayout(id);
     else if (kind == 5) project_->removeNote(id);
+    else if (kind == 7) project_->removeScript(id);
     else project_->removePreset(id);
 }
 
@@ -990,6 +1023,8 @@ bool MainWindow::save(bool as) {
 
 bool MainWindow::saveTo(const QString& path, QString* err) {
     if (!project_->save(path, err)) return false;
+    for (const auto& s : project_->scripts)
+        if (s->trusted) script::remember(s->text);  // opened again it is still the user's own
     updateTitle();
     addRecent(path);
     status(tx("Progetto salvato in ") + path);
@@ -1045,6 +1080,7 @@ void MainWindow::openWindows() {
     for (const auto& a : project_->analyses) openAnalysis(a->id);  // first: sheets and graphs stay in front
     for (const auto& s : project_->sheets) openSheet(s->id);
     for (const auto& n : project_->notes) openNote(n->id);
+    for (const auto& s : project_->scripts) openScript(s->id);
     for (const auto& g : project_->graphs) openGraph(g->id);
     for (const auto& l : project_->layouts) openLayout(l->id);
 }

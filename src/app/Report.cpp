@@ -299,6 +299,7 @@ QString write(MainWindow& mw, QString* where) {
     }
     for (const auto& s : p.presets) out << "preset " << s->kind << " \"" << s->name << "\" id " << s->id << "\n";
     for (const auto& n : p.notes) out << "note \"" << n->name << "\" id " << n->id << ", " << n->text.size() << " characters\n";
+    for (const auto& s : p.scripts) out << "script \"" << s->name << "\" id " << s->id << ", " << s->text.size() << " characters\n";
 
     out << "\n== Analyses ==\n";
     for (const auto& a : p.analyses)

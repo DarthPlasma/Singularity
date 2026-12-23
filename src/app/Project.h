@@ -37,6 +37,13 @@ struct NoteSpec {
     QString name, text;
 };
 
+// A Python script, see Script.h.
+struct ScriptSpec {
+    quint64 id = 0;
+    QString name, text;
+    bool trusted = false;  // written here, or run already: not saved, a file that arrives has to be asked about
+};
+
 // Calibration lines of a method, used by the chromatographies of the project.
 struct CalibrationSpec {
     quint64 id = 0;
@@ -58,6 +65,7 @@ public:
     std::vector<std::shared_ptr<LayoutSpec>> layouts;
     std::vector<std::shared_ptr<PresetSpec>> presets;
     std::vector<std::shared_ptr<NoteSpec>> notes;
+    std::vector<std::shared_ptr<ScriptSpec>> scripts;
     QString filePath;
     QJsonObject reportChoices;  // of the report in PDF, see PdfReport.h
 
@@ -80,12 +88,15 @@ public:
     LayoutSpec* layout(quint64 id) const;
     PresetSpec* preset(quint64 id) const;
     NoteSpec* note(quint64 id) const;
+    ScriptSpec* script(quint64 id) const;
     LayoutSpec* addLayout();
     PresetSpec* addPreset(const QString& kind, const QString& name, const QJsonObject& data);
     NoteSpec* addNote();
+    ScriptSpec* addScript(const QString& name = {}, const QString& text = {});
     void removeLayout(quint64 id);
     void removePreset(quint64 id);
     void removeNote(quint64 id);
+    void removeScript(quint64 id);
     QVector<QRectF> layoutPlaces(const LayoutSpec& l) const;  // of its graphs, on the page
     void placeAll(LayoutSpec& l) const;                       // free ones still without a place get theirs
     void removeSheet(quint64 id);

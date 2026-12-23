@@ -25,6 +25,7 @@ Analisi, calcolo e grafici per dati di laboratorio, in fogli a colonne che conos
 - **Strumenti:** calcolatrice scientifica con unità, tavola periodica e masse molari da formula.
 - **Aspetto:** tema chiaro, scuro o come il sistema, con i grafici scuri a scelta.
 - **Claude nel progetto (MCP):** Claude può leggere e modificare il progetto aperto, con tre livelli di consenso. È spento finché non lo attivi.
+- **Script Python:** una finestra con editor per automatizzare importazioni, calcoli, fit e grafici sul progetto aperto, con il modulo `singularity`. Usa il Python 3.8 o successivo installato sul computer, con o senza numpy.
 
 L'interfaccia è in italiano, inglese, francese, tedesco, spagnolo e polacco.
 
@@ -75,4 +76,4 @@ La struttura del codice è descritta in [docs/ARCHITECTURE.md](docs/ARCHITECTURE
 
 ## In English
 
-Singularity is a column-based program for analysing and plotting lab data, with units of measurement carried through every calculation. It includes impedance fitting, voltammetry, battery cycling, Tafel, Butler-Volmer, Koutecký-Levich and Mott-Schottky analysis, chromatography, statistics and publication-ready graphs. The interface is available in English, French, German, Spanish, Polish and Italian (*Impostazioni → Lingua*); the manual is in Italian for now.
+Singularity is a column-based program for analysing and plotting lab data, with units of measurement carried through every calculation. It includes impedance fitting, voltammetry, battery cycling, Tafel, Butler-Volmer, Koutecký-Levich and Mott-Schottky analysis, chromatography, statistics, publication-ready graphs and Python scripting. The interface is available in English, French, German, Spanish, Polish and Italian (*Impostazioni → Lingua*); the manual is in Italian for now.

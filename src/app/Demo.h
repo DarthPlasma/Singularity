@@ -29,5 +29,7 @@ bool peaks(MainWindow& mw, const QString& dir);
 bool sheets(MainWindow& mw, const QString& dir);
 // The report in PDF, from the example projects (--demo-report <dir> <examples>).
 bool pdfReport(MainWindow& mw, const QString& dir, const QString& examples);
+// Python scripts, with the Python of this computer (--demo-scripts <dir>).
+bool scripts(MainWindow& mw, const QString& dir);
 
 }

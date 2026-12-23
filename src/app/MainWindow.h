@@ -18,6 +18,7 @@ class WorksheetWindow;
 class GraphWindow;
 class LayoutWindow;
 class NoteWindow;
+class ScriptWindow;
 class Calculator;
 class PeriodicTable;
 
@@ -44,6 +45,8 @@ public:
     GraphWindow* openGraph(quint64 id);
     LayoutWindow* openLayout(quint64 id);
     NoteWindow* openNote(quint64 id);
+    ScriptWindow* openScript(quint64 id);
+    ScriptWindow* activeScriptWindow() const;
     // A new layout, with a graph if one is given, and its dialog.
     void newLayout(quint64 graph = 0, bool ask = true);
     void newNote();

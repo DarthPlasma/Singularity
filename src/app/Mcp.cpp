@@ -339,6 +339,7 @@ void Server::next() {
         return QTimer::singleShot(0, this, &Server::next);
     }
     // a box of the program holds what a tool could take away
+    if (busy()) return retry_.start(100);  // a script is using one
     if (QApplication::activeModalWidget() || QApplication::activePopupWidget()) {
         if (QDateTime::currentMSecsSinceEpoch() - r.since > 60000) {
             queue_.dequeue();

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The manual as a PDF: manuale.md (a small Markdown: # chapters, ## sections,
-paragraphs, - lists, | tables, > notes, **bold**, *italic*, `code`,
+paragraphs, - lists, | tables, > notes, ``` code, **bold**, *italic*, `code`,
 ![caption](figure)) with the pictures figure.sh made in raw/, made into
 manuale.html and printed by Chrome, without a window, to
 docs/Manuale-Singularity.pdf. {{functions}} and {{constants}} are the lists of
@@ -79,8 +79,18 @@ def convert(lines):
             out.append("</table>")
         para, items, rows = [], [], []
 
+    code = None
     for raw in lines:
         line = raw.rstrip("\n")
+        if line.startswith("```"):
+            flush()
+            if code is not None:
+                out.append("<pre>" + html.escape("\n".join(code), quote=False) + "</pre>")
+            code = [] if code is None else None
+            continue
+        if code is not None:
+            code.append(line)
+            continue
         if not line.strip():
             flush()
             continue
@@ -139,7 +149,7 @@ def convert(lines):
 FULL = (0, 0, 1, 0.78)
 FIGURES = {
     "finestra-report": ("report-finestra",), "pagina-report": ("report-pagina-1",),
-    "versione": ("versione",),
+    "versione": ("versione",), "script": ("script", FULL),
     "finestra-serie": ("m-serie-fit-finestra",), "serie-fit": ("m-serie-fit",), "serie-tabella": ("m-serie-tabella",), "serie-tafel": ("m-serie-tafel",),
     "foglio-filtrato": ("filtrato",),
     "unisci-fogli": ("unisci",),
@@ -211,6 +221,7 @@ li { margin: 1mm 0; }
 ol li.sub { list-style-type: disc; }
 li.sub { margin-left: 6mm; list-style: circle; }
 code { font: 9.5pt Menlo, monospace; background: #eef1f6; padding: 0 1mm; border-radius: 1mm; }
+pre { font: 9pt Menlo, monospace; background: #eef1f6; padding: 2.5mm 3mm; border-radius: 1mm; white-space: pre-wrap; break-inside: avoid; }
 table { border-collapse: collapse; width: 100%; margin: 3mm 0; font-size: 9.5pt; }
 tr { page-break-inside: avoid; }
 thead { display: table-header-group; }

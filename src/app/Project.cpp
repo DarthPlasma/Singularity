@@ -248,10 +248,12 @@ QString Project::uniqueName(const QString& base) const {
             if (s->name == n) return true;
         for (const auto& s : notes)
             if (s->name == n) return true;
+        for (const auto& s : scripts)
+            if (s->name == n) return true;
         return false;
     };
     // the generic names numbered from 1 (Foglio1 / Sheet1), in the chosen language
-    bool generic = base == "Foglio" || base == "Grafico" || base == "Layout" || base == "Nota";
+    bool generic = base == "Foglio" || base == "Grafico" || base == "Layout" || base == "Nota" || base == "Script";
     QString b = generic ? tx(base.toUtf8().constData()) : base;
     if (!generic && !used(b)) return b;
     for (int k = generic ? 1 : 2;; ++k) {
@@ -313,6 +315,7 @@ void eraseById(std::vector<std::shared_ptr<T>>& v, quint64 id) {
 LayoutSpec* Project::layout(quint64 id) const { return findById(layouts, id); }
 PresetSpec* Project::preset(quint64 id) const { return findById(presets, id); }
 NoteSpec* Project::note(quint64 id) const { return findById(notes, id); }
+ScriptSpec* Project::script(quint64 id) const { return findById(scripts, id); }
 
 LayoutSpec* Project::addLayout() {
     auto l = std::make_shared<LayoutSpec>();
@@ -344,6 +347,24 @@ NoteSpec* Project::addNote() {
     setModified();
     emit structureChanged();
     return n.get();
+}
+
+ScriptSpec* Project::addScript(const QString& name, const QString& text) {
+    auto s = std::make_shared<ScriptSpec>();
+    s->id = sing::newObjectId();
+    s->name = uniqueName(name.isEmpty() ? "Script" : name);
+    s->text = text;
+    s->trusted = true;
+    scripts.push_back(s);
+    setModified();
+    emit structureChanged();
+    return s.get();
+}
+
+void Project::removeScript(quint64 id) {
+    eraseById(scripts, id);
+    setModified();
+    emit structureChanged();
 }
 
 void Project::removeLayout(quint64 id) {
@@ -411,12 +432,15 @@ bool Project::rename(quint64 id, const QString& name) {
         if (s->name == n && s->id != id) return false;
     for (const auto& s : notes)
         if (s->name == n && s->id != id) return false;
+    for (const auto& s : scripts)
+        if (s->name == n && s->id != id) return false;
     if (Worksheet* w = sheet(id)) w->name = ss(n);
     else if (GraphSpec* g = graph(id)) g->name = n;
     else if (AnalysisSpec* a = analysis(id)) a->name = n;
     else if (LayoutSpec* l = layout(id)) l->name = n;
     else if (PresetSpec* s = preset(id)) s->name = n;
     else if (NoteSpec* t = note(id)) t->name = n;
+    else if (ScriptSpec* c = script(id)) c->name = n;
     else return false;
     setModified();
     emit structureChanged();
@@ -972,6 +996,9 @@ bool Project::writeTo(const QString& path, QString* err) const {
     for (const auto& s : presets) pr.append(QJsonObject{{"id", QString::number(s->id)}, {"kind", s->kind}, {"name", s->name}, {"data", s->data}});
     for (const auto& n : notes) no.append(QJsonObject{{"id", QString::number(n->id)}, {"name", n->name}, {"text", n->text}});
     QJsonObject root{{"layouts", la}, {"presets", pr}, {"notes", no}, {"constants", sheetJson(*constants_)}, {"format", "singularity"}, {"version", 1}, {"sheets", sh}, {"graphs", gr}, {"analyses", an}, {"calibrations", cal}};
+    QJsonArray sc;
+    for (const auto& s : scripts) sc.append(QJsonObject{{"id", QString::number(s->id)}, {"name", s->name}, {"text", s->text}});
+    if (!sc.isEmpty()) root["scripts"] = sc;
     if (!reportChoices.isEmpty()) root["report"] = reportChoices;
     // the file of before stays whole until the new one is complete
     QSaveFile f(path);
@@ -1056,6 +1083,15 @@ bool Project::load(const QString& path, QString* err) {
         sing::reserveObjectId(n->id);
         notes.push_back(n);
     }
+    for (const auto& v : root["scripts"].toArray()) {
+        const QJsonObject o = v.toObject();
+        auto s = std::make_shared<ScriptSpec>();
+        s->id = o["id"].toString().toULongLong();
+        s->name = o["name"].toString();
+        s->text = o["text"].toString();
+        sing::reserveObjectId(s->id);
+        scripts.push_back(s);
+    }
     filePath = path;
     setModified(false);
     emit structureChanged();
@@ -1071,6 +1107,7 @@ void Project::clear() {
     layouts.clear();
     presets.clear();
     notes.clear();
+    scripts.clear();
     reportChoices = {};
     newConstants();
     undo_.clear();

@@ -44,6 +44,7 @@ struct Reply {
 };
 // Executes a tool on the project of the window.
 Reply run(MainWindow& mw, const QString& name, const QJsonObject& args);
+bool busy();  // one is being executed: for the assistant or for a script
 
 int bridge(int argc, char** argv);  // the process started by the client
 QString socketName();

@@ -988,6 +988,58 @@ Il livello iniziale è l'ultimo. La richiesta mostra che cosa sta per succedere 
 
 > Quello che Claude legge dal progetto viene inviato al servizio di Claude, come il testo che gli scrivi.
 
+# Script Python
+
+Uno **script** fa in un colpo solo un lavoro lungo o ripetitivo: importare venti file, fare lo stesso fit su tutti, preparare i grafici. Si scrive in Python, in una finestra di Singularity, e lavora sul progetto aperto.
+
+![Uno script che crea un foglio, fa un fit e disegna il grafico.](script)
+
+## Prima di cominciare
+
+Serve **Python 3.8 o successivo**, installato sul computer: Singularity non lo contiene. Si scarica da `python.org`. Il programma lo trova da solo e, se ce n'è più di uno, preferisce quello con numpy. *Script → Python da usare…* mostra la scelta e permette di cambiarla, anche con quello di un ambiente virtuale.
+
+Numpy, scipy, pandas e matplotlib non sono obbligatori, ma se ci sono puoi usarli negli script.
+
+## Scrivere ed eseguire
+
+- *Script → Nuovo script* apre una finestra: sopra il codice, sotto ciò che lo script stampa con `print`.
+- **Esegui** lo avvia (anche con Ctrl+R; su Mac Cmd+R). **Interrompi** lo ferma: ciò che ha già fatto resta nel progetto.
+- Se c'è un errore, la riga sbagliata si colora di rosso.
+- *Script → Esempi* ha tre script pronti da modificare: dati, fit e grafico; riassunto di tutti i fogli; tutti i file di una cartella.
+- Gli script si salvano nel progetto. *Apri un file .py…* e *Salva come file .py…* li scambiano con gli altri programmi.
+
+## Il modulo singularity
+
+```
+import singularity as sg
+
+s = sg.sheet("Scarica")
+s["Potenza [mW]"] = [i * v for i, v in zip(s["Corrente"], s["Tensione"])]
+g = sg.plot(s, "Potenza", style="line")
+g.save("potenza.pdf")
+```
+
+| Comando | Che cosa fa |
+|---|---|
+| `sg.sheet("nome")`, `sg.sheets()` | un foglio, tutti i fogli |
+| `s["A"]` | legge una colonna, con il nome breve o lungo |
+| `s["Potenza [mW]"] = valori` | scrive una colonna, con la sua unità |
+| `s.formula("Q [mAh]", "A*B")` | mette una formula, che si ricalcola da sola |
+| `sg.new_sheet("nome", {"t [s]": t})` | crea un foglio |
+| `sg.import_file("dati.csv")` | importa un file di testo o Excel |
+| `sg.plot(s, "B")`, `g.add`, `g.set`, `g.save` | crea, completa ed esporta un grafico |
+| `sg.fit(s, "B", "a*exp(-x/t)", a=1, t=10)` | fa un fit: `f["a"]`, `f.errors["a"]`, `f.r2` |
+| `sg.constants()`, `sg.note()`, `sg.log()` | costanti, note, riquadro Risultati |
+| `sg.call("strumento", …)` | tutte le altre analisi |
+
+L'elenco completo è in *Script → Il modulo singularity*. I file senza cartella si cercano in quella del progetto.
+
+> Leggendo una colonna arrivano solo i numeri, nell'unità della colonna: `mA × V` calcolato in Python non diventa `mW` da solo. Le unità le segue Singularity, con `s.formula`.
+
+## Script ricevuti da altri
+
+Uno script può leggere, cambiare e cancellare i file del computer. Per questo non parte mai da solo quando apri un progetto e, se non l'hai scritto tu, la prima volta Singularity chiede conferma. Eseguilo solo se sai che cosa fa.
+
 # Progetti di esempio
 
 Nella cartella `examples` della pagina GitHub ci sono otto progetti pronti. I dati sono **simulati**: la nota «Leggimi» di ognuno riporta i valori veri, così puoi controllare che cosa trovano le analisi.

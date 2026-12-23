@@ -15,6 +15,7 @@
 #include "app/Theme.h"
 #include "app/MainWindow.h"
 #include "app/Mcp.h"
+#include "app/Script.h"
 #include "app/Updates.h"
 
 namespace {
@@ -81,6 +82,7 @@ int main(int argc, char** argv) {
     if (int at = args.indexOf("--demo-sheets"); at > 0 && at + 1 < args.size()) return demo::sheets(w, args[at + 1]) ? 0 : 1;
     if (int at = args.indexOf("--demo-peaks"); at > 0 && at + 1 < args.size()) return demo::peaks(w, args[at + 1]) ? 0 : 1;
     if (int at = args.indexOf("--demo-report"); at > 0 && at + 2 < args.size()) return demo::pdfReport(w, args[at + 1], args[at + 2]) ? 0 : 1;
+    if (int at = args.indexOf("--demo-scripts"); at > 0 && at + 1 < args.size()) return demo::scripts(w, args[at + 1]) ? 0 : 1;
     int demoAt = args.indexOf("--demo-shots");
     if (demoAt > 0 && demoAt + 1 < args.size()) {
         demo::run(w, args[demoAt + 1], demoAt + 2 < args.size() ? args[demoAt + 2] : QString());
@@ -91,6 +93,7 @@ int main(int argc, char** argv) {
     if (args.contains("--check-updates")) return w.updates()->probe();
     w.startSession(Recovery::defaultFolder(), "recentProjects");
     w.mcp()->restore();
+    script::setRemember(true);
     for (int i = 1; i < args.size(); ++i) w.openFile(args[i]);
     QTimer::singleShot(0, &w, &MainWindow::offerRecovery);
     QTimer::singleShot(3000, w.updates(), &Updates::atStart);
