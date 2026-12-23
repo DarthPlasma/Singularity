@@ -1,4 +1,5 @@
 #include "app/Lang.h"
+#include "app/Theme.h"
 #include "app/Settings.h"
 #include "app/PlotDialogs.h"
 #include "app/PlotWidget.h"
@@ -208,7 +209,7 @@ void drawSymbol(QPainter& p, SymbolShape s, QPointF c, double size) {
     if (s >= SymbolShape::OpenCircle) {
         p.save();
         p.setPen(QPen(p.pen().color(), 1.3));
-        p.setBrush(Qt::white);
+        p.setBrush(theme::page(Qt::white));
         drawSymbol(p, static_cast<SymbolShape>(static_cast<int>(s) - static_cast<int>(SymbolShape::OpenCircle)), c, size);
         p.restore();
         return;
@@ -414,44 +415,45 @@ QVector<PlotWidget::Pick> PlotWidget::pointsIn(int li, QRectF r, bool masked) co
 }
 
 void PlotWidget::paintEvent(QPaintEvent*) {
+    const theme::Screen screen;
     QPainter p(this);
     render(p, rect());
-    if (hoverPart_ != None) p.fillRect(axisRect(hoverLayer_, static_cast<Part>(hoverPart_)), QColor(31, 119, 180, 28));
+    if (hoverPart_ != None) p.fillRect(axisRect(hoverLayer_, static_cast<Part>(hoverPart_)), theme::page(QColor(31, 119, 180, 28)));
     if (drag_ == Drag::Mask) {
-        p.setPen(QPen(QColor(120, 120, 120), 1, Qt::DashLine));
-        p.setBrush(QColor(120, 120, 120, 40));
+        p.setPen(QPen(theme::page(QColor(120, 120, 120)), 1, Qt::DashLine));
+        p.setBrush(theme::page(QColor(120, 120, 120, 40)));
         p.drawRect(QRectF(dragStart_, dragNow_).normalized());
     }
     if (drag_ == Drag::Zoom) {
-        p.setPen(QPen(QColor(31, 119, 180), 1, Qt::DashLine));
-        p.setBrush(QColor(31, 119, 180, 30));
+        p.setPen(QPen(theme::page(QColor(31, 119, 180)), 1, Qt::DashLine));
+        p.setBrush(theme::page(QColor(31, 119, 180, 30)));
         p.drawRect(QRectF(dragStart_, dragNow_).normalized());
     }
     if (const CursorGeo c = cursorGeo(cursorLayer_, cursor_); c.shown) {
-        p.setPen(QPen(QColor(40, 40, 40), 1, Qt::DashLine));
+        p.setPen(QPen(theme::page(QColor(40, 40, 40)), 1, Qt::DashLine));
         p.setBrush(Qt::NoBrush);
         p.drawRect(c.label.adjusted(-3, -3, 3, 3));
     }
     if (const AnnotationGeo a = annotationGeo(noteLayer_, note_); a.shown) {
-        p.setPen(QPen(QColor(40, 40, 40), 1, Qt::DashLine));
+        p.setPen(QPen(theme::page(QColor(40, 40, 40)), 1, Qt::DashLine));
         p.setBrush(Qt::NoBrush);
         if (!a.text.isEmpty()) p.drawRect(a.text.adjusted(-2, -2, 2, 2));
-        p.setPen(QPen(QColor(31, 119, 180), 1));
-        p.setBrush(Qt::white);
+        p.setPen(QPen(theme::page(QColor(31, 119, 180)), 1));
+        p.setBrush(theme::page(Qt::white));
         if (a.arrow) p.drawEllipse(a.tip, 4, 4);
         if (a.arrow && a.text.isEmpty()) p.drawEllipse(a.at, 4, 4);
     }
     if (const QRectF r = insetRect(insetLayer_, inset_); !r.isEmpty()) {
-        p.setPen(QPen(QColor(40, 40, 40), 1, Qt::DashLine));
+        p.setPen(QPen(theme::page(QColor(40, 40, 40)), 1, Qt::DashLine));
         p.setBrush(Qt::NoBrush);
         p.drawRect(r);
-        p.setPen(QPen(QColor(31, 119, 180), 1));
-        p.setBrush(Qt::white);
+        p.setPen(QPen(theme::page(QColor(31, 119, 180)), 1));
+        p.setBrush(theme::page(Qt::white));
         p.drawRect(QRectF(r.right() - 7, r.bottom() - 7, 7, 7));
     }
     if (!hint_.isEmpty()) {
         p.setFont(pxFont(12));
-        p.setPen(QColor(90, 90, 90));
+        p.setPen(theme::page(QColor(90, 90, 90)));
         p.drawText(rect().adjusted(8, 4, -8, -4), Qt::AlignBottom | Qt::AlignLeft, hint_);
     }
 }
@@ -460,7 +462,7 @@ void PlotWidget::render(QPainter& p, const QRectF& target) {
     p.save();
     p.setRenderHint(QPainter::Antialiasing, true);
     p.setRenderHint(QPainter::TextAntialiasing, true);
-    if (!clear_) p.fillRect(target, Qt::white);
+    if (!clear_) p.fillRect(target, theme::page(Qt::white));
     bool screen = p.device() == this;
     QVector<Geo> geo;
     if (graph_) {
@@ -841,7 +843,7 @@ void PlotWidget::renderLayer(QPainter& p, const QRectF& page, LayerSpec& L, Geo&
 
     // ---- grid
     if (L.grid) {
-        p.setPen(QPen(QColor(225, 225, 225), 1));
+        p.setPen(QPen(theme::page(QColor(225, 225, 225)), 1));
         for (const Tick& t : xt)
             if (t.major) { double x = g.x.toPix(t.v); p.drawLine(QPointF(x, plot.top()), QPointF(x, plot.bottom())); }
         for (const Tick& t : yt)
@@ -918,15 +920,15 @@ void PlotWidget::renderLayer(QPainter& p, const QRectF& page, LayerSpec& L, Geo&
             if (!isFiniteValue(dx)) dx = plot.width() / 10;
             double w = dx * 0.9;
             double y0 = ya.log ? plot.bottom() : ya.toPix(0.0);
-            p.setPen(QPen(sp.color.darker(130), 1));
-            QColor fill = sp.color;
+            p.setPen(QPen(theme::page(sp.color).darker(130), 1));
+            QColor fill = theme::page(sp.color);
             fill.setAlpha(170);
             p.setBrush(fill);
             for (const QPointF& q : v)
                 if (isFiniteValue(q.x()) && isFiniteValue(q.y())) p.drawRect(QRectF(q.x() - w / 2, std::min(q.y(), y0), w, std::fabs(y0 - q.y())));
         }
         if (hasLine(sp.style) && sp.pen != Qt::NoPen) {
-            p.setPen(QPen(sp.color, sp.width, sp.pen, Qt::RoundCap, Qt::RoundJoin));
+            p.setPen(QPen(theme::page(sp.color), sp.width, sp.pen, Qt::RoundCap, Qt::RoundJoin));
             p.setBrush(Qt::NoBrush);
             QPolygonF seg;
             for (const QPointF& q : v) {
@@ -940,7 +942,7 @@ void PlotWidget::renderLayer(QPainter& p, const QRectF& page, LayerSpec& L, Geo&
         }
         // error bars
         if (!s.d.err.isEmpty()) {
-            p.setPen(QPen(sp.style == SeriesStyle::Columns ? QColor(40, 40, 40) : sp.color, 1));  // seen on the bars too
+            p.setPen(QPen(sp.style == SeriesStyle::Columns ? theme::page(QColor(40, 40, 40)) : theme::page(sp.color), 1));  // seen on the bars too
             for (int i = 0; i < v.size() && i < s.d.err.size(); ++i) {
                 double e = s.d.err[i];
                 if (!isFiniteValue(e) || !isFiniteValue(v[i].x())) continue;
@@ -953,7 +955,7 @@ void PlotWidget::renderLayer(QPainter& p, const QRectF& page, LayerSpec& L, Geo&
             }
         }
         if (!s.d.errX.isEmpty()) {
-            p.setPen(QPen(sp.style == SeriesStyle::Columns ? QColor(40, 40, 40) : sp.color, 1));
+            p.setPen(QPen(sp.style == SeriesStyle::Columns ? theme::page(QColor(40, 40, 40)) : theme::page(sp.color), 1));
             for (int i = 0; i < v.size() && i < s.d.errX.size(); ++i) {
                 const double e = s.d.errX[i];
                 if (!isFiniteValue(e) || !isFiniteValue(v[i].x()) || !isFiniteValue(v[i].y())) continue;
@@ -965,8 +967,8 @@ void PlotWidget::renderLayer(QPainter& p, const QRectF& page, LayerSpec& L, Geo&
             }
         }
         if (hasSymbol(sp.style)) {
-            p.setPen(QPen(sp.color.darker(120), 1));
-            p.setBrush(sp.color);
+            p.setPen(QPen(theme::page(sp.color).darker(120), 1));
+            p.setBrush(theme::page(sp.color));
             for (int i : symbolPoints(v, sp, plot.width())) {
                 if (!s.d.z.isEmpty()) {
                     if (i >= s.d.z.size() || !paint.has(s.d.z[i])) continue;
@@ -980,7 +982,7 @@ void PlotWidget::renderLayer(QPainter& p, const QRectF& page, LayerSpec& L, Geo&
     }
     // the points left out: on the screen only, never in a picture
     if (screen) {
-        p.setPen(QPen(QColor(165, 165, 165), 1.2));
+        p.setPen(QPen(theme::page(QColor(165, 165, 165)), 1.2));
         p.setBrush(Qt::NoBrush);
         for (const S& s : ser) {
             const Axis& ya = s.spec->y2 ? g.y2 : g.y;
@@ -995,11 +997,11 @@ void PlotWidget::renderLayer(QPainter& p, const QRectF& page, LayerSpec& L, Geo&
     // ---- frame, ticks, labels
     const bool brokenY2 = g.hasY2 && g.y2.broken();
     // nothing in the gap of a broken axis
-    if (g.x.broken()) p.fillRect(QRectF(QPointF(g.x.toPix(g.x.breakFrom), plot.top() - 1), QPointF(g.x.toPix(g.x.breakTo), plot.bottom() + 1)).normalized(), Qt::white);
+    if (g.x.broken()) p.fillRect(QRectF(QPointF(g.x.toPix(g.x.breakFrom), plot.top() - 1), QPointF(g.x.toPix(g.x.breakTo), plot.bottom() + 1)).normalized(), theme::page(Qt::white));
     for (const Axis* a : {&g.y, &g.y2})
         if (a == &g.y ? a->broken() : brokenY2)
-            p.fillRect(QRectF(QPointF(plot.left() - 1, a->toPix(a->breakFrom)), QPointF(plot.right() + 1, a->toPix(a->breakTo))).normalized(), Qt::white);
-    p.setPen(QPen(Qt::black, 1.2));
+            p.fillRect(QRectF(QPointF(plot.left() - 1, a->toPix(a->breakFrom)), QPointF(plot.right() + 1, a->toPix(a->breakTo))).normalized(), theme::page(Qt::white));
+    p.setPen(QPen(theme::page(Qt::black), 1.2));
     p.setBrush(Qt::NoBrush);
     if (!g.x.broken() && !g.y.broken() && !brokenY2) p.drawRect(plot);
     else {
@@ -1020,7 +1022,7 @@ void PlotWidget::renderLayer(QPainter& p, const QRectF& page, LayerSpec& L, Geo&
         side(plot.topLeft(), plot.bottomLeft(), g.y);
         side(plot.topRight(), plot.bottomRight(), g.hasY2 ? g.y2 : g.y);
     }
-    p.setPen(QPen(Qt::black, 1));
+    p.setPen(QPen(theme::page(Qt::black), 1));
     // A step asked by hand may be too short for the numbers: one every 2, 5, 10...
     // of them is written then, and ticks that would touch are left out.
     auto thin = [](QVector<Tick>& ticks, const Axis& a, auto room) {
@@ -1109,7 +1111,7 @@ void PlotWidget::renderLayer(QPainter& p, const QRectF& page, LayerSpec& L, Geo&
         QImage strip(1, 256, QImage::Format_RGB32);
         for (int k = 0; k < 256; ++k) strip.setPixel(0, k, paint.table[(255 - k) * (static_cast<int>(paint.table.size()) - 1) / 255]);
         p.drawImage(r, strip);
-        p.setPen(QPen(Qt::black, 1));
+        p.setPen(QPen(theme::page(Qt::black), 1));
         p.setBrush(Qt::NoBrush);
         p.drawRect(r);
         scale.a = r.bottom(), scale.b = r.top();
@@ -1156,8 +1158,8 @@ void PlotWidget::renderLayer(QPainter& p, const QRectF& page, LayerSpec& L, Geo&
         if (h > 0.9 * plot.height()) w *= 0.9 * plot.height() / h, h = 0.9 * plot.height();
         const QRectF box(plot.left() + L.circuitAt.x() * (plot.width() - w), plot.top() + L.circuitAt.y() * (plot.height() - h), w, h);
         if (L.circuitFrame) {
-            p.setPen(QPen(QColor(160, 160, 160), 0.8));
-            p.setBrush(QColor(255, 255, 255, 225));
+            p.setPen(QPen(theme::page(QColor(160, 160, 160)), 0.8));
+            p.setBrush(theme::page(QColor(255, 255, 255, 225)));
             p.drawRect(box);
         }
         drawCircuit(p, L.circuit, box, L.x.numbers.family);
@@ -1193,19 +1195,19 @@ void PlotWidget::renderLayer(QPainter& p, const QRectF& page, LayerSpec& L, Geo&
         only(sub.y, i.y0, i.y1, numberPt);
         if (g.hasY2) only(sub.y2, g.y2.fromPix(std::max(a.y(), b.y())), g.y2.fromPix(std::min(a.y(), b.y())), numberPt);
         Geo in;
-        p.fillRect(box & plot.adjusted(1, 1, -1, -1), Qt::white);
+        p.fillRect(box & plot.adjusted(1, 1, -1, -1), theme::page(Qt::white));
         renderLayer(p, box, sub, in, false, &i);
         out.plot = in.plot, out.x = in.x, out.y = in.y;
         g.insets.append(out);
         if (!i.region || part.width() <= 0 || part.height() <= 0) continue;
-        p.setPen(QPen(QColor(90, 90, 90), 0.8));
+        p.setPen(QPen(theme::page(QColor(90, 90, 90)), 0.8));
         p.setBrush(Qt::NoBrush);
         p.drawRect(part);
         if (!i.links || part.intersects(in.plot)) continue;
         // from corner to the same corner, those that do not cross the two
         const QPointF from[] = {part.topLeft(), part.topRight(), part.bottomRight(), part.bottomLeft()};
         const QPointF to[] = {in.plot.topLeft(), in.plot.topRight(), in.plot.bottomRight(), in.plot.bottomLeft()};
-        p.setPen(QPen(QColor(90, 90, 90), 0.6, Qt::DashLine));
+        p.setPen(QPen(theme::page(QColor(90, 90, 90)), 0.6, Qt::DashLine));
         for (int k = 0; k < 4; ++k) {
             bool free = true;
             for (int t = 1; t < 60; ++t) {
@@ -1232,8 +1234,8 @@ void PlotWidget::renderLayer(QPainter& p, const QRectF& page, LayerSpec& L, Geo&
             if (L.legendAt)
                 box.moveTopLeft({plot.left() + L.legendAt->x() * std::max(0.0, plot.width() - box.width()),
                                  plot.top() + L.legendAt->y() * std::max(0.0, plot.height() - box.height())});
-            p.setPen(QPen(QColor(160, 160, 160), 0.8));
-            p.setBrush(QColor(255, 255, 255, 225));
+            p.setPen(QPen(theme::page(QColor(160, 160, 160)), 0.8));
+            p.setBrush(theme::page(QColor(255, 255, 255, 225)));
             p.drawRect(box);
             g.legend = box;
             for (int k = 0; k < items.size(); ++k) {
@@ -1241,9 +1243,9 @@ void PlotWidget::renderLayer(QPainter& p, const QRectF& page, LayerSpec& L, Geo&
                 double cy = box.top() + 4 + rowH * k + rowH / 2;
                 QPointF a(box.left() + 6, cy), b(box.left() + 6 + sample - 4, cy);
                 if (sp.style == SeriesStyle::Columns) {
-                    QColor fill = sp.color;
+                    QColor fill = theme::page(sp.color);
                     fill.setAlpha(170);
-                    p.setPen(QPen(sp.color.darker(130), 1));
+                    p.setPen(QPen(theme::page(sp.color).darker(130), 1));
                     p.setBrush(fill);
                     p.drawRect(QRectF(a.x() + 4, cy - 5, sample - 12, 10));
                 } else {
@@ -1253,16 +1255,16 @@ void PlotWidget::renderLayer(QPainter& p, const QRectF& page, LayerSpec& L, Geo&
                         p.drawRect(QRectF(a.x() + 4, cy - 5, sample - 12, 10));
                     }
                     if (hasLine(sp.style) && sp.pen != Qt::NoPen) {
-                        p.setPen(QPen(sp.color, sp.width, sp.pen));
+                        p.setPen(QPen(theme::page(sp.color), sp.width, sp.pen));
                         p.drawLine(a, b);
                     }
                     if (hasSymbol(sp.style)) {
-                        p.setPen(QPen(sp.color.darker(120), 1));
-                        p.setBrush(sp.color);
+                        p.setPen(QPen(theme::page(sp.color).darker(120), 1));
+                        p.setBrush(theme::page(sp.color));
                         drawSymbol(p, sp.symbol, (a + b) / 2, sp.symbolSize);
                     }
                 }
-                p.setPen(Qt::black);
+                p.setPen(theme::page(Qt::black));
                 legendF.drawRich(p, QPointF(box.left() + 6 + sample, cy + legendF.ascent() / 2 - 1), items[k]->d.name);
             }
         }
@@ -1319,21 +1321,21 @@ void PlotWidget::renderAnnotations(QPainter& p, const LayerSpec& L, Geo& g) {
                 const QPointF u = (out.tip - from) / left, side(-u.y(), u.x());
                 const double head = std::min(5 + 2.5 * a.width, left * (a.arrow == AnnotationSpec::Both ? 0.45 : 0.9));
                 const bool atTip = a.arrow != AnnotationSpec::Line, atStart = a.arrow == AnnotationSpec::Both;
-                p.setPen(QPen(a.color, a.width, Qt::SolidLine, Qt::FlatCap));
+                p.setPen(QPen(theme::page(a.color), a.width, Qt::SolidLine, Qt::FlatCap));
                 p.drawLine(from + (atStart ? u * head * 0.8 : QPointF()), out.tip - (atTip ? u * head * 0.8 : QPointF()));
                 p.setPen(Qt::NoPen);
-                p.setBrush(a.color);
+                p.setBrush(theme::page(a.color));
                 if (atTip) p.drawPolygon(QPolygonF{out.tip, out.tip - u * head + side * head * 0.36, out.tip - u * head - side * head * 0.36});
                 if (atStart) p.drawPolygon(QPolygonF{from, from + u * head + side * head * 0.36, from + u * head - side * head * 0.36});
             }
         }
         if (!lines.isEmpty()) {
             if (a.frame) {
-                p.setPen(QPen(a.color, 0.8));
-                p.setBrush(Qt::white);
+                p.setPen(QPen(theme::page(a.color), 0.8));
+                p.setBrush(theme::page(Qt::white));
                 p.drawRect(out.text);
             }
-            p.setPen(a.color);
+            p.setPen(theme::page(a.color));
             for (int k = 0; k < lines.size(); ++k) face.drawCentered(p, out.at.x(), out.text.top() + 2 + k * face.height(), lines[k]);
         }
         g.annotations.append(out);
@@ -1810,13 +1812,13 @@ void PlotWidget::renderCursors(QPainter& p, const LayerSpec& L, const QVector<Dr
         const CursorGeo& c = g.cursors[k];
         if (!c.shown) continue;
         if (L.cursors[k].kind == CursorSpec::Free) {
-            p.setPen(QPen(QColor(130, 130, 130), 0.8, Qt::DashLine));
+            p.setPen(QPen(theme::page(QColor(130, 130, 130)), 0.8, Qt::DashLine));
             p.drawLine(QPointF(plot.left(), c.at.y()), QPointF(plot.right(), c.at.y()));
             p.drawLine(QPointF(c.at.x(), plot.top()), QPointF(c.at.x(), plot.bottom()));
-            p.setPen(QPen(Qt::black, 1.2));
+            p.setPen(QPen(theme::page(Qt::black), 1.2));
             drawSymbol(p, SymbolShape::Plus, c.at, 11);
         } else {
-            p.setPen(QPen(Qt::black, 1.2));
+            p.setPen(QPen(theme::page(Qt::black), 1.2));
             p.setBrush(Qt::NoBrush);
             p.drawEllipse(c.at, 4, 4);
         }
@@ -1860,11 +1862,11 @@ void PlotWidget::renderCursors(QPainter& p, const LayerSpec& L, const QVector<Dr
         busy.rect(best.adjusted(-3, -3, 3, 3));
         const QPointF to(std::clamp(c.at.x(), best.left(), best.right()), std::clamp(c.at.y(), best.top(), best.bottom()));
         const double away = std::hypot(to.x() - c.at.x(), to.y() - c.at.y());
-        p.setPen(QPen(QColor(110, 110, 110), 0.8));
+        p.setPen(QPen(theme::page(QColor(110, 110, 110)), 0.8));
         if (away > 6) p.drawLine(c.at + (to - c.at) * (5 / away), to);
-        p.setBrush(QColor(255, 255, 255, 235));
+        p.setBrush(theme::page(QColor(255, 255, 255, 235)));
         p.drawRect(best);
-        p.setPen(Qt::black);
+        p.setPen(theme::page(Qt::black));
         for (int i = 0; i < lines.size(); ++i) face.draw(p, {best.left() + 4, best.top() + 2 + row * i + face.ascent()}, lines[i]);
     }
 }

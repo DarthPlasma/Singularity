@@ -1,4 +1,5 @@
 #include "app/ChromTableWindow.h"
+#include "app/Theme.h"
 
 #include <QApplication>
 #include <QClipboard>
@@ -67,7 +68,7 @@ protected:
         o->text = implied;
         o->features |= QStyleOptionViewItem::HasDisplay;
         o->font.setItalic(true);
-        o->palette.setColor(QPalette::Text, QColor(130, 130, 130));
+        o->palette.setColor(QPalette::Text, theme::tint(QColor(130, 130, 130)));
     }
 
 private:
@@ -261,7 +262,7 @@ void ChromTableWindow::addRows(int n) {
             if (c >= Signal) it->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
             if (c >= kInputs) {
                 it->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
-                it->setBackground(QColor(246, 247, 249));
+                it->setBackground(theme::tint(QColor(246, 247, 249)));
             }
             table_->setItem(r, c, it);
         }
@@ -374,7 +375,7 @@ void ChromTableWindow::refresh() {
     quantities::internalField(form_, internalConc_, cal);
 
     // ---- what is written
-    const QColor wrong(198, 40, 40);
+    const QColor wrong = theme::tint(QColor(198, 40, 40));
     QString sample;
     std::vector<int> chosen;
     int unnamed = 0;
@@ -384,7 +385,7 @@ void ChromTableWindow::refresh() {
             QTableWidgetItem* it = table_->item(r, c);
             if (c < kInputs) any = any || !it->text().trimmed().isEmpty();
             else it->setText("");
-            if (c == Conc) it->setBackground(QColor(246, 247, 249));
+            if (c == Conc) it->setBackground(theme::tint(QColor(246, 247, 249)));
             it->setData(kImplied, {});
             it->setForeground(QBrush());
             it->setToolTip("");

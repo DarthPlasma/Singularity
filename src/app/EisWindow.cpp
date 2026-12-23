@@ -1,4 +1,5 @@
 #include "app/Lang.h"
+#include "app/Theme.h"
 #include "app/EisWindow.h"
 #include "app/ImpedanceGraph.h"
 
@@ -767,7 +768,7 @@ QJsonObject EisWindow::state() {
     o["simulated"] = simulated_;
     o["data"] = dataKey();
     o["kk"] = haveKK_;
-    o["result"] = result_->text();
+    o["result"] = theme::plain(result_->text());
     if (haveFit_) {
         QJsonArray se;
         for (double v : fit_.stderr_) se.append(std::isfinite(v) ? QJsonValue(v) : QJsonValue());

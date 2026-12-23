@@ -23,6 +23,7 @@ Analisi, calcolo e grafici per dati di laboratorio, in fogli a colonne che conos
 - **Statistica e fit:** test t, ANOVA a una e due vie con confronti a coppie, test non parametrici e di normalità, componenti principali (PCA), correlazione, istogrammi, regressioni e funzioni scritte da te, bande di confidenza, confronto tra modelli, lo stesso fit su più curve e fit globale.
 - **Segnali:** spettro di frequenza (FFT), filtri passa-basso, passa-alto e di banda senza ritardo, taglio dei 50 Hz di rete, Savitzky-Golay.
 - **Strumenti:** calcolatrice scientifica con unità, tavola periodica e masse molari da formula.
+- **Aspetto:** tema chiaro, scuro o come il sistema, con i grafici scuri a scelta.
 - **Claude nel progetto (MCP):** Claude può leggere e modificare il progetto aperto, con tre livelli di consenso. È spento finché non lo attivi.
 
 L'interfaccia è in italiano e in inglese.

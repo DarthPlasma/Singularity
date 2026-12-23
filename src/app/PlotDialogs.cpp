@@ -1,4 +1,5 @@
 #include "app/PlotDialogs.h"
+#include "app/Theme.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -461,6 +462,7 @@ QDialogButtonBox* buttonsOf(QDialog* d) {
     return bb;
 }
 void showColor(QPushButton* b, const QColor& c) {
+    theme::keepColours(b);
     b->setStyleSheet(QString("background:%1; color:%2").arg(c.name(), c.lightness() > 140 ? "black" : "white"));
 }
 double number(const QLineEdit* e, bool* ok) {

@@ -1,4 +1,5 @@
 #include "app/PeriodicTable.h"
+#include "app/Theme.h"
 
 #include <QFormLayout>
 #include <QHBoxLayout>
@@ -172,6 +173,7 @@ PeriodicTable::PeriodicTable(QWidget* parent) : QDialog(parent) {
     }
     auto* legend = new QLabel(kinds + "<br>" + states + tx("(simbolo, a 25 °C)"));
     legend->setWordWrap(true);
+    theme::keepColours(legend);
     legend->setMinimumHeight(QFontMetrics(font()).lineSpacing() * 3 + 6);
     legend->setAlignment(Qt::AlignTop | Qt::AlignLeft);
 

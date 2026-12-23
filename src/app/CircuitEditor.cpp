@@ -1,4 +1,5 @@
 #include "app/Lang.h"
+#include "app/Theme.h"
 #include "app/CircuitEditor.h"
 
 #include <QComboBox>
@@ -124,7 +125,7 @@ void place(QPainter& p, Node* n, double x, double y, const QFont& base, bool sub
     Size s = measure(*n);
     n->rect = QRectF(x, y, s.w, s.h);
     if (nodes) nodes->push_back(n);
-    QPen pen(QColor(30, 30, 30), 1.6);
+    QPen pen(theme::page(QColor(30, 30, 30)), 1.6);
     p.setPen(pen);
     if (n->kind == Node::El) {
         symbol(p, prefixOf(n->name), x, y + s.mid, x + s.w);
@@ -216,10 +217,10 @@ void drawCircuit(QPainter& p, const QString& text, const QRectF& in, const QStri
     base.setItalic(false);
     if (!family.isEmpty()) base.setFamily(family);
     place(p, root.get(), kLead, 0, base, true, nullptr);
-    p.setPen(QPen(QColor(30, 30, 30), 1.6));
+    p.setPen(QPen(theme::page(QColor(30, 30, 30)), 1.6));
     p.drawLine(QPointF(4, s.mid), QPointF(kLead, s.mid));
     p.drawLine(QPointF(kLead + s.w, s.mid), QPointF(2 * kLead + s.w - 4, s.mid));
-    p.setBrush(Qt::white);
+    p.setBrush(theme::page(Qt::white));
     p.drawEllipse(QPointF(4, s.mid), 4, 4);
     p.drawEllipse(QPointF(2 * kLead + s.w - 4, s.mid), 4, 4);
     p.restore();
@@ -256,11 +257,12 @@ protected:
     QPointF off_;
 
     void paintEvent(QPaintEvent*) override {
+        const theme::Screen screen;
         QPainter p(this);
-        p.fillRect(rect(), Qt::white);
+        p.fillRect(rect(), theme::page(Qt::white));
         p.setRenderHint(QPainter::Antialiasing);
         nodes.clear();
-        QPen pen(QColor(30, 30, 30), 1.6);
+        QPen pen(theme::page(QColor(30, 30, 30)), 1.6);
         p.setPen(pen);
         if (!ed_->root_) {
             p.drawText(rect(), Qt::AlignCenter, tx("Circuito vuoto: scegli un elemento e premi «+ Serie»"));
@@ -276,12 +278,12 @@ protected:
         p.setPen(pen);
         p.drawLine(QPointF(0, s.mid), QPointF(kLead, s.mid));
         p.drawLine(QPointF(kLead + s.w, s.mid), QPointF(2 * kLead + s.w, s.mid));
-        p.setBrush(Qt::white);
+        p.setBrush(theme::page(Qt::white));
         p.drawEllipse(QPointF(0, s.mid), 4, 4);
         p.drawEllipse(QPointF(2 * kLead + s.w, s.mid), 4, 4);
         if (ed_->selected_) {
-            p.setPen(QPen(QColor(31, 119, 180), 1.5, Qt::DashLine));
-            p.setBrush(QColor(31, 119, 180, 35));
+            p.setPen(QPen(theme::page(QColor(31, 119, 180)), 1.5, Qt::DashLine));
+            p.setBrush(theme::page(QColor(31, 119, 180, 35)));
             p.drawRect(ed_->selected_->rect.adjusted(-3, -3, 3, 3));
         }
     }

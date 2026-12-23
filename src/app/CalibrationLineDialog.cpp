@@ -1,4 +1,5 @@
 #include "app/CalibrationLineDialog.h"
+#include "app/Theme.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -146,7 +147,7 @@ void CalibrationLineDialog::addRows(int n) {
         table_->insertRow(r);
         for (int c = 0; c <= inputs_; ++c) table_->setItem(r, c, new QTableWidgetItem);
         table_->item(r, inputs_)->setFlags(Qt::ItemIsEnabled);
-        table_->item(r, inputs_)->setBackground(QColor(246, 247, 249));
+        table_->item(r, inputs_)->setBackground(theme::tint(QColor(246, 247, 249)));
         table_->item(r, inputs_)->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
     }
     loading_ = was;

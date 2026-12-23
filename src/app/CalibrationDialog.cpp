@@ -1,4 +1,5 @@
 #include "app/CalibrationDialog.h"
+#include "app/Theme.h"
 
 #include <QApplication>
 #include <QClipboard>
@@ -69,9 +70,9 @@ QString note(const chrom::Quantity& q) {
 
 void show(QTableWidgetItem* it, const chrom::Quantity& q) {
     if (const QString n = note(q); !n.isEmpty()) it->setToolTip(n.left(1).toUpper() + n.mid(1));
-    if (q.level == chrom::Quantity::BelowLod) it->setForeground(QColor(130, 130, 130));
-    if (q.level != chrom::Quantity::Quantified) it->setBackground(QColor(255, 236, 170));
-    else if (q.outside) it->setBackground(QColor(255, 205, 140));
+    if (q.level == chrom::Quantity::BelowLod) it->setForeground(theme::tint(QColor(130, 130, 130)));
+    if (q.level != chrom::Quantity::Quantified) it->setBackground(theme::tint(QColor(255, 236, 170)));
+    else if (q.outside) it->setBackground(theme::tint(QColor(255, 205, 140)));
 }
 
 void remarks(const std::vector<chrom::Quantity>& all, const chrom::Calibration& c, QStringList& notes) {
@@ -475,7 +476,7 @@ void CalibrationDialog::refreshLines() {
             if (err.isEmpty()) text = prefs::inSheet(qs(chrom::lineText(c, k)));
         }
         it->setText(err.isEmpty() ? text : err);
-        it->setForeground(err.isEmpty() ? QColor(60, 60, 60) : QColor(198, 40, 40));
+        it->setForeground(theme::tint(err.isEmpty() ? QColor(60, 60, 60) : QColor(198, 40, 40)));
         it->setToolTip(it->text());
         if (emptyRow(r)) setStandards(r, {});  // a row cleared is a new one
         const auto points = table_->item(r, Name)->data(kStandards).toList().size();

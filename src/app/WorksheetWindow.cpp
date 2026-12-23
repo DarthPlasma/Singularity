@@ -1,4 +1,5 @@
 #include "app/Lang.h"
+#include "app/Theme.h"
 #include "app/Settings.h"
 #include "app/WorksheetWindow.h"
 
@@ -128,9 +129,9 @@ QVariant WorksheetModel::data(const QModelIndex& idx, int role) const {
             }
         }
         if (role == Qt::BackgroundRole) {
-            if (r == 1 && !up.ok) return kErrBg;
-            if (r == 3 && !c.formulaError.empty()) return kErrBg;
-            return kMetaBg;
+            if (r == 1 && !up.ok) return theme::tint(kErrBg);
+            if (r == 3 && !c.formulaError.empty()) return theme::tint(kErrBg);
+            return theme::tint(kMetaBg);
         }
         if (role == Qt::ToolTipRole) {
             if (r == 1) {
@@ -162,7 +163,7 @@ QVariant WorksheetModel::data(const QModelIndex& idx, int role) const {
             f.setItalic(true);
             return f;
         }
-        if (role == Qt::ForegroundRole && r == 3 && !c.formulaWarnings.empty()) return QColor(170, 90, 0);
+        if (role == Qt::ForegroundRole && r == 3 && !c.formulaWarnings.empty()) return theme::tint(QColor(170, 90, 0));
         return {};
     }
     size_t row = dataRow(r);
@@ -174,7 +175,7 @@ QVariant WorksheetModel::data(const QModelIndex& idx, int role) const {
         }
         if (idx.column() == 2 && k.unitAuto && k.error.empty()) {
             if (role == Qt::DisplayRole) return qs(sing::parseUnit(k.unit).unit.pretty());
-            if (role == Qt::ForegroundRole) return QColor(120, 120, 120);
+            if (role == Qt::ForegroundRole) return theme::tint(QColor(120, 120, 120));
             if (role == Qt::ToolTipRole) return tx("Unità calcolata: scrivine un'altra dello stesso tipo per convertire");
         }
     }
@@ -185,8 +186,8 @@ QVariant WorksheetModel::data(const QModelIndex& idx, int role) const {
     if (role == Qt::TextAlignmentRole)
         return c.kind == ColumnKind::Text ? QVariant(Qt::AlignLeft | Qt::AlignVCenter) : QVariant(Qt::AlignRight | Qt::AlignVCenter);
     if (c.kind == ColumnKind::Number && c.isMasked(row)) {
-        if (role == Qt::BackgroundRole) return kMaskedBg;
-        if (role == Qt::ForegroundRole) return QColor(150, 150, 150);
+        if (role == Qt::BackgroundRole) return theme::tint(kMaskedBg);
+        if (role == Qt::ForegroundRole) return theme::tint(QColor(150, 150, 150));
         if (role == Qt::ToolTipRole) return tx("Escluso da grafici, fit e statistiche. Le formule lo usano ancora.");
         if (role == Qt::FontRole) {
             QFont f = QApplication::font();
@@ -198,10 +199,10 @@ QVariant WorksheetModel::data(const QModelIndex& idx, int role) const {
         const double v = c.value(row);
         const sing::Mark m = sing::markOf(v);
         if (m == sing::Mark::Complex)
-            return role == Qt::BackgroundRole ? QVariant(kComplexBg)
+            return role == Qt::BackgroundRole ? QVariant(theme::tint(kComplexBg))
                                               : QVariant(prefs::inSheet(cellNumber(c, row, true)) + "\n" + tx("Numero complesso: i grafici lo saltano"));
         if (m != sing::Mark::None || std::isinf(v)) {
-            if (role == Qt::BackgroundRole) return kNotNumberBg;
+            if (role == Qt::BackgroundRole) return theme::tint(kNotNumberBg);
             return m == sing::Mark::DivZero ? tx("Divisione per zero: i grafici la saltano")
                    : std::isinf(v)          ? tx("Valore infinito: i grafici lo saltano")
                                             : tx("Risultato non definito (NaN): i grafici lo saltano");
@@ -209,10 +210,10 @@ QVariant WorksheetModel::data(const QModelIndex& idx, int role) const {
     }
     if (role == Qt::ToolTipRole && c.kind == ColumnKind::Number && c.bits > 64 && row < c.data.size())
         return prefs::inSheet(cellNumber(c, row, true));  // the cell shows ten digits
-    if (role == Qt::BackgroundRole && !c.formula.empty()) return kFormulaBg;
+    if (role == Qt::BackgroundRole && !c.formula.empty()) return theme::tint(kFormulaBg);
     if (project_->isConstants(id_) && row < project_->constants().size()) {
         const sing::UserConstant& k = project_->constants()[row];
-        if (role == Qt::BackgroundRole && k.badColumn == idx.column()) return kErrBg;
+        if (role == Qt::BackgroundRole && k.badColumn == idx.column()) return theme::tint(kErrBg);
         if (role == Qt::ToolTipRole) {
             if (!k.error.empty()) return qs(k.error);
             if (!k.name.empty()) return tx("Nelle formule: ") + "$" + qs(k.name);
@@ -231,7 +232,7 @@ protected:
     void paintEvent(QPaintEvent* e) override {
         QHeaderView::paintEvent(e);
         QPainter p(viewport());
-        p.setPen(QPen(QColor(150, 150, 150), 1));
+        p.setPen(QPen(theme::dark() ? QColor(95, 95, 99) : QColor(150, 150, 150), 1));
         const QRect r = viewport()->rect();
         if (orientation() == Qt::Vertical) p.drawLine(r.topRight(), r.bottomRight());
         else p.drawLine(r.bottomLeft(), r.bottomRight());
@@ -264,8 +265,8 @@ QVariant WorksheetModel::headerData(int section, Qt::Orientation o, int role) co
         if (section < kMeta) return kNames[section];
         return static_cast<int>(dataRow(section)) + 1;
     }
-    if (role == Qt::ForegroundRole && section >= kMeta && filtered_) return QColor(20, 90, 180);  // some are missing
-    if (role == Qt::BackgroundRole && section < kMeta) return kMetaBg;
+    if (role == Qt::ForegroundRole && section >= kMeta && filtered_) return theme::tint(QColor(20, 90, 180));  // some are missing
+    if (role == Qt::BackgroundRole && section < kMeta) return theme::tint(kMetaBg);
     return {};
 }
 

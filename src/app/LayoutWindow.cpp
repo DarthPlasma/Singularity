@@ -1,4 +1,5 @@
 #include "app/LayoutWindow.h"
+#include "app/Theme.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -131,7 +132,7 @@ void LayoutView::render(QPainter& p, const QRectF& target) {
 
 void LayoutView::paintEvent(QPaintEvent*) {
     QPainter p(this);
-    p.fillRect(rect(), QColor(214, 219, 226));
+    p.fillRect(rect(), theme::tint(QColor(214, 219, 226)));
     const LayoutSpec* l = project_->layout(id_);
     if (!l) return;
     QRectF pg;

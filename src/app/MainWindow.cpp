@@ -1,4 +1,5 @@
 #include "app/MainWindow.h"
+#include "app/Theme.h"
 #include "app/AnalysisView.h"
 #include "app/EisWindow.h"
 #include "app/ChromTableWindow.h"
@@ -36,6 +37,7 @@
 #include <QMdiSubWindow>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QScrollBar>
 #include <QSettings>
 #include <QStatusBar>
 #include <QTextBrowser>
@@ -80,7 +82,7 @@ MainWindow::MainWindow() {
     mdi_ = new QMdiArea;
     mdi_->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     mdi_->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
-    mdi_->setBackground(QColor(214, 219, 226));
+    mdi_->setBackground(theme::tint(QColor(214, 219, 226)));
     setCentralWidget(mdi_);
 
     tree_ = new QTreeWidget;
@@ -113,6 +115,13 @@ MainWindow::MainWindow() {
     resizeDocks({dockP}, {210}, Qt::Horizontal);
     resizeDocks({dockL}, {170}, Qt::Vertical);
 
+    connect(theme::notifier(), &theme::Notifier::changed, this, [this] {
+        mdi_->setBackground(theme::tint(QColor(214, 219, 226)));
+        QScrollBar* bar = log_->verticalScrollBar();
+        const int at = bar->value();
+        log_->setHtml(theme::html(log_->toHtml()));
+        bar->setValue(at);
+    });
     connect(project_, &Project::structureChanged, this, &MainWindow::refreshTree);
     connect(project_, &Project::notice, this, &MainWindow::status);
     connect(project_, &Project::conflict, this, [this](const QString& t) {
@@ -222,6 +231,26 @@ void MainWindow::buildSettingsMenu() {
     QAction* note = menu->addAction(tx("Formule e file di testo usano sempre il punto"));
     note->setEnabled(false);
     menu->addSeparator();
+    QMenu* themes = menu->addMenu(tx("Tema"));
+    auto* one = new QActionGroup(themes);
+    const std::pair<theme::Mode, QString> themeChoices[] = {{theme::Mode::System, tx("Come il sistema")}, {theme::Mode::Light, tx("Chiaro")}, {theme::Mode::Dark, tx("Scuro")}};
+    for (const auto& choice : themeChoices) {
+        const theme::Mode m = choice.first;
+        QAction* a = themes->addAction(choice.second);
+        a->setCheckable(true);
+        a->setChecked(theme::mode() == m);
+        a->setMenuRole(QAction::NoRole);
+        one->addAction(a);
+        connect(a, &QAction::triggered, this, [m] { theme::setMode(m); });
+    }
+    themes->addSeparator();
+    QAction* graphs = themes->addAction(tx("Grafici scuri sullo schermo"));
+    graphs->setCheckable(true);
+    graphs->setChecked(theme::darkGraphs());
+    graphs->setEnabled(theme::dark());
+    graphs->setMenuRole(QAction::NoRole);
+    connect(graphs, &QAction::toggled, this, [](bool on) { theme::setDarkGraphs(on); });
+    connect(theme::notifier(), &theme::Notifier::changed, graphs, [graphs] { graphs->setEnabled(theme::dark()); });
     QMenu* languages = menu->addMenu(tx("Lingua"));
     auto* group = new QActionGroup(languages);
     const std::pair<QString, QString> languageChoices[] = {{"it", tx("Italiano")}, {"en", tx("English")}};
@@ -779,13 +808,14 @@ void MainWindow::plotSelection(int style, bool addToActive) {
 
 void MainWindow::makePdfReport() { PdfReportDialog(*this).exec(); }
 
-void MainWindow::log(const QString& title, const QString& html, bool record) {
+void MainWindow::log(const QString& title, const QString& shown, bool record) {
+    const QString html = theme::plain(shown);  // the report is on white paper
     if (record) {
         if (records_.size() >= 200) records_.removeFirst();
         records_.append({title, QDateTime::currentDateTime().toString("HH:mm:ss"), html});
     }
-    log_->append(QString(tx("<p><b>%1</b> <span style='color:#888'>%2</span><br>%3</p>"))
-                     .arg(title.toHtmlEscaped(), QDateTime::currentDateTime().toString("HH:mm:ss"), html));
+    log_->append(theme::html(QString(tx("<p><b>%1</b> <span style='color:#888'>%2</span><br>%3</p>"))
+                     .arg(title.toHtmlEscaped(), QDateTime::currentDateTime().toString("HH:mm:ss"), html)));
     log_->verticalScrollBar();
 }
 

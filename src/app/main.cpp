@@ -1,4 +1,5 @@
 #include <QApplication>
+#include <algorithm>
 #include <clocale>
 #include <cstring>
 #include <QFileOpenEvent>
@@ -11,6 +12,7 @@
 #include "app/Demo.h"
 #include "app/Lang.h"
 #include "app/Report.h"
+#include "app/Theme.h"
 #include "app/MainWindow.h"
 #include "app/Mcp.h"
 #include "app/Updates.h"
@@ -42,6 +44,12 @@ int main(int argc, char** argv) {
     QApplication::setApplicationName("Singularity");
     QApplication::setApplicationVersion(SINGULARITY_VERSION);
     lang::install(app);  // Italian or English (Impostazioni › Lingua)
+    // the pictures of the manual and the checks are always light, unless told
+    const auto given = app.arguments();
+    const bool made = std::any_of(given.begin(), given.end(), [](const QString& a) { return a.startsWith("--demo-") || a == "--make-examples"; });
+    theme::install(app, made);
+    if (made && given.contains("--dark")) theme::setMode(theme::Mode::Dark, false);
+    if (made && given.contains("--dark-graphs")) theme::setDarkGraphs(true, false);
     report::install(app);  // message boxes and warnings remembered for Segnala
     QApplication::setWindowIcon(QIcon(":/icon/singularity.png"));
 

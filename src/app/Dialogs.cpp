@@ -1,4 +1,5 @@
 #include "app/Lang.h"
+#include "app/Theme.h"
 #include "app/Dialogs.h"
 #include "app/Workbook.h"
 #include "app/Settings.h"
@@ -653,16 +654,16 @@ void ImportDialog::updateLook() {
             QTableWidgetItem* it = preview_->item(row, c);
             if (!it) continue;
             bool bad = row == kRowUnit && st.use && !sing::parseUnit(ss(st.unit)).ok;
-            it->setBackground(!st.use ? kOffBg : bad ? kBadBg : kHeadBg);
-            it->setForeground(st.use ? QColor(Qt::black) : kOffFg);
+            it->setBackground(theme::tint(!st.use ? kOffBg : bad ? kBadBg : kHeadBg));
+            it->setForeground(theme::tint(st.use ? QColor(Qt::black) : kOffFg));
             it->setToolTip(bad ? tx("Unità non riconosciuta: verrà tenuta come etichetta") : QString());
         }
         for (int r = 0; r < nr; ++r) {
             QTableWidgetItem* it = preview_->item(r + kHead, c);
             if (!it) continue;
             bool on = st.use && r >= r0 && r <= r1;
-            it->setForeground(on ? QColor(Qt::black) : kOffFg);
-            it->setBackground(st.use ? QColor(Qt::white) : kOffBg);
+            it->setForeground(theme::tint(on ? QColor(Qt::black) : kOffFg));
+            it->setBackground(theme::tint(st.use ? QColor(Qt::white) : kOffBg));
         }
     }
     filling_ = false;
@@ -1260,6 +1261,7 @@ void GraphPropertiesDialog::loadSeries() {
     sY2_->setChecked(s.y2);
     sNeg_->setChecked(s.negateY);
     sLegend_->setChecked(s.inLegend);
+    theme::keepColours(sColor_);
     sColor_->setStyleSheet(QString("background:%1; color:%2").arg(s.color.name(), s.color.lightness() > 140 ? "black" : "white"));
 }
 

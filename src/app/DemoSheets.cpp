@@ -1,5 +1,8 @@
 // Check of the work on whole sheets (--demo-sheets <dir>): filters, find and
 // replace, two sheets joined, pivot tables.
+#include <QPainter>
+#include <QTextBrowser>
+#include <QLabel>
 #include <QApplication>
 #include <QClipboard>
 #include <QDir>
@@ -18,6 +21,7 @@
 #include <random>
 
 #include "app/Demo.h"
+#include "app/Theme.h"
 #include "app/FindBar.h"
 #include "app/GraphWindow.h"
 #include "app/Lang.h"
@@ -319,6 +323,50 @@ bool sheets(MainWindow& mw, const QString& dir) {
         };
         back("updates/last", last);
         back("updates/skip", skip);
+    }
+
+    // the theme changed with the windows open, and back
+    {
+        const theme::Mode was = theme::mode();
+        theme::setMode(theme::Mode::Light, false);
+        settle();
+        WorksheetWindow* sheet = mw.openSheet(id);
+        mw.log("Tema", "<span style='color:#b00'>rosso</span>");
+        QLabel text("<span style='color:#a60'>avviso</span>");
+        QPushButton white;
+        white.setStyleSheet("background:#ffffff; color:black");
+        theme::keepColours(&white);
+        auto* list = mw.findChild<QTextBrowser*>("resultsLog");
+        auto cell = [&] { return sheet->table()->model()->index(0, 0).data(Qt::BackgroundRole).value<QColor>(); };
+        settle();
+        const QColor light = cell();
+        theme::setMode(theme::Mode::Dark, false);
+        settle();
+        check(theme::dark() && cell().lightness() < 100 && text.text().contains("#e0a546") && list->toHtml().contains("#ff7b72"), "tema scuro");
+        check(white.styleSheet().contains("#ffffff") && theme::plain(text.text()).contains("#aa6600"), "tema scuro: i colori scelti restano");
+        {
+            const bool had = theme::darkGraphs();
+            PlotWidget plot;
+            plot.resize(300, 200);
+            auto corner = [](const QImage& i) { return i.pixelColor(3, 3).lightness(); };
+            auto paper = [&plot] {
+                QImage i(300, 200, QImage::Format_ARGB32);
+                QPainter q(&i);
+                plot.render(q, QRectF(0, 0, 300, 200));
+                return i;
+            };
+            theme::setDarkGraphs(false, false);
+            const int white = corner(plot.grab().toImage());
+            theme::setDarkGraphs(true, false);
+            check(white == 255 && corner(plot.grab().toImage()) < 60 && corner(paper()) == 255, "grafici scuri solo sullo schermo");
+            theme::setDarkGraphs(had, false);
+        }
+        theme::setMode(theme::Mode::Light, false);
+        settle();
+        check(!theme::dark() && cell() == light && text.text().contains("#aa6600") && list->toHtml().contains("#bb0000"),
+              "tema chiaro di nuovo");
+        theme::setMode(was, false);
+        settle();
     }
 
     mdi->closeAllSubWindows();
